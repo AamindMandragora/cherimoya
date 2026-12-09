@@ -231,6 +231,13 @@ public:
     IndexExpr(std::unique_ptr<Expr> o, std::vector<std::unique_ptr<Expr>> a, Span s) : Expr(ExprKind::Index, s), object(std::move(o)), args(std::move(a)) {}
 };
 
+// checks whether an index is a slice, xs[a, ..., <b], whose one argument is a range
+inline bool isSlice(const Expr& e) {
+    if (e.kind != ExprKind::Index) return false;
+    auto& index = static_cast<const IndexExpr&>(e);
+    return index.args.size() == 1 && index.args[0]->kind == ExprKind::Range;
+}
+
 // member expressions hold the object and the name after the dot, a field, or a method when it's called, where the object is null for a method a pipe gives its object: x |> .len
 class MemberExpr : public Expr {
 public:
@@ -264,6 +271,8 @@ struct RangeElem {
 class RangeExpr : public Expr {
 public:
     std::vector<RangeElem> elems;
+    // whether it was written the way another language writes one, 0..n, which the parser reports and still reads as a range
+    bool isDotted = false;
     RangeExpr(std::vector<RangeElem> e, Span s) : Expr(ExprKind::Range, s), elems(std::move(e)) {}
 };
 
@@ -360,6 +369,8 @@ class RepeatExpr : public Expr {
 public:
     std::optional<Token> name;
     std::unique_ptr<Pattern> binder;
+    // how the binder holds each element, the mut in (x :: mut), or null
+    std::unique_ptr<Type> binderType;
     std::unique_ptr<Expr> source;
     std::unique_ptr<Expr> cond;
     std::unique_ptr<Expr> invariant;

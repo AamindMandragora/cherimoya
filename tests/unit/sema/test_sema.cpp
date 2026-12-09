@@ -25,6 +25,14 @@ static size_t semaErrors(const std::string& input) {
     return Checked(input).diag.errorCount();
 }
 
+// checks input as a whole program and returns the code of every diagnostic it reported, in order
+static std::vector<std::string> semaCodes(const std::string& input) {
+    Checked checked(input);
+    std::vector<std::string> codes;
+    for (auto& diagnostic : checked.diag.all()) codes.emplace_back(diagnostic.code.id);
+    return codes;
+}
+
 // checks input as a whole program and returns how many warnings sema reported
 static size_t semaWarnings(const std::string& input) {
     return Checked(input).diag.warningCount();
@@ -233,8 +241,7 @@ TEST_CASE("Sema: arrays", "[sema]") {
     // indexing and len
     CHECK(symbolType("let xs <- [1, 2]; let a <- xs[1];", "a") == "int");
     CHECK(symbolType("let m <- [[1, 2]]; let a <- m[0][1];", "a") == "int");
-    CHECK(symbolType("let xs <- [1, 2]; let n <- len(xs);", "n") == "i64u");
-    CHECK(symbolType("let xs <- [1, 2]; let n <- xs |> len;", "n") == "i64u");
+    CHECK(symbolType("let xs <- [1, 2]; let n <- xs.len();", "n") == "i64u");
     CHECK(semaErrors("let xs <- [1, 2]; let i :: i8u <- 1; let a <- xs[i];") == 0);
     CHECK(semaErrors("let xs <- [1, 2]; let a <- xs[2];") == 1);
     CHECK(semaErrors("let xs <- [1, 2]; let N <- 2; let a <- xs[N];") == 1);
@@ -242,21 +249,87 @@ TEST_CASE("Sema: arrays", "[sema]") {
     CHECK(semaErrors("let xs <- [1, 2]; let a <- xs[0.5];") == 1);
     CHECK(semaErrors("let xs <- [1, 2]; let a <- xs[0, 1];") == 1);
     CHECK(semaErrors("let a <- 5[0];") == 1);
-    CHECK(semaErrors("let a <- len(5);") == 1);
-    CHECK(semaErrors("let (n :: int) -> len -> (r :: int) { n -| } let a <- len(5);") == 0);
 }
 
-// checks methods, which only protocols give a type, where the only one so far is Sized's len, called on its object, piped into with its dot, or called like a function, which picks the method over a function of the same name
+// checks ranges: their elements' type, picked like a pack's, what each kind of element allows, a stride and markers that agree with each other, ranges of floats with no stride, which are intervals, and what a range can do
+TEST_CASE("Sema: ranges", "[sema]") {
+    // types
+    CHECK(symbolType("let n <- 5; let r <- [0, ..., <n];", "r") == "range[int]");
+    CHECK(symbolType("let n :: i8u <- 5; let r <- [0, ..., n];", "r") == "range[i8u]");
+    CHECK(symbolType("let r <- ['a', ..., 'z'];", "r") == "range[char]");
+    CHECK(symbolType("let r <- [0, ..., 2.5];", "r") == "range[float]");
+    CHECK(symbolType("let r :: range[boolf] <- [0, ..., 1];", "r") == "range[boolf]");
+    CHECK(symbolType("let r :: range[rune] <- ['a', ..., 'z'];", "r") == "range[rune]");
+    CHECK(symbolType("let r <- [0, ...];", "r") == "range[int]");
+    CHECK(symbolType("let r <- [..., <0];", "r") == "range[int]");
+    CHECK(semaErrors("let (r :: range[i32]) -> f -> (x :: i32) { r[i64u(0)] -| }") == 0);
+    // what a range can hold, and its elements having one type
+    CHECK(semaCodes("let r <- [true, ..., false];") == std::vector<std::string>{"S088"});
+    CHECK(semaCodes("let r :: range[bool] <- [true, ..., false];") == std::vector<std::string>{"S088"});
+    CHECK(semaCodes("let r :: range[int, int] <- [0, ..., 5];") == std::vector<std::string>{"S093"});
+    CHECK(semaCodes("let a :: i32 <- 1; let b <- 2; let r <- [b, ..., a];") == std::vector<std::string>{"S089"});
+    CHECK(semaCodes("let a :: i32 <- 1; let r :: range[int] <- [0, ..., a];") == std::vector<std::string>{"S025"});
+    // strides and markers the program knows when it compiles
+    CHECK(semaCodes("let r <- [3, 3, ..., 10];") == std::vector<std::string>{"S090"});
+    CHECK(semaCodes("let r <- [10, 8, ..., <0];") == std::vector<std::string>{"S091"});
+    CHECK(semaCodes("let r <- [0, 2, ..., >10];") == std::vector<std::string>{"S091"});
+    CHECK(semaCodes("let r <- [>10, 8, ..., 0];") == std::vector<std::string>{"S091"});
+    CHECK(semaCodes("let r <- [>0, ..., >10];") == std::vector<std::string>{"S091"});
+    CHECK(semaCodes("let r :: mut <- [0, ..., 5]; r[0] <- 3;") == std::vector<std::string>{"S095"});
+    CHECK(semaCodes("let r <- [0, ..., 5]; r[0] <- 3;") == std::vector<std::string>{"S095"});
+    CHECK(semaCodes("let rs :: arr[1, mut range[int]] <- [[0, ..., 5]]; rs[0][1] <- 3;") == std::vector<std::string>{"S095"});
+    CHECK(semaErrors("let r <- [10, 8, ..., >0];") == 0);
+    CHECK(semaErrors("let r <- [<10, 8, ..., >0];") == 0);
+    CHECK(semaErrors("let r <- [5, ..., 0];") == 0);
+    CHECK(semaErrors("let r <- [5, ..., <0];") == 0);
+    CHECK(semaErrors("let a :: mut <- 3; let r <- [a, a, ..., 10];") == 0);
+    // a length as wide as the elements
+    CHECK(symbolType("let r <- [0, ..., 5]; let k <- r.len();", "k") == "i64u");
+    CHECK(symbolType("let r :: range[i8] <- [0, ..., 5]; let k <- r.len();", "k") == "i8u");
+    CHECK(symbolType("let r <- ['a', ..., 'z']; let k <- r.len();", "k") == "i8u");
+    CHECK(symbolType("let r :: range[rune] <- ['a', ..., 'z']; let k <- r.len();", "k") == "i32u");
+    CHECK(symbolType("let r :: range[boolf] <- [0, ..., 1]; let k <- r.len();", "k") == "i8u");
+    CHECK(symbolType("let r :: range[f32] <- [0.0, 0.5, ..., 1.0]; let k <- r.len();", "k") == "i32u");
+    CHECK(symbolType("let r <- [0.0, 0.5, ..., 1.0]; let k <- r |> .len;", "k") == "i64u");
+    // indexing, has, and equality
+    CHECK(symbolType("let r :: range[i16] <- [0, ..., 5]; let x <- r[i64u(1)];", "x") == "i16");
+    CHECK(symbolType("let r <- [0, ..., 5]; let h <- r.has(3);", "h") == "bool");
+    CHECK(semaErrors("let r :: range[i8] <- [0, ..., 5]; let h <- r.has(3);") == 0);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let h <- r.has(0.5);") == 1);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let h <- r.has();") == 1);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let x <- r[1];") == 0);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let i <- 1; let x <- r[i];") == 1);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let s <- [0, 1, ..., 5]; let e <- r = s; let f <- r == s;") == 0);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let s <- [0, 1, ..., 5]; let e <- r < s;") == 1);
+    CHECK(semaErrors("let r <- [0, ..., 5]; let k <- r.len;") == 1);
+    // a range of floats with no stride is an interval, which says what it holds but can't be counted or indexed, and one passed in is checked when the program runs
+    CHECK(semaErrors("let r <- [0.0, ..., 1.0]; let h <- r.has(0.5);") == 0);
+    CHECK(semaCodes("let r <- [0.0, ..., 1.0]; let k <- r.len();") == std::vector<std::string>{"S092"});
+    CHECK(semaCodes("let r <- [0.0, ..., 1.0]; let x <- r[i64u(0)];") == std::vector<std::string>{"S092"});
+    CHECK(semaCodes("let k <- [0.0, ...].len();") == std::vector<std::string>{"S092"});
+    CHECK(semaErrors("let r <- [0.0, 0.5, ..., 1.0]; let k <- r.len();") == 0);
+    CHECK(semaErrors("let (r :: range[float]) -> f -> (k :: i64u) { r.len() -| }") == 0);
+    // Python's range is a range
+    CHECK(semaCodes("let r <- range(10);") == std::vector<std::string>{"S094"});
+    CHECK(semaErrors("let (n :: int) -> range -> (r :: int) { n -| } let a <- range(5);") == 0);
+}
+
+// checks methods, which only protocols give a type, where the only one so far is Sized's len, called on its object or piped into with its dot, and never called like a function, which is a function of that name if there is one
 TEST_CASE("Sema: methods", "[sema]") {
     CHECK(symbolType("let xs <- [1, 2]; let n <- xs.len();", "n") == "i64u");
     CHECK(symbolType("let xs <- [1, 2]; let n <- xs |> .len;", "n") == "i64u");
     CHECK(symbolType("let xs <- [1, 2]; let n <- .len <| xs;", "n") == "i64u");
     CHECK(symbolType("let m <- [[1, 2]]; let n <- m[0].len();", "n") == "i64u");
-    CHECK(symbolType("let (xs :: arr[2, int]) -> len -> (r :: int) { 0 -| } let n <- len([1, 2]);", "n") == "i64u");
+    CHECK(symbolType("let (xs :: arr[2, int]) -> len -> (r :: int) { 0 -| } let n <- len([1, 2]);", "n") == "int");
+    CHECK(semaErrors("let (n :: int) -> len -> (r :: int) { n -| } let a <- len(5);") == 0);
+    CHECK(semaCodes("let xs <- [1, 2]; let n <- len(xs);") == std::vector<std::string>{"S087"});
+    CHECK(semaCodes("let xs <- [1, 2]; let n <- xs |> len;") == std::vector<std::string>{"S087"});
+    CHECK(semaCodes("let a <- len(5);") == std::vector<std::string>{"S087"});
     CHECK(semaErrors("let xs <- [1, 2]; let n <- xs.len;") == 1);
     CHECK(semaErrors("let xs <- [1, 2]; let n <- xs.len(1);") == 1);
     CHECK(semaErrors("let x <- 5; let n <- x.len();") == 1);
     CHECK(semaErrors("let xs <- [1, 2]; let n <- xs.size();") == 1);
+    CHECK(semaCodes("let xs <- [1, 2]; let n <- xs.length;") == std::vector<std::string>{"S069"});
     CHECK(semaErrors("let n <- .len;") == 1);
     CHECK(semaErrors("let x <- 5; let n <- x.field;") == 1);
     // = and == compare arrays, and nothing orders them
@@ -705,6 +778,52 @@ TEST_CASE("Sema: repeat", "[sema]") {
     CHECK(semaErrors("let q :: mut <- 0; let s <- repeat (q < 3) { 5 -| };") == 1);
 }
 
+// checks slices: views of part of an array, their ends, and what they can't be yet
+TEST_CASE("Sema: slices", "[sema]") {
+    CHECK(symbolType("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, ..., <2]; }", "ys") == "arr[int]");
+    CHECK(semaErrors("let () -> f -> () { let xs :: arr[3, mut int] <- [1, 2, 3]; let ys <- xs[1, ...]; ys[0] <- 5; }") == 0);
+    CHECK(semaErrors("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, 1, ..., <2]; }") == 0);
+    CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, ..., <2]; ys[0] <- 5; }") == std::vector<std::string>{"S038"});
+    CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; _ <- xs[0, 2, ..., <3]; }") == std::vector<std::string>{"N036"});
+    CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; _ <- xs[2, ..., 0]; }") == std::vector<std::string>{"N036"});
+    CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; _ <- xs[2, ..., >0]; }") == std::vector<std::string>{"N036"});
+    CHECK(semaCodes("let r <- [0, ..., 5]; let s <- r[1, ..., 2];") == std::vector<std::string>{"N037"});
+    CHECK(semaCodes("let (xs :: arr[int]) -> f -> (r :: peek arr[int]) { xs[0, ..., <1] -| }") == std::vector<std::string>{"N038"});
+    CHECK(semaCodes("let (xs :: arr[int]) -> f -> (r :: peek arr[int]) { let ys <- xs[0, ..., <1]; ys -| }") == std::vector<std::string>{"N038"});
+    CHECK(semaCodes("let (xs :: arr[int]) -> f -> () { let i :: int <- 0; _ <- xs[i, ...]; }") == std::vector<std::string>{"S001"});
+    CHECK(semaCodes("let (xs :: arr[int]) -> f -> () { _ <- xs[-1]; }") == std::vector<std::string>{"S100"});
+    CHECK(semaCodes("let (xs :: arr[int]) -> f -> () { xs[0, ..., <1] <- 1; }").front() == "S039");
+    // a slice lives as long as what it views can't be freed or moved
+    CHECK(semaCodes("let () -> f -> () { let xs :: mut <- arr[int]([1, 2]); let ys <- xs[0, ...]; xs <- arr[int]([3]); _ <- ys.len(); }") == std::vector<std::string>{"S086"});
+}
+
+// checks for-each loops over arrays and ranges, their binders, and going on to the next pass
+TEST_CASE("Sema: for-each", "[sema]") {
+    CHECK(semaErrors("let s :: mut <- 0; repeat (i) <- [0, ..., <10] { s +<- i; }") == 0);
+    CHECK(semaErrors("let xs <- [1, 2, 3]; let s :: mut <- 0; repeat (x) <- xs { s +<- x; }") == 0);
+    CHECK(semaErrors("let () -> f -> () { let xs :: arr[3, mut int] <- [1, 2, 3]; repeat (x :: mut) <- xs { x *<- 2; } }") == 0);
+    CHECK(semaErrors("repeat (_) <- [0, ..., 3] { }") == 0);
+    CHECK(semaErrors("repeat (c) <- ['a', ..., 'z'] { let d :: char <- c; }") == 0);
+    CHECK(semaCodes("repeat (i) <- 5 { }") == std::vector<std::string>{"S096"});
+    CHECK(semaCodes("repeat (x) <- [0.0, ..., 1.0] { }") == std::vector<std::string>{"S092"});
+    CHECK(semaCodes("repeat (i :: mut) <- [0, ..., 3] { i <- 1; }") == std::vector<std::string>{"S097"});
+    CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2]; repeat (x :: mut) <- xs { } }") == std::vector<std::string>{"S038"});
+    CHECK(semaCodes("repeat (i) <- [0, ..., 3] { i <- 1; }") == std::vector<std::string>{"S040"});
+    CHECK(semaCodes("let () -> f -> () { let xs :: mut <- [1, 2]; repeat (x) <- xs { xs <- [3, 4]; } }") == std::vector<std::string>{"S098"});
+    CHECK(semaErrors("let () -> f -> () { let xs :: mut <- [1, 2]; repeat (x) <- xs { xs[0] <- 3; } xs <- [3, 4]; }") == 0);
+    CHECK(semaCodes("let x :: int <- 0; repeat (i) <- [0, ..., 3] { x -| i }") == std::vector<std::string>{"S099"});
+    CHECK(semaErrors("repeat (i) <- [0, ..., 3] { -| i }") == 0);
+    CHECK(semaErrors("let k :: mut <- 0; repeat (k < 3) { k +<- 1; -| () }") == 0);
+    CHECK(semaErrors("repeat outer (i) <- [0, ..., 3] { repeat (j) <- [0, ..., 3] { -| outer () } }") == 0);
+    CHECK(semaErrors("repeat outer (i) <- [0, ..., 3] { repeat (j) <- [0, ..., 3] { -| i } }") == 0);
+    CHECK(semaCodes("-| ()") == std::vector<std::string>{"S029"});
+    CHECK(semaCodes("{ -| missing () }") == std::vector<std::string>{"S029"});
+    // a for-each is void, and a value out of it waits for Maybe
+    CHECK(semaCodes("let v <- repeat (i) <- [0, ..., 3] { i -| };") == std::vector<std::string>{"N011"});
+    // the binder is gone once the loop ends
+    CHECK(semaCodes("repeat (i) <- [0, ..., 3] { } let j <- i;") == std::vector<std::string>{"S036"});
+}
+
 // checks chunks, which yield like blocks and can be named
 TEST_CASE("Sema: chunk", "[sema]") {
     CHECK(symbolType("let x <- chunk { 4 -| };", "x") == "int");
@@ -983,6 +1102,24 @@ TEST_CASE("Sema: fixes", "[sema]") {
     CHECK(fixed("let xs :: arr[2, int] <- [1, 2]; xs[0] <- 3;") == "");
     CHECK(fixed("let xs <- [1, 2]; let i <- 1; let a <- xs[i];") == "let xs <- [1, 2]; let i <- 1; let a <- xs[i64u(i)];");
     CHECK(fixed("let xs <- [1, 2]; let n <- xs.len;") == "let xs <- [1, 2]; let n <- xs.len();");
+    CHECK(fixed("let xs <- [1, 2]; let n <- len(xs);") == "let xs <- [1, 2]; let n <- xs.len();");
+    CHECK(fixed("let xs <- [1, 2]; let n <- len(xs[0 + 0] + 1);") == "let xs <- [1, 2]; let n <- (xs[0 + 0] + 1).len();");
+    CHECK(fixed("let xs <- [1, 2]; let n <- xs |> len;") == "let xs <- [1, 2]; let n <- xs |> .len;");
+    CHECK(fixed("let xs <- [1, 2]; let n <- xs.size();") == "let xs <- [1, 2]; let n <- xs.len();");
+    CHECK(fixed("let xs <- [1, 2]; let n <- xs.length;") == "let xs <- [1, 2]; let n <- xs.len();");
+    CHECK(fixed("let xs <- [1, 2]; let n <- xs |> .count;") == "let xs <- [1, 2]; let n <- xs |> .len;");
+    CHECK(fixed("let x <- 5; let n <- x.size();") == "");
+    // another language's ranges
+    CHECK(fixed("let n <- 5; let r <- 0..n;") == "let n <- 5; let r <- [0, ..., <n];");
+    CHECK(fixed("let n <- 5; let r <- 0..n;", 1) == "let n <- 5; let r <- [0, ..., n];");
+    CHECK(fixed("let n <- 5; let r <- 0..<n;") == "let n <- 5; let r <- [0, ..., <n];");
+    CHECK(fixed("let n <- 5; let r <- 0..=n;") == "let n <- 5; let r <- [0, ..., n];");
+    CHECK(fixed("let n <- 5; let r <- [0..n];") == "let n <- 5; let r <- [0, ..., <n];");
+    CHECK(fixed("let r <- 0..;") == "let r <- [0, ...];");
+    CHECK(fixed("let r <- range(n);") == "let r <- [0, ..., <n];");
+    CHECK(fixed("let r <- range(2, n);") == "let r <- [2, ..., <n];");
+    CHECK(fixed("let r <- range(0, n, 2);") == "let r <- [0, 0 + 2, ..., <n];");
+    CHECK(fixed("let r <- range(n, 0, -1);") == "let r <- [n, n - 1, ..., >0];");
     CHECK(fixed("let n :: mut <- 3; let xs <- arr[n, int]();") == "let n :: mut <- 3; let xs <- arr[i64u(n), int]();");
     CHECK(fixed("let n :: mut i64u <- 3; let xs <- arr[mut int](n, 0);") == "let n :: mut i64u <- 3; let xs <- arr[n, mut int](0);");
     // arguments and defaults
@@ -1012,4 +1149,21 @@ TEST_CASE("Sema: fixes", "[sema]") {
     CHECK(fixed("let x <- 1;\n", 0, true) == "let x <- 1;\n\nlet () -> start -> (code :: int) { 0 -| }\n");
     // a diagnostic with no single mechanical fix has none
     CHECK(fixed("let x :: i8 <- 300;").empty());
+    // other languages' slices and negative indexes
+    CHECK(fixed("let xs <- [1, 2, 3];\nlet i :: int <- 1;\nlet ys <- xs[i, ...];\n") == "let xs <- [1, 2, 3];\nlet i :: int <- 1;\nlet ys <- xs[i64u(i), ...];\n");
+    CHECK(fixed("let xs <- [1, 2, 3];\nlet ys <- xs[1:3];\n") == "let xs <- [1, 2, 3];\nlet ys <- xs[1, ..., <3];\n");
+    CHECK(fixed("let xs <- [1, 2, 3];\nlet ys <- xs[:2];\n") == "let xs <- [1, 2, 3];\nlet ys <- xs[..., <2];\n");
+    CHECK(fixed("let xs <- [1, 2, 3];\nlet y <- xs[-1];\n") == "let xs <- [1, 2, 3];\nlet y <- xs[xs.len() - 1];\n");
+    // other languages' loops and their exits
+    CHECK(fixed("let xs <- [1, 2];\nfor x in xs { }\n") == "let xs <- [1, 2];\nrepeat (x) <- xs { }\n");
+    CHECK(fixed("let xs <- [1, 2];\nfor (const x of xs) { }\n") == "let xs <- [1, 2];\nrepeat (x) <- xs { }\n");
+    CHECK(fixed("for (i = 0; i < 10; i++) { }\n") == "repeat (i) <- [0, ..., <10] { }\n");
+    CHECK(fixed("for (let i = 1; i <= 10; i += 1) { }\n") == "repeat (i) <- [1, ..., 10] { }\n");
+    CHECK(fixed("let ok <- true;\nwhile (ok) { }\n") == "let ok <- true;\nrepeat (ok) { }\n");
+    CHECK(fixed("let xs <- [1, 2];\nrepeat (x in xs) { }\n") == "let xs <- [1, 2];\nrepeat (x) <- xs { }\n");
+    CHECK(fixed("repeat (x) <- [0, ..., 3] { break; }\n") == "repeat (x) <- [0, ..., 3] { -| repeat }\n");
+    CHECK(fixed("repeat (x) <- [0, ..., 3] { continue; }\n") == "repeat (x) <- [0, ..., 3] { -| x }\n");
+    CHECK(fixed("let ok <- true;\nrepeat (ok) { continue; }\n") == "let ok <- true;\nrepeat (ok) { -| () }\n");
+    CHECK(fixed("repeat (i :: mut) <- [0, ..., 3] { }\n") == "repeat (i) <- [0, ..., 3] { }\n");
+    CHECK(fixed("let () -> f -> () {\n    let xs :: arr[2, mut int] <- [1, 2];\n    repeat (x) <- xs { x <- 0; }\n}\n") == "let () -> f -> () {\n    let xs :: arr[2, mut int] <- [1, 2];\n    repeat (x :: mut) <- xs { x <- 0; }\n}\n");
 }

@@ -74,6 +74,14 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [P052](P052.md) | Construction builds from a pack, 'T <- [...]' |
 | [P053](P053.md) | Operators on one level with different or no associativity need parentheses to mix |
 | [P054](P054.md) | '|>' and '<|' need parentheses to mix |
+| [P055](P055.md) | A range is written in brackets |
+| [P056](P056.md) | A for-each loop is written 'repeat (x) <- xs' |
+| [P057](P057.md) | A counting loop goes over a range |
+| [P058](P058.md) | A while loop is written 'repeat (condition)' |
+| [P059](P059.md) | A loop's binder and its source are joined by '<-' |
+| [P060](P060.md) | A loop is left with '-| repeat' |
+| [P061](P061.md) | A loop goes on to its next pass with a yield to its binder or its header |
+| [P062](P062.md) | A slice is written 'xs[a, ..., <b]' |
 | [S001](S001.md) | An index has to be unsigned |
 | [S002](S002.md) | A top-level binding can't be moved |
 | [S003](S003.md) | Only an owner can move what it holds |
@@ -160,6 +168,21 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S084](S084.md) | An unscoped owner is moved before its scope ends |
 | [S085](S085.md) | A handle moved in a loop is assigned again before the iteration ends |
 | [S086](S086.md) | Nothing a live view points into is freed or moved |
+| [S087](S087.md) | An array's length is a method, not a function |
+| [S088](S088.md) | A range's elements are integers, characters, floats, or boolfs |
+| [S089](S089.md) | A range's elements have one type |
+| [S090](S090.md) | A range's first two elements differ |
+| [S091](S091.md) | An exclusivity marker agrees with the way a range counts |
+| [S092](S092.md) | A range of floats needs a stride to be counted, indexed, or looped over |
+| [S093](S093.md) | range[T] takes one type |
+| [S094](S094.md) | Counting is a range, not a function |
+| [S095](S095.md) | A range's elements can't be assigned |
+| [S096](S096.md) | A for-each loops over an array or a range |
+| [S097](S097.md) | A loop's binder over a range is never mut |
+| [S098](S098.md) | An array stays the same array while a loop goes over it |
+| [S099](S099.md) | A yield that goes on to a loop's next pass has no value |
+| [S100](S100.md) | The last element is xs[xs.len() - 1] |
+| [S101](S101.md) | A slice is never moved |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm after ones that match every value never runs |
@@ -179,7 +202,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N013](N013.md) | Pack patterns aren't supported yet |
 | [N014](N014.md) | Range patterns aren't supported yet |
 | [N015](N015.md) | Set-builder patterns aren't supported yet |
-| [N016](N016.md) | For-each loops aren't supported yet |
+| [N016](N016.md) | For-each loops aren't supported yet (retired) |
 | [N017](N017.md) | Extra operators aren't supported yet |
 | [N018](N018.md) | Protocol assertions aren't supported yet |
 | [N019](N019.md) | Type definitions aren't supported yet |
@@ -187,11 +210,11 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N021](N021.md) | Functions as values aren't supported yet |
 | [N022](N022.md) | Fields aren't supported yet |
 | [N023](N023.md) | Named packs aren't supported yet |
-| [N024](N024.md) | Slicing isn't supported yet |
+| [N024](N024.md) | Slicing isn't supported yet (retired) |
 | [N025](N025.md) | Calling anything but a function's name isn't supported yet |
 | [N026](N026.md) | old isn't supported yet |
 | [N027](N027.md) | Construction isn't supported yet |
-| [N028](N028.md) | Ranges aren't supported yet |
+| [N028](N028.md) | Ranges aren't supported yet (retired) |
 | [N029](N029.md) | Comprehensions aren't supported yet |
 | [N030](N030.md) | Folds aren't supported yet |
 | [N031](N031.md) | Types as values aren't supported yet |
@@ -199,3 +222,6 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N033](N033.md) | Moving out of an element or a pointer isn't built yet |
 | [N034](N034.md) | A test with inputs or outputs isn't built yet |
 | [N035](N035.md) | Packs whose elements have different types aren't supported yet |
+| [N036](N036.md) | Strided slices aren't supported yet |
+| [N037](N037.md) | Slicing a range isn't supported yet |
+| [N038](N038.md) | Yielding a slice out of a function isn't supported yet |

@@ -1,0 +1,139 @@
+# checks for-each loops over ranges and arrays, writing elements through a binder, leaving a loop, and going on to its next pass
+
+## ends the program only knows at run time, so the loops below can't be worked out when it compiles
+let zero :: mut <- 0;
+let ten :: mut <- 10;
+
+# a range of floats passed in, which sema can't tell has no stride
+let (r :: range[float]) -> sum -> (s :: float) {
+    let total :: mut <- 0.0;
+    repeat (x) <- r { total +<- x; }
+    total -|
+}
+
+@test
+let () -> counting -> () {
+    let s :: mut <- 0;
+    repeat (i) <- [zero, ..., <ten] { s +<- i; }
+    assert (s = 45);
+    let down :: mut <- 0;
+    repeat (i) <- [ten, ten - 2, ..., >zero] { down +<- i; }
+    assert (down = 30);
+    let none :: mut <- 0;
+    repeat (i) <- [ten, ..., <ten] { none +<- 1; }
+    assert (none = 0);
+}
+
+# a range of every value of its type has a last element, even though its length can't be counted
+@test
+let () -> everyValue -> () {
+    let n :: mut i64u <- 0;
+    repeat (b) <- [(0 :: i8u), ...] { n +<- 1; }
+    assert (n = 256);
+    let m :: mut i64u <- 0;
+    repeat (b) <- [(-128 :: i8), ..., 127] { m +<- 1; }
+    assert (m = 256);
+}
+
+@test
+let () -> characters -> () {
+    let letters :: mut <- 0;
+    repeat (c) <- ['a', ..., 'z'] { letters +<- 1; }
+    assert (letters = 26);
+    # a range of runes skips the surrogates
+    let runes :: mut i64u <- 0;
+    repeat (c) <- ['\u{D7FF}', ..., '\u{E000}'] { runes +<- 1; }
+    assert (runes = 2);
+}
+
+@test
+let () -> floats -> () {
+    let f :: mut <- 0.0;
+    repeat (x) <- [0.0, 0.5, ..., 2.0] { f +<- x; }
+    assert (f = 5.0);
+    assert (sum([1.0, 2.0, ..., 3.0]) = 6.0);
+}
+
+@test
+let () -> arrays -> () {
+    let xs :: mut <- [1, 2, 3, 4];
+    let s :: mut <- 0;
+    repeat (x) <- xs { s +<- x; }
+    assert (s = 10);
+    # a mut binder writes the element it views
+    repeat (x :: mut) <- xs { x *<- 10; }
+    assert (xs = [10, 20, 30, 40]);
+    let heap <- arr[3, mut int](7);
+    let h :: mut <- 0;
+    repeat (x) <- heap { h +<- x; }
+    assert (h = 21);
+    repeat (x :: mut) <- heap { x <- 1; }
+    assert (heap[2] = 1);
+    let empty <- arr[0, int](0);
+    let e :: mut <- 0;
+    repeat (x) <- empty { e +<- 1; }
+    assert (e = 0);
+}
+
+# rows of a grid are views too, so writing through one writes the grid
+@test
+let () -> nested -> () {
+    let grid :: mut <- [[1, 2], [3, 4]];
+    repeat (row :: mut) <- grid {
+        repeat (x :: mut) <- row { x +<- 1; }
+    }
+    assert (grid = [[2, 3], [4, 5]]);
+}
+
+@test
+let () -> leavingAndSkipping -> () {
+    let xs <- [1, 2, 3, 4, 5];
+    let t :: mut <- 0;
+    repeat (x) <- xs {
+        match { (x = 2) -> { -| x } }
+        match { (x = 5) -> { -| repeat } }
+        t +<- x;
+    }
+    assert (t = 8);
+    # -| () goes back to a while loop's condition
+    let k :: mut <- 0;
+    let odd :: mut <- 0;
+    repeat (k < 10) {
+        k +<- 1;
+        match { (k % 2 = 0) -> { -| () } }
+        odd +<- 1;
+    }
+    assert (odd = 5);
+    # -| outer () goes on to the outer loop's next pass
+    let pairs :: mut <- 0;
+    repeat outer (i) <- [zero, ..., <3] {
+        repeat (j) <- [zero, ..., <3] {
+            match { (j > i) -> { -| outer () } }
+            pairs +<- 1;
+        }
+    }
+    assert (pairs = 6);
+}
+
+# a loop over handles frees what each pass makes, whichever way the pass ends
+@test
+let () -> freesEachPass -> () {
+    let total :: mut i64u <- 0;
+    repeat (i) <- [zero, ..., <ten] {
+        let made <- arr[4, int](i);
+        match { (i % 3 = 0) -> { -| i } }
+        match { (i = 8) -> { -| repeat } }
+        total +<- made.len();
+    }
+    assert (total = 20);
+}
+
+@test(traps <- "the range has no stride to count by")
+let () -> noStride -> () {
+    _ <- sum([0.0, ..., 1.0]);
+}
+
+@test(traps <- "the range holds more elements than 'i64u' can count")
+let () -> endlessFloats -> () {
+    repeat (x) <- [0.0, 0.5, ...] { }
+}

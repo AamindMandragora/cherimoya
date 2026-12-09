@@ -1,0 +1,78 @@
+# checks slices: views of part of an array, their open ends, writing through them, and the bounds they're checked against once
+
+## ends the program only knows at run time, so the slices below are worked out when it runs
+let two :: mut i64u <- 2;
+let five :: mut i64u <- 5;
+
+# reads a borrowed array, which a slice is lent to
+let (xs :: arr[int]) -> total -> (r :: int) {
+    let s :: mut <- 0;
+    repeat (x) <- xs { s +<- x; }
+    s -|
+}
+# yields a view of one of its inputs
+let (a :: arr[int], b :: arr[int]) -> longest -> (r :: peek arr[int]) {
+    match (a.len() >= b.len()) {
+        true -> { a -| longest }
+        false -> { b -| longest }
+    }
+}
+
+@test
+let () -> ends -> () {
+    let xs <- [1, 2, 3, 4, 5];
+    let ys <- xs[1, ..., <3];
+    assert (ys.len() = 2);
+    assert (ys[0] = 2 && ys[1] = 3);
+    assert (total(xs[two, ...]) = 12);
+    assert (total(xs[..., <two]) = 3);
+    assert (total(xs[>0, ..., 1]) = 2);
+    assert (total(xs[0, ..., four()]) = 15);
+    assert (xs[two, ..., <two].len() = 0);
+    assert (xs[five, ...].len() = 0);
+    assert (xs[1, ..., <3] = [2, 3]);
+}
+let () -> four -> (r :: i64u) { 4 -| }
+
+# writing a slice's element writes its array's
+@test
+let () -> writeThrough -> () {
+    let xs :: mut <- [1, 2, 3, 4, 5];
+    let ys <- xs[1, ..., <3];
+    ys[0] <- 20;
+    assert (xs[1] = 20);
+    repeat (y :: mut) <- xs[3, ...] { y <- 0; }
+    assert (xs = [1, 20, 3, 0, 0]);
+}
+
+@test
+let () -> onTheHeap -> () {
+    let heap <- arr[five, mut int](7);
+    let hs <- heap[1, ..., 3];
+    hs[2] <- 1;
+    assert (heap[3] = 1 && total(hs) = 15);
+    # a slice of a slice
+    let inner <- hs[1, ...];
+    assert (inner.len() = 2 && inner[1] = 1);
+}
+
+# a view a function yields is bound as a view, so it's never freed twice
+@test
+let () -> viewsBind -> () {
+    let one <- arr[int]([1, 2]);
+    let two2 <- arr[int]([1, 2, 3]);
+    let long <- longest(one, two2);
+    assert (long.len() = 3);
+}
+
+@test(traps <- "the slice from 2 to 5 is past the end of 'xs', which holds 5")
+let () -> pastEnd -> () {
+    let xs <- [1, 2, 3, 4, 5];
+    _ <- xs[two, ..., five];
+}
+
+@test(traps <- "the slice counts down from 5 to 2, which needs a strided slice")
+let () -> countsDown -> () {
+    let xs <- [1, 2, 3, 4, 5, 6];
+    _ <- xs[five, ..., two];
+}

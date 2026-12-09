@@ -112,4 +112,20 @@ inline constexpr Code constructionPack{"P052", "2.4"};
 inline constexpr Code operatorMixing{"P053", "2.1"};
 // '|>' and '<|' need parentheses to mix
 inline constexpr Code pipeMixing{"P054", "2.3"};
+// a range is written in brackets, never with '..' between its ends
+inline constexpr Code dottedRange{"P055", "2.6"};
+// a for-each loop is written 'repeat (x) <- xs'
+inline constexpr Code forLoop{"P056", "3.8"};
+// a counting loop goes over a range
+inline constexpr Code cStyleFor{"P057", "3.8"};
+// a while loop is written 'repeat (condition)'
+inline constexpr Code whileLoop{"P058", "3.8"};
+// a loop's binder and its source are joined by '<-'
+inline constexpr Code loopIn{"P059", "3.8"};
+// a loop is left with '-| repeat'
+inline constexpr Code breakKeyword{"P060", "3.8"};
+// a loop goes on to its next pass with a yield to its binder or its header
+inline constexpr Code continueKeyword{"P061", "3.8"};
+// a slice is written 'xs[a, ..., <b]'
+inline constexpr Code colonSlice{"P062", "2.9"};
 }

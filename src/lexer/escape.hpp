@@ -10,7 +10,7 @@ struct Decoded {
     uint32_t value;
     size_t length;
     std::string error;
-    Code code;
+    Code code = {};
 };
 
 // checks whether a code point is a Unicode scalar value, which is every code point but the surrogates, D800 to DFFF, the halves UTF-16 pairs up, which aren't characters on their own

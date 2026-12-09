@@ -14,6 +14,7 @@ class TypeContext {
     std::map<std::pair<HandleKind, SemaType*>, HandleSemaType*> handleTypes;
     std::map<SemaType*, ViewSemaType*> viewTypes;
     std::map<SemaType*, AddressSemaType*> addressTypes;
+    std::map<SemaType*, RangeSemaType*> rangeTypes;
 
     // takes ownership of a new type and returns a pointer to it that stays valid as long as the context does
     template <typename T, typename... Args>
@@ -123,6 +124,15 @@ public:
         if (it != addressTypes.end()) return it->second;
         auto made = make<AddressSemaType>(named);
         addressTypes.emplace(named, made);
+        return made;
+    }
+
+    // interns a range type keyed by its elements' type
+    RangeSemaType* rangeType(SemaType* element) {
+        auto it = rangeTypes.find(element);
+        if (it != rangeTypes.end()) return it->second;
+        auto made = make<RangeSemaType>(element);
+        rangeTypes.emplace(element, made);
         return made;
     }
 

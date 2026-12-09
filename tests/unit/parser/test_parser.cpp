@@ -150,7 +150,7 @@ static std::string dumpExpr(const Expr& e) {
             auto& r = static_cast<const RepeatExpr&>(e);
             std::string s = "(repeat";
             if (r.name) s += ":" + std::string(r.name->text);
-            if (r.binder) s += " (for " + dumpPattern(*r.binder) + " " + dumpExpr(*r.source) + ")";
+            if (r.binder) s += " (for " + dumpPattern(*r.binder) + (r.binderType ? " :: " + dumpType(*r.binderType) : "") + " " + dumpExpr(*r.source) + ")";
             if (r.cond) s += " (while " + dumpExpr(*r.cond) + ")";
             if (r.invariant) s += " (wit " + dumpExpr(*r.invariant) + ")";
             return s + " " + dumpExpr(*r.body) + ")";
@@ -304,6 +304,7 @@ static std::string dumpStmt(const Stmt& s) {
             std::string r = "(-|";
             if (y.value) r += " " + dumpExpr(*y.value);
             if (y.target) r += " to:" + std::string(y.target->text);
+            if (y.isHeader) r += " to:()";
             return r + ")";
         }
         case StmtKind::Let: {
@@ -557,7 +558,7 @@ TEST_CASE("Parser: calls are postfix", "[parser]") {
     CHECK(parseDump(".len <| xs") == "(<| (. len) xs)");
     CHECK(parseDump("xs.len()") == "(call (. xs len))");
     CHECK(parseDump("f(g(x))") == "(call f (call g x))");
-    CHECK(parseDump("len(xs) - 1") == "(- (call len xs) 1)");
+    CHECK(parseDump("xs.len() - 1") == "(- (call (. xs len)) 1)");
     CHECK(parseDump("-f(x)") == "(pre:- (call f x))");
     CHECK(parseDump("f(x)[0]") == "(index (call f x) 0)");
     CHECK(parseDump("slot(xs, i)[]") == "(index (call slot xs i))");
@@ -692,6 +693,19 @@ TEST_CASE("Parser: ranges", "[parser]") {
     CHECK(parseDump("[<n, n - 1, ..., >0]") == "(range <n (- n 1) ... >0)");
     CHECK(parseErrors("[<n, n - 1, ..., >0]") == 0);
     CHECK(parseErrors("[a, <b]") == 1);
+    // another language's ranges are reported once and read as the range they most likely mean, so nothing after them reports again
+    CHECK(parseDump("0..n") == "(range 0 ... <n)");
+    CHECK(parseDump("0..<n") == "(range 0 ... <n)");
+    CHECK(parseDump("0..=n") == "(range 0 ... n)");
+    CHECK(parseDump("0...n") == "(range 0 ... n)");
+    CHECK(parseDump("[0..n]") == "(range 0 ... <n)");
+    CHECK(parseDump("xs[2..]") == "(index xs (range 2 ...))");
+    CHECK(parseDump("a + 1..b * 2 |> f") == "(|> (range (+ a 1) ... <(* b 2)) f)");
+    CHECK(parseDump("a || b..c") == "(range (|| a b) ... <c)");
+    CHECK(parseErrors("0..n") == 1);
+    CHECK(parseErrors("[0..n]") == 1);
+    CHECK(parseErrors("0...n") == 1);
+    CHECK(parseErrors("xs.len()") == 0);
 }
 
 // checks comprehensions, where <- after the colon starts a membership clause
@@ -747,7 +761,7 @@ TEST_CASE("Parser: golden calls and pipes", "[parser]") {
     CHECK(parseDump("double <| inc <| 2 + 3") == "(<| double (<| inc (+ 2 3)))");
     CHECK(parseDump("xs |> filter_pos |> sum |> print") == "(|> (|> (|> xs filter_pos) sum) print)");
     CHECK(parseDump("print <| format(a + b)") == "(<| print (call format (+ a b)))");
-    CHECK(parseDump("len(xs) - 1 |> f") == "(|> (- (call len xs) 1) f)");
+    CHECK(parseDump("xs.len() - 1 |> f") == "(|> (- (call (. xs len)) 1) f)");
     CHECK(parseDump("slot(xs, i)[] + get(l, i).name") == "(+ (index (call slot xs i)) (. (call get l i) name))");
     CHECK(parseDump("Ord.cmp(a, b) = 0") == "(= (call (. Ord cmp) a b) 0)");
     CHECK(parseDump("count_pairs([3, -1, 4, 1, 5], 5)") == "(call count_pairs (pack 3 (pre:- 1) 4 1 5) 5)");
@@ -848,7 +862,7 @@ TEST_CASE("Parser: types", "[parser][type]") {
     CHECK(typeDump("List[int]") == "(List int)");
     CHECK(typeDump("Map[K, V]") == "(Map K V)");
     CHECK(typeDump("List[T, A]") == "(List T A)");
-    CHECK(typeDump("Option[unscoped ptr[Expr]]") == "(Option (unscoped (ptr Expr)))");
+    CHECK(typeDump("Maybe[unscoped ptr[Expr]]") == "(Maybe (unscoped (ptr Expr)))");
     CHECK(typeDump("Fn[F, [S, T], S]") == "(Fn F (tuple S T) S)");
     CHECK(typeDump("ptr[T]") == "(ptr T)");
     CHECK(typeDump("arr[T]") == "(arr T)");
@@ -942,7 +956,7 @@ TEST_CASE("Parser: assignment and expression statements", "[parser][stmt]") {
     CHECK(stmtDump("p <- Point <- [1, 2];") == "(<- p (<- Point (pack 1 2)))");
     CHECK(stmtDump("a.b <- 1;") == "(<- (. a b) 1)");
     CHECK(stmtDump("p[] <- v;") == "(<- (index p) v)");
-    CHECK(stmtDump("_ <- write(1, s, len(s));") == "(<- _ (call write 1 s (call len s)))");
+    CHECK(stmtDump("_ <- write(1, s, s.len());") == "(<- _ (call write 1 s (call (. s len))))");
     CHECK(stmtDump("count +<- 1;") == "(+<- count 1)");
     CHECK(stmtDump("xs[i] *<- 2;") == "(*<- (index xs i) 2)");
     CHECK(stmtDump("counts[hash(k) % n] +<- 1;") == "(+<- (index counts (% (call hash k) n)) 1)");
@@ -969,6 +983,8 @@ TEST_CASE("Parser: yields", "[parser][stmt]") {
     CHECK(stmtDump("x -| match") == "(-| x to:match)");
     CHECK(stmtDump("[q, r] -|") == "(-| (pack q r))");
     CHECK(stmtDump("[a / b, a % b] -|") == "(-| (pack (/ a b) (% a b)))");
+    CHECK(stmtDump("-| ()") == "(-| to:())");
+    CHECK(stmtDump("-| outer ()") == "(-| to:outer to:())");
 }
 
 // checks wit and assert
@@ -1024,9 +1040,47 @@ TEST_CASE("Parser: repeat", "[parser][stmt]") {
     CHECK(stmtDump("repeat (i) <- xs wit {i <= n} { }") == "(expr (repeat (for i xs) (wit (chain i <= n)) (block)))");
     CHECK(stmtDump("repeat (ok) wit {inv} { }") == "(expr (repeat (while ok) (wit inv) (block)))");
     CHECK(stmtDump("repeat ([i, x]) <- enumerate(xs) { }") == "(expr (repeat (for (pack i x) (call enumerate xs)) (block)))");
-    CHECK(stmtDump("repeat (i) <- [0, 2, ..., <len(xs)] { xs[i] *<- 2; }") == "(expr (repeat (for i (range 0 2 ... <(call len xs))) (block (*<- (index xs i) 2))))");
+    CHECK(stmtDump("repeat (i) <- [0, 2, ..., <xs.len()] { xs[i] *<- 2; }") == "(expr (repeat (for i (range 0 2 ... <(call (. xs len)))) (block (*<- (index xs i) 2))))");
     CHECK(stmtDump("let v <- repeat { 1 -| };") == "(let v <- (repeat (block (-| 1))))");
     CHECK(stmtDump("repeat { x -| repeat } -|") == "(-| (repeat (block (-| x to:repeat))))");
+    CHECK(stmtDump("repeat (x :: mut) <- xs { x <- 0; }") == "(expr (repeat (for x :: (mut@value) xs) (block (<- x 0))))");
+    CHECK(stmtDump("repeat (x) <- xs { -| x }") == "(expr (repeat (for x xs) (block (-| to:x))))");
+}
+
+// checks slices, and other languages' xs[a:b], read as the slice it means after one error
+TEST_CASE("Parser: slices", "[parser][expr]") {
+    CHECK(parseDump("xs[1, ..., <3]") == "(index xs (range 1 ... <3))");
+    CHECK(parseDump("xs[1:3]") == "(index xs (range 1 ... <3))");
+    CHECK(parseDump("xs[1:]") == "(index xs (range 1 ...))");
+    CHECK(parseDump("xs[:3]") == "(index xs (range ... <3))");
+    CHECK(parseDump("xs[:]") == "(index xs (range 0 ...))");
+    CHECK(parseErrors("xs[1:3]") == 1);
+    CHECK(parseErrors("xs[::2]") == 1);
+    CHECK(parseErrors("xs[0:4:2]") == 1);
+    CHECK(parseErrors("m[i][1:]") == 1);
+}
+
+// checks other languages' loops, read as the loops they mean after one error each
+TEST_CASE("Parser: loop habits", "[parser][stmt]") {
+    CHECK(stmtDump("for x in xs { f(x); }") == "(expr (repeat (for x xs) (block (expr (call f x)))))");
+    CHECK(stmtErrors("for x in xs { f(x); }") == 1);
+    CHECK(stmtErrors("for (x in xs) { }") == 1);
+    CHECK(stmtErrors("for (const x of xs) { }") == 1);
+    CHECK(stmtErrors("for (auto& x : xs) { }") == 1);
+    CHECK(stmtErrors("for (i = 0; i < n; i++) { f(i); }") == 1);
+    CHECK(stmtErrors("for (int i = 0; i < n; i += 1) { }") == 1);
+    CHECK(stmtDump("while (n > 0) { n -<- 1; }") == "(expr (repeat (while (chain n > 0)) (block (-<- n 1))))");
+    CHECK(stmtErrors("while (n > 0) { n -<- 1; }") == 1);
+    CHECK(stmtDump("repeat (x in xs) { }") == "(expr (repeat (for x xs) (block)))");
+    CHECK(stmtErrors("repeat (x in xs) { }") == 1);
+    CHECK(stmtErrors("repeat (x : xs) { }") == 1);
+    CHECK(stmtDump("repeat (x) <- xs { break; }") == "(expr (repeat (for x xs) (block (-| to:repeat))))");
+    CHECK(stmtDump("repeat (x) <- xs { continue; }") == "(expr (repeat (for x xs) (block (-| to:x))))");
+    CHECK(stmtDump("repeat (ok) { continue; }") == "(expr (repeat (while ok) (block (-| to:()))))");
+    CHECK(stmtErrors("repeat (x) <- xs { break; }") == 1);
+    CHECK(stmtErrors("repeat (ok) { continue; }") == 1);
+    // outside a loop, break is only a name
+    CHECK(stmtErrors("break;") == 0);
 }
 
 // checks chunk with and without a name
@@ -1082,7 +1136,7 @@ TEST_CASE("Parser: golden count_pairs body", "[parser][stmt]") {
     const char* src =
         "{\n"
         "    let count :: mut i64u <- 0;\n"
-        "    let n <- len(xs);\n"
+        "    let n <- xs.len();\n"
         "    repeat outer (i) <- [0, ..., <n] {\n"
         "        match { (xs[i] < 0) -> { -| i } }                     # continue outer\n"
         "        repeat (j) <- [>i, ..., <n] {\n"
@@ -1097,7 +1151,7 @@ TEST_CASE("Parser: golden count_pairs body", "[parser][stmt]") {
     CHECK(stmtDump(src) ==
         "(expr (block"
         " (let count :: (mut@value i64u) <- 0)"
-        " (let n <- (call len xs))"
+        " (let n <- (call (. xs len)))"
         " (expr (repeat:outer (for i (range 0 ... <n)) (block"
         " (expr (match ((guard (chain (index xs i) < 0)) -> (block (-| to:i)))))"
         " (expr (repeat (for j (range >i ... <n)) (block"
@@ -1188,16 +1242,16 @@ TEST_CASE("Parser: type definitions", "[parser][decl]") {
     CHECK(stmtDump("type Pos <- [x :: f64, y :: f64] {p : p.x >= 0.0};") == "(type Pos product (refine (record x:f64 y:f64) p : (chain (. p x) >= 0.0)))");
     CHECK(stmtDump("type Shape <- Circle[f64] | Rect[f64, f64];") == "(type Shape sum (Circle f64) (Rect f64 f64))");
     CHECK(stmtDump("type Dir <- N | E | S | W;") == "(type Dir enum N E S W)");
-    CHECK(stmtDump("type Option[T] <- Some[T] | None;") == "(type Option [T] sum (Some T) None)");
+    CHECK(stmtDump("type Maybe[T] <- Some[T] | None;") == "(type Maybe [T] sum (Some T) None)");
     CHECK(stmtDump("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: int) ];")
         == "(type Ord [T] protocol (fn-decl cmp (a:(peek T) b:(peek T)) -> (r:int) no-body))");
     CHECK(stmtDump("type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T) ];")
         == "(type Num [T] protocol (fn-decl + (a:T b:T) -> (r:T) no-body) (fn-decl - (a:T) -> (r:T) no-body))");
     CHECK(stmtDump("type Spaceship[T] <- [ let (a :: peek T, b :: peek T) -> <=> -> (r :: int) ];")
         == "(type Spaceship [T] protocol (fn-decl <=> (a:(peek T) b:(peek T)) -> (r:int) no-body))");
-    CHECK(stmtDump("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= len(l.data) && written(l.data) == [0, ..., <l.count]};")
+    CHECK(stmtDump("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= l.data.len() && written(l.data) == [0, ..., <l.count]};")
         == "(type List [T A::Allocator<-Global] product (refine (record data:(arr [A] (mut@elems T)) count:i64u) l : "
-           "(&& (chain (. l count) <= (call len (. l data))) (== (call written (. l data)) (range 0 ... <(. l count))))))");
+           "(&& (chain (. l count) <= (call (. (. l data) len))) (== (call written (. l data)) (range 0 ... <(. l count))))))");
     CHECK(stmtDump("type Map[K :: Ord, V] <- [keys :: arr[K], vals :: arr[V]];") == "(type Map [K::Ord V] product (record keys:(arr K) vals:(arr V)))");
     CHECK(stmtErrors("type Bad <- Foo | std.Bar;") == 1);
     CHECK(stmtErrors("type Bad <- Foo | Bar[3];") == 1);

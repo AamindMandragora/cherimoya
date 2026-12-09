@@ -400,13 +400,17 @@ module.exports = grammar({
     // assert (condition);
     assertStatement: ($) => seq('assert', '(', field('condition', $._expression), ')', ';'),
 
-    // value -| target, where both are optional, a missing target means the innermost scope, and a name right after -| is always its target, even if, which the scanner would otherwise report when ( follows it
+    // value -| target, where both are optional, a missing target means the innermost scope, and a name right after -| is always its target, even if, which the scanner would otherwise report when ( follows it, and () after it, -| () or -| outer (), goes back to a loop's header for its next pass
     yieldStatement: ($) => prec.right(PREC.greedy, seq(
       optional(field('value', choice($._leadExpression, $._scope))),
       '-|',
       optional($._yieldTargetPosition),
       optional(field('target', choice($.identifier, 'repeat', 'match'))),
+      optional(field('header', $.loopHeader)),
     )),
+
+    // the () in -| (), a loop's header, one token so a ( that starts the next statement after a target is never taken for it
+    loopHeader: ($) => token(seq('(', /[ \t]*/, ')')),
 
     // an expression and its ;, or a scope on its own, which takes no ;
     expressionStatement: ($) => choice(seq($._leadExpression, ';'), $._scope),
@@ -713,10 +717,10 @@ module.exports = grammar({
       seq($._invariant, field('body', $.block)),
     )),
 
-    // (condition) for a while loop, or (binder) <- source for a for-each
+    // (condition) for a while loop, or (binder) <- source for a for-each, whose binder can say how it holds each element, (x :: mut)
     _repeatHeader: ($) => choice(
       seq('(', field('condition', $._expression), ')'),
-      seq('(', field('pattern', $._pattern), ')', '<-', field('source', $._expression)),
+      seq('(', field('pattern', $._pattern), optional(seq('::', field('type', $._type))), ')', '<-', field('source', $._expression)),
     ),
 
     // wit {invariant}

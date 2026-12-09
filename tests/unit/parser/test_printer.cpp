@@ -332,7 +332,7 @@ public:
                 auto& r = static_cast<const RepeatExpr&>(e);
                 std::string s = "repeat";
                 if (r.name) s += " " + std::string(r.name->text);
-                if (r.binder) s += " (" + pattern(*r.binder, depth) + ") <- " + expr(*r.source, depth, false);
+                if (r.binder) s += " (" + pattern(*r.binder, depth) + (r.binderType ? " :: " + type(*r.binderType, depth) : "") + ") <- " + expr(*r.source, depth, false);
                 if (r.cond) s += " (" + expr(*r.cond, depth, false) + ")";
                 if (r.invariant) s += " wit {" + expr(*r.invariant, depth, false) + "}";
                 return s + " " + block(*r.body, depth);
@@ -457,6 +457,7 @@ public:
                 }
                 r += "-|";
                 if (y.target) r += " " + std::string(y.target->text);
+                if (y.isHeader) r += " ()";
                 return r;
             }
             case StmtKind::Let: {
@@ -649,7 +650,7 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
         "    let v :: mut arr[16, char] <- _;\n"
         "    let buf :: unscoped <- arr[mut T](n, _);\n"
         "    xs[i] *<- 2;\n"
-        "    _ <- write(1, s, len(s));\n"
+        "    _ <- write(1, s, s.len());\n"
         "    v <+><- w;\n"
         "    swap(a, b);\n"
         "    wit {i <= n};\n"
@@ -680,6 +681,9 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
         "}\n");
     canonical("repeat (n > 0) { n -<- 1; }\n");
     canonical("repeat ([i, x]) <- enumerate(xs) { }\n");
+    canonical("repeat (x :: mut) <- xs { x <- 0; }\n");
+    canonical("repeat (x) <- xs { -| x }\n");
+    canonical("repeat outer (ok) { -| outer () }\n");
     canonical("repeat { x -| repeat }\n");
     canonical("match (s) { Some[[x <- 0, y <- py]] -> { } }\n");
     canonical("match (c) { Some[['0', ..., '9']] -> { } }\n");
@@ -701,7 +705,7 @@ TEST_CASE("Printer: closures, folds, and comprehensions", "[printer]") {
         "} : [i, x] <- enumerate(xs)];\n");
     canonical("let any <- (||, false)[x < 0 : x <- xs];\n");
     canonical("let s <- (<+>, zero)[vs];\n");
-    canonical("let n <- i32(x) + size[i32]() + len(arr[i64u]([x : x <- xs]));\n");
+    canonical("let n <- i32(x) + size[i32]() + arr[i64u]([x : x <- xs]).len();\n");
     canonical("let p <- ptr[T](value);\n");
     canonical("let o <- cmp((p :: Ord), q);\n");
 }
@@ -713,10 +717,10 @@ TEST_CASE("Printer: declarations", "[printer]") {
     canonical("type Point <- [x :: f64, y :: f64];\n");
     canonical("type Shape <- Circle[f64] | Rect[f64, f64];\n");
     canonical("type Dir <- N | E | S | W;\n");
-    canonical("type Option[T] <- Some[T] | None;\n");
+    canonical("type Maybe[T] <- Some[T] | None;\n");
     canonical("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: int) ];\n");
     canonical("type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T) ];\n");
-    canonical("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= len(l.data) && written(l.data) == [0, ..., <l.count]};\n");
+    canonical("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= l.data.len() && written(l.data) == [0, ..., <l.count]};\n");
     canonical("type Map[K :: Ord, V] <- [keys :: arr[K], vals :: mut arr[mut V]];\n");
     canonical("export [List, list_new, push, Result[dist, prev]];\n");
     canonical("import [Allocator] <- std.mem;\n");
@@ -755,7 +759,7 @@ TEST_CASE("Printer: a reference program round trip", "[printer]") {
         "}\n"
         "let (xs :: peek arr[int], target :: int) -> count_pairs -> (c :: i64u) {\n"
         "    let count :: mut i64u <- 0;\n"
-        "    let n <- len(xs);\n"
+        "    let n <- xs.len();\n"
         "    repeat outer (i) <- [0, ..., <n] {\n"
         "        match { (xs[i] < 0) -> { -| i } }                     # continue outer\n"
         "        repeat (j) <- [>i, ..., <n] {\n"

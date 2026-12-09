@@ -28,4 +28,8 @@ struct Target {
     bool isInfinite;
     // where the construct is, for notes
     Span span;
+    // a for-each's binder, whose name is a yield target that goes on to the loop's next pass, or empty
+    std::string_view binder;
+    // the loop itself, which a yield going on to its next pass records, or null for anything else
+    const Expr* loop;
 };

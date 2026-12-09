@@ -209,7 +209,16 @@ In an expression, an infix `<-` is only ever construction, so it must be followe
 - `arr[n, mut T]()`, `arr[n, mut T](fill)`, `arr[n, mut T](_)`, `arr[T](seq)`, and `ptr[T](v)` make arrays and handles (4.3).
 - A conversion takes one unnamed value, and `x |> i8` converts too.
 
-**Annotation.** `(value :: T)` checks the value against `T` and never converts it. The value is checked with `T` as its expected type, so a literal takes `T`'s type and anything else must already be a `T`: `(5 :: i8)` is an `i8`, `(300 :: i8)` doesn't fit, and `(x :: i8)` on an `int` is a mismatch. It is the way to type a literal where nothing else would, as in `(1 :: i8u) < 2`. Annotating with a protocol is ascription (2.2).
+**Implicit conversions** happen only where there's an expected type, an input, an output, an index, a yield to a typed scope, a binding's declared type, or an annotation, that isn't the value's type and that the value's type can convert to without losing anything. Inference never converts, so `let y <- x` gives `y` the type of `x`, and an exact match always wins over one that converts:
+
+- **`Some[T]` is a `T` known to be there.** It's the same value as the `T` with nothing added, so it does everything a `T` does, ordering included, and it's the variant of `Maybe[T]` that isn't `None`. A `T` converts to `Some[T]` and to `Maybe[T]`, `let m :: Maybe[int] <- 5;`, a `Some[T]` converts to `T` and to `Maybe[T]`, and a `Maybe[T]` never converts to `T` or to `Some[T]`, since it could be `None`. A `Some[x]` arm's binding is a `Some[T]`.
+- **Nesting never collapses.** `None` and `Some[None]` never convert into each other. A `Maybe[T]` converts to `Maybe[Maybe[T]]` as a `Some`, so a `None` held in a `Maybe[int]` becomes `Some[None]`, while a bare `None` where a `Maybe[Maybe[T]]` is expected is the outer one. Wrapping a handle moves it, as passing it would.
+- **Widening** an integer or a float to a type that holds every value of its own, `i32` to `i64`, or `i8u` to `i16`, always converts.
+- **Narrowing** an integer, including signed to unsigned, `int` to `i64u`, converts only where Z3 proves the value fits (10), and otherwise is an error with a fix that writes the conversion, `i64u(i)`, and points at the fact the proof needed. Z3 runs with a resource limit rather than a time limit, so a proof succeeds or fails the same way on every machine, and each proof is given only the facts it needs, and cached, so only an edit that changes one of them can change the result.
+- **Never implicit:** to or from a wrapping type, since it changes what overflow does, and between integers and floats, characters, or `boolf`s.
+- **Comparison:** `=` and `==` work on `Maybe[T]`, `m = None` and `m = 5`, where `5` converts to `Maybe[int]`, while only a `Some[T]` orders, like the `T` it is.
+
+**Annotation.** `(value :: T)` checks the value with `T` as its expected type, so it converts the way any expected type does: a literal takes `T`'s type, `(5 :: i8)` is an `i8` and `(300 :: i8)` doesn't fit, `(x :: i64)` widens an `i32`, `(x :: i8)` on an `int` needs a proof that it fits, and `(5 :: Maybe[int])` is a `Some`. It is the way to type a literal where nothing else would, as in `(1 :: i8u) < 2`. Annotating with a protocol is ascription (2.2).
 
 **Bit reinterpretation** is a stdlib intrinsic in the unsafe tier. **Size** is `size[T]()`, an intrinsic written as a function.
 
@@ -226,7 +235,7 @@ In an expression, an infix `<-` is only ever construction, so it must be followe
 
 ### 2.6 Ranges
 
-Ranges are lazy values, written as packs containing `...`:
+Ranges are lazy values of type `range[T]`, written as packs containing `...`, whose elements are integers, characters, floats, or `boolf`s of one type, worked out from the first element, the stride, and the end rather than stored. A range is copied like an `int` and owns nothing, and its ends are evaluated once, when it's made:
 
 - `[0, ..., n]` is inclusive, and `[0, ..., <n]` stops below `n`.
 - `[>0, ..., n]` starts above 0, and `[>0, ..., <n]` excludes both ends.
@@ -235,15 +244,19 @@ An **exclusivity marker** is a comparison on the bound, not a fixed start or end
 
 **Strides** come from the first two elements: `[0, 2, ..., <n]` steps by 2, and `[n, n - 1, ..., >0]` counts down.
 
-- A stride is stored as a direction bit plus an unsigned magnitude of the endpoint type's width. The direction bit shares a flags byte with the endpoint inclusivity bits, and comptime strides are never stored at all.
+- A stride is stored as a direction bit plus an unsigned magnitude of the endpoint type's width. The direction bit shares a flags byte with the endpoint inclusivity bits. Comptime strides are stored for now, and won't be once comptime arrives.
+- Without a second element, the stride is one step, the next code point for a character and the next of 256 steps for a `boolf`, and the range counts the way its markers say, or whichever way its ends lie when it's made, so `[5, ..., 0]` counts down. A range with nothing in it, `[0, ..., <0]`, is empty, not an error.
 - The magnitude is `second - first` ascending or `first - second` descending, so descending unsigned ranges never compute a negative value.
 - Equal first and second elements are an error.
 - **Iteration never overflows:** it stops by comparing the remaining distance to the end against the magnitude, never by adding the stride first. `[0, 2^63 + 1, ..., 2^64 - 1]` in `i64u` yields exactly two elements, and `[255, 128, ..., 0]` in `i8u` yields 255, 128, 1.
 
 **Other forms:**
 
-- **One-sided ranges.** `[0, ...]` is an infinite iteration source. `[..., <0]` and `[>100, ...]` are valid as patterns.
-- **Character and `boolf` ranges** work too: `['a', ..., 'z']`, `[0.5, ..., 1]`.
+- **One-sided ranges.** `[0, ...]` ends at the type's largest value, and `[..., b]` starts at its smallest, so every range has a length and indices. `[..., <0]` and `[>100, ...]` are also valid as patterns.
+- **Character and `boolf` ranges** work too: `['a', ..., 'z']`, `[0.5, ..., 1]`. A range of runes skips the surrogates, D800 to DFFF.
+- **Float ranges** compute their `i`th element as `first + i * stride`, so they don't drift. Without a stride, `[0.0, ..., 1.0]` is an interval: `has` is `0.0 <= x <= 1.0` and it compares, but it needs a stride to be counted, indexed, or looped over. `[0.0, ...]` ends at infinity, or at 448 for E4M3, which has none.
+- **Methods.** `r.len()` is the unsigned integer as wide as the elements, `i8u` for `range[i8]` or `range[char]`, `i32u` for runes, and traps when the count is one more than that type holds. `r[i]` is the `i`th element, checked like an array's index, and `r.has(x)` is exact membership. `=` compares two ranges' elements bit for bit and `==` by value, and every empty range equals every other.
+- **No stored elements.** `r[i] <- v` is `cherimoya requires an array to assign to an element, since an array is a collection that stores its elements while a range is one that lazily calculates them from how it was made, please make an array from the range`. Counting is a range, so `range(n)` is fixed to `[0, ..., <n]`.
 - **Enums are iterable over their variants**, so `[N, ..., W]` works. Cycling uses the prelude's `succ` and `pred`, which wrap modulo the number of variants.
 - **Parsing:** `...` is a pack element, not an operator. A range has exactly one `...`, at most two values before it, and one after.
 
@@ -323,7 +336,13 @@ let variance <- m[2] / m[0] - mean * mean;
   trap at line 6: index 7 is past the end of 'xs', which holds 3
   ```
 - **Nested arrays:** `m[i][j]`. An element's index runs before a value assigned to it.
-- **Slicing:** `xs[a, ..., <b]` costs O(1): one bounds check at creation, and the result is always a `peek` view. Strided slices produce a separate strided-view type.
+- **Slicing:** `xs[a, ..., <b]` costs O(1): one bounds check at creation, and the result is an `arr[T]` pointing into `xs`, a view of its elements, which writes them when they're `mut`. Every marker works, open ends are the array's, `xs[2, ...]` and `xs[..., <3]`, and its ends are unsigned like an index. A slice whose ends count down at run time traps, and so does one past the end:
+
+  ```
+  trap at line 6: the slice from 2 to 7 is past the end of 'xs', which holds 5
+  ```
+
+  A slice is never moved, a binding of one is a view without `peek`, and a function can't yield one yet. Strided slices will produce a separate strided-view type. `xs[1:3]` is fixed to `xs[1, ..., <3]`, and `xs[-1]` to `xs[xs.len() - 1]`.
 - **Dereference:** `p[]` reads the pointee, and `p[] <- v;` writes through the pointer, which needs `ptr[mut T]`. `p <- q;` rebinds the pointer itself, which needs `mut ptr[T]`.
 - **Field access through pointers** auto-dereferences: `p.x`.
 - **Address-of is type-directed.** Where a `peek T` is expected and a `T` place is supplied, a view is taken automatically, and a `ptr[T]` passed where a `peek T` is expected becomes a view. An `arr[N, T]` converts to a `peek arr[T]` view for free, and is lent the same way to an input that borrows an `arr[T]`, so `(s :: arr[i8u])` takes a string of any length. Taking a view never needs an address-of operator, and `addr` is for identity, not for reaching a place.
@@ -469,6 +488,8 @@ A statement starts with an expression, which `<-` ends, and what follows it deci
 | `-\| match` | the innermost `match` |
 | `-\| repeat` | leave the innermost loop (break) |
 | `-\| binder` | finish the current iteration of the loop binding `binder` (continue) |
+| `-\| ()` | go back to the innermost loop's header, its next element or its condition (continue) |
+| `-\| name ()` | go back to the header of the loop named `name` |
 | `-\| name` | the function or scope explicitly named `name` |
 
 A function's label is its name. After `-|`, an identifier, `repeat`, or `match` is always the target.
@@ -610,6 +631,8 @@ repeat ([i, x]) <- enumerate(xs) { }   # pack pattern binder
 ```
 
 - **For-each versus while:** `(binder) <-` is for-each, and a parenthesized expression without `<-` is a while condition, which must be a `bool`.
+- **Sources:** a range or an array, fixed, on the heap, or a slice, until `Iterable` arrives, evaluated once. Over a range, the binder is each element's value. Over an array, it's a view of each element, and `(x :: mut)` writes through it, which needs `arr[mut T]`. Replacing the looped array in the body is an error, while writing its elements is fine.
+- **Habits:** `for x in xs`, C's `for`, `while`, `break;`, and `continue;` are errors with fixes to `repeat`, `-| repeat`, `-| x`, and `-| ()`.
 - **Pack-pattern binders** destructure each element, and every name a pattern binds is a continue target.
 - **A bare `-|` in the body** leaves the loop, the same as `-| repeat`.
 - **Counters cost nothing extra:** a counter binder used only as a yield target or in `wit` invariants costs nothing at run time.
@@ -617,14 +640,14 @@ repeat ([i, x]) <- enumerate(xs) { }   # pack pattern binder
 **Loop values:**
 
 - An infinite `repeat { }` can only be left by a yield, so its type is the yielded type, or `never` if nothing leaves it.
-- A loop with a header (for-each or while) that yields values has type `Option[T]`, with `None` on natural completion.
+- A loop with a header (for-each or while) that yields values will have type `Maybe[T]`, with `None` on natural completion, once sum types arrive. Until then it can't yield a value.
 - A loop that never yields a value is `void`.
 
 **A handle declared outside a loop** can be moved inside it only if it's assigned again before the iteration ends: `cherimoya requires 'xs' to hold a value at the end of every iteration, please assign it again after moving it on line 7`. So `repeat (...) { xs <- grow(xs); }` works.
 
 **Iteration** desugars to `at(source, i)` for i = 0, 1, 2, ... until it gives `None`, through the `Iterable` protocol:
 
-- `at` gives `Option[E]`, where the element type `E` may itself be a view type.
+- `at` gives `Maybe[E]`, where the element type `E` may itself be a view type.
 - `List[T]` iterates with `E = peek T`.
 - `zip` iterates with `E = [peek A, peek B]`, a pack of views returned by value, which is peek-like and can't escape.
 - There are no iterator objects.
@@ -726,14 +749,14 @@ Both positions can apply at once. Nested arrays take one per level, so `arr[2, m
 | `arr[T]` | a handle: the elements' address and their run-time length (and an allocator instance pointer when the allocator is stateful) |
 | `arr[A, T]` | a handle whose memory came from allocator type `A`. A bare `arr[T]` is `arr[Global, T]` |
 | `ptr[T]` | a single-object owning handle, never null |
-| `Option[ptr[T]]` | a nullable pointer, `None` stored as null, with the size and ABI of a C pointer. There is no `nullptr` |
+| `Maybe[ptr[T]]` | a nullable pointer, `None` stored as null, with the size and ABI of a C pointer. There is no `nullptr` |
 | `Raw[T]` (`std.unsafe`) | a non-owning raw pointer, no drop glue, unsafe tier |
 
 Arrays and handles nest, `arr[arr[int]]`, and a fixed array can hold handles, `arr[3, ptr[int]]`.
 
 **`arr[A]` versus `arr[N]`:** the argument's kind decides. A type argument is an allocator, and a comptime integer is a size: an integer literal or an immutable binding that folds to one, as in `let N <- 2 + 1;`. Anything else, including a size below zero, is `cherimoya requires an array's size to be known when the program compiles, please use an integer literal or an immutable binding of one`.
 
-**`Option` is built into the compiler,** ahead of user generics, so handles, iteration, and loop values can use it from the start. It is still written and behaves as an ordinary generic sum, `Some[T] | None`.
+**`Maybe` is built into the compiler,** ahead of user generics, so handles, iteration, and loop values can use it from the start. It is still written and behaves as an ordinary generic sum, `Some[T] | None`.
 
 **Handle size** is two words for zero-sized allocators (`Global`, `Chunk`). A stateful allocator adds a third word pointing at its instance. **Moving** a handle costs O(1) and copies no elements.
 
@@ -777,7 +800,7 @@ A handle whose size the program knows when it compiles, and that never leaves it
 
 **Moving out.** Moving a value that lives on the stack out of its scope is a compile error, and `unscoped` is how a value is made to outlive it.
 
-**Unbound constructions** take their placement from the expected type: a construction flowing into an output declared `Option[unscoped ptr[Expr]]` is allocated on the heap.
+**Unbound constructions** take their placement from the expected type: a construction flowing into an output declared `Maybe[unscoped ptr[Expr]]` is allocated on the heap.
 
 **Fields:** owning `ptr` fields always point to the heap, and unbounded array fields are always on the heap.
 
@@ -814,7 +837,7 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 - **A view is transparent.** It reads and writes as the place it views, `peek T` for a place of any type, and holds that place's address, so `let v :: peek mut <- x; v <- 5;` writes `x`. It never owns or frees what it views, can't be rebound, and is made from a place, or from a call that yields a view of places. What it can write has to be writable where it comes from.
 - **Paths.** A view remembers exactly what it views: the binding at its base and every index and pointer after it, `grid[2][0]` or `p[]`. Two paths overlap when one runs into the other, an index known when the program compiles tells elements apart, and one known only at run time might be any element, until Z3 can prove two indices differ.
 - **Only memory going away matters.** Any number of views can read and write the same place, so aliasing writes are allowed. While a view is live, from where it's made to its last use, nothing it points into can be freed or moved: its root can't be moved, nothing its path runs through can be replaced, and nothing past where it points can be written over where what's written owns memory, including by an input that could do any of those. A view of a place itself survives that place being replaced, since it points at the place, which holds the new value. Each conflict is an error where it happens: `cherimoya requires 'grid' to stay where it is while 'e' views it, please use 'e' for the last time before this`.
-- **Return elision:** a function may yield a view, alone or inside a type such as `Option[peek T]` or `[peek A, peek B]`, when every view in it is of one of its inputs that are views. There are no lifetime annotations. At the call site, the result views every argument passed to an input that's a view, and a view of a value that isn't a place, which is gone once its statement ends, is an error.
+- **Return elision:** a function may yield a view, alone or inside a type such as `Maybe[peek T]` or `[peek A, peek B]`, when every view in it is of one of its inputs that are views. There are no lifetime annotations. At the call site, the result views every argument passed to an input that's a view, and a view of a value that isn't a place, which is gone once its statement ends, is an error.
 - **Inputs.** An input of an owning type is a view without saying so, and `peek` makes any input one, so `(n :: peek mut int)` writes its caller's `int`.
 - **Peek-like types:** a type with a peek field is itself peek-like, and so are packs containing views or addresses and closures with implicit captures. Values of peek-like types follow the same rules, so a record holding a view lives in bindings and inputs, is yielded only when its views are of the function's inputs, and is never put on the heap or inside a type that isn't peek-like.
 - **Views are second-class.** Nothing but a peek-like type holds a view, so a view never needs a name for how long it lives, and cherimoya never has lifetime annotations. Data that points at other data, like a graph, holds indices into what owns it.
@@ -847,7 +870,7 @@ Arrays may be created uninitialized, with `<- _` or `arr[n, mut T](_)`. Until Z3
 
 ### 4.9 Allocators
 
-- **`Allocator[A]`** is a lang protocol: `alloc[E]` gives `Option[unscoped arr[A, mut E]]` (uninitialized), and `release` takes memory back.
+- **`Allocator[A]`** is a lang protocol: `alloc[E]` gives `Maybe[unscoped arr[A, mut E]]` (uninitialized), and `release` takes memory back.
 - **`Global`** is zero-sized and the program-wide default. Its methods are compiler-provided, and use the system's allocator, or whatever a kernel registers with `@globalAllocator`. Running out of memory traps.
 - **The allocator is part of the handle type,** so drop glue always releases memory to the right allocator.
 - **Generic defaults** use `<-`: `A :: Allocator <- Global`.
@@ -879,7 +902,7 @@ Every type definition has the form `type Name[generics] <- RHS;`:
 | sum | `type Shape <- Circle[f64] \| Rect[f64, f64];` | tagged, two or more alternatives |
 | enum | `type Dir <- N \| E \| S \| W;` | a payload-free sum, iterable over its variants |
 | protocol | `type Ord[T] <- [let (a :: peek T, b :: peek T) -> cmp -> (r :: int)];` | a pack of signatures, separated by commas, recognized by the leading `let` |
-| generic | `type Option[T] <- Some[T] \| None;` | |
+| generic | `type Maybe[T] <- Some[T] \| None;` | |
 
 A single alternative is never a sum, so `type Wrapper <- Foo[int];` is a newtype of `Foo[int]`. Type aliases and unsafe unions don't exist.
 
@@ -948,7 +971,7 @@ let (a :: Vec2) -> - -> (r :: Vec2) { [-a.x, -a.y] -| }
 | `Default[T]` (`default`) | filled constructors, generic defaults |
 | `Clone[T]` (`clone`) | deep copies |
 | `Drop[T]` (`drop`) | custom cleanup at the end of a scope |
-| `Iterable[T, E]` (`at(s, i) -> Option[E]`, `E` may be a view type) | `repeat (x) <- xs`, membership clauses |
+| `Iterable[T, E]` (`at(s, i) -> Maybe[E]`, `E` may be a view type) | `repeat (x) <- xs`, membership clauses |
 | `Allocator[A]` (`alloc`, `release`) | `unscoped` allocation, handles, `chunk` |
 | `Fn[F, [Args], R]` | closures and functions as values |
 
@@ -1080,7 +1103,7 @@ let [generics] (inputs) -> name -> (outputs) wit {obligations} { body }
 - **Inputs** are `(name :: Type {refinement} <- default, ...)`, or `()` for none. Every input has a type.
 - **Outputs** are named, `(name :: Type {refinement}, ...)`, or `()` for void. The names exist for contracts and documentation, and values are produced by yields. One output gives the function that output's type. A function's type is written `(int, int) : bool`.
 - **Multiple outputs** are yielded as a pack: `[q, r] -|`.
-- **Qualifiers on output types** decide placement for what flows into them: `(e :: Option[unscoped ptr[Expr]])`.
+- **Qualifiers on output types** decide placement for what flows into them: `(e :: Maybe[unscoped ptr[Expr]])`.
 - **The name slot** holds an identifier or any overloadable operator (5.3).
 - **The optional `wit { }`** holds function-level obligations, and later termination measures.
 - **The body** is the function's own scope. Its final yield is the result, and early exits are `-| name`.
@@ -1155,7 +1178,7 @@ Cherimoya has no macros. Compile-time evaluation, in the manner of Zig, does wha
   import [Allocator] <- std.mem;
   import [Raw] <- std.unsafe;
   ```
-- **The prelude** (`core`) is imported everywhere. It holds `Option` and the lang protocols, `Global`, `max`, `min`, `succ`, `pred`, `zip` (a lazy lockstep sequence over two iterables, yielding `[peek A, peek B]` and stopping at the shorter one), and `enumerate` (a lazy sequence yielding `[i, peek E]`).
+- **The prelude** (`core`) is imported everywhere. It holds `Maybe` and the lang protocols, `Global`, `max`, `min`, `succ`, `pred`, `zip` (a lazy lockstep sequence over two iterables, yielding `[peek A, peek B]` and stopping at the shorter one), and `enumerate` (a lazy sequence yielding `[i, peek E]`).
 
 **stdcheri** is the standard library:
 
@@ -1212,7 +1235,7 @@ An attribute is `@name(args)` followed by what it applies to, and attributes sta
 - **`@extern("c")`** declares a foreign function. The FFI is universal: C is the first target, not the only one.
 - **ABI mapping:**
   - Handles lower to their data pointer at C boundaries.
-  - `Option[ptr[T]]` has the ABI of a nullable C pointer.
+  - `Maybe[ptr[T]]` has the ABI of a nullable C pointer.
   - `Raw[T]` has the ABI of a C pointer.
   - `ptr[void]` is an untyped pointer for foreign code.
   - An `unscoped` handle passed to an extern input declared `unscoped` is discharged.
@@ -1322,7 +1345,7 @@ this side is 'int'
 | `-g` | every function by its source name, the line of every instruction, every binding and input with its type, and every scope |
 | `-gline-tables-only` | function names and lines, for breakpoints and backtraces |
 
-Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `boolf` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, and show arrays by their elements, `arr[int] of 3 = {1, 2, 3}`.
+Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `boolf` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[int] of 3 = {1, 2, 3}`, and show ranges the way they're written, with their real last element, `range[int] = [0, 2, ..., 8]`.
 
 ### 14.3 Editors
 

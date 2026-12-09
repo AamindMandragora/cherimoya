@@ -58,4 +58,5 @@
 (operatorReference) @operator
 ["::" "->" "<-"] @operator
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
+(loopHeader) @punctuation.bracket
 ["," ";" "."] @punctuation.delimiter

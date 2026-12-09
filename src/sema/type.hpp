@@ -12,6 +12,7 @@ enum class SemaTypeKind {
     Handle,
     View,
     Address,
+    Range,
     Function,
     Error
 };
@@ -199,6 +200,21 @@ public:
 // the address type a sema type is, or null if it isn't one
 inline AddressSemaType* asAddress(SemaType* type) {
     return type != nullptr && type->kind == SemaTypeKind::Address ? static_cast<AddressSemaType*>(type) : nullptr;
+}
+
+// a range is a sequence worked out from its ends and its stride rather than stored, so it owns nothing and copies like an int, and like an array on the heap, its length is decided at run time, where its elements are integers, characters, floats, or boolfs
+class RangeSemaType : public SemaType {
+public:
+    SemaType* element;
+    RangeSemaType(SemaType* e) : SemaType(SemaTypeKind::Range), element(e) {}
+    std::string toString() const override {
+        return "range[" + element->toString() + "]";
+    }
+};
+
+// the range type a sema type is, or null if it isn't one
+inline RangeSemaType* asRange(SemaType* type) {
+    return type != nullptr && type->kind == SemaTypeKind::Range ? static_cast<RangeSemaType*>(type) : nullptr;
 }
 
 // whether a value holds addresses, an address or an array or a pointer holding them, which keeps the places they name where they are while it's used

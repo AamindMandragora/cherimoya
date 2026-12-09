@@ -5,7 +5,8 @@ Outline, not yet written.
 ## Covers
 
 - `repeat` with a condition, and a loop's state
-- Leaving a loop with `-|`, and labels for nested ones
+- Counting with ranges, `[0, ..., <n]`, and strides, `[0, 2, ..., <n]`
+- Leaving a loop with `-| repeat`, going on to the next pass with `-| ()`, and labels for nested ones
 
 ## Example
 

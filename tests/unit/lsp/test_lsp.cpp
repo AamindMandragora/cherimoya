@@ -125,6 +125,9 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     // a built-in type or keyword shows what it means
     CHECK(shown(offsetOf(text, "int")) == "```cherimoya\nint\n```\n`int` is `i64`, a 64-bit signed integer that traps on overflow.");
     CHECK(shown(offsetOf(text, "let")) == "```cherimoya\nlet\n```\nDeclares a binding, `let x <- 5;`, or a function, `let (n :: int) -> f -> (r :: int) { ... }`.");
+    // range is a name, not a keyword, and hovers with what it means too
+    Document ranged("file:///r.moya", "let r :: range[int] <- [0, ..., 5];");
+    CHECK(stringOf(*hover(ranged, 10).getAsObject()->get("contents"), "value").rfind("```cherimoya\nrange\n```\nA range of integers", 0) == 0);
     CHECK(typeHelp("i8uw") == "An 8-bit unsigned integer that wraps on overflow, keeping the low bits like the hardware does.");
     CHECK(typeHelp("i128u") == "A 128-bit unsigned integer that traps on overflow.");
     CHECK(typeHelp("f16n") == "IEEE half precision, which can hold a NaN and orders it below every number.");

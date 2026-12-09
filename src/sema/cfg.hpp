@@ -80,6 +80,9 @@ class Ownership {
         std::optional<std::string_view> label;
         size_t block;
         size_t scopes;
+        // a loop, and its header, where a yield going on to its next pass goes, or null and 0 for anything else
+        const Expr* loop;
+        size_t header;
     };
 
     DiagnosticEngine& engine;
@@ -311,6 +314,17 @@ class Ownership {
     // a yield leaves every scope between it and its target, freeing what's left in them, and goes on after the target, where leaving the function goes nowhere
     void yield(YieldStmt& y) {
         if (y.value) expr(*y.value);
+        // going on to a loop's next pass leaves its body's scopes and goes back to its header
+        if (y.skipped) {
+            for (size_t i = exits.size(); i-- > 0;) {
+                if (exits[i].loop != y.skipped) continue;
+                leave(exits[i].scopes, &y, y.span);
+                link(current, exits[i].header, &y, y.span, true);
+                break;
+            }
+            current = newBlock();
+            return;
+        }
         Exit* target = nullptr;
         for (size_t i = exits.size(); i-- > 0;) {
             Exit& exit = exits[i];
@@ -340,7 +354,7 @@ class Ownership {
     // a block or a chunk: a scope a yield can leave by, which goes on after it
     void construct(std::vector<std::unique_ptr<Stmt>>& stmts, TargetKind kind, const std::optional<Token>& name) {
         size_t after = newBlock();
-        exits.push_back({kind, name ? std::optional<std::string_view>(name->text) : std::nullopt, after, scopes.size()});
+        exits.push_back({kind, name ? std::optional<std::string_view>(name->text) : std::nullopt, after, scopes.size(), nullptr, 0});
         Span end = stmts.empty() ? Span{} : Span{stmts.back()->span.end, stmts.back()->span.end};
         body(stmts, after, end);
         exits.pop_back();
@@ -351,7 +365,7 @@ class Ownership {
     void match(MatchExpr& m) {
         if (m.subject) expr(*m.subject);
         size_t after = newBlock();
-        exits.push_back({TargetKind::Match, m.name ? std::optional<std::string_view>(m.name->text) : std::nullopt, after, scopes.size()});
+        exits.push_back({TargetKind::Match, m.name ? std::optional<std::string_view>(m.name->text) : std::nullopt, after, scopes.size(), nullptr, 0});
         for (auto& arm : m.arms) {
             size_t armBlock = newBlock();
             size_t next = newBlock();
@@ -360,7 +374,7 @@ class Ownership {
             link(current, armBlock, nullptr, arm.span);
             if (!isCatchAll) link(current, next, nullptr, arm.span);
             current = armBlock;
-            exits.push_back({TargetKind::Arm, std::nullopt, after, scopes.size()});
+            exits.push_back({TargetKind::Arm, std::nullopt, after, scopes.size(), nullptr, 0});
             body(arm.body->stmts, after, Span{arm.body->span.end - 1, arm.body->span.end});
             exits.pop_back();
             current = next;
@@ -370,8 +384,9 @@ class Ownership {
         current = after;
     }
 
-    // a loop's header decides whether the body runs again, where a loop with a condition goes on after it when the condition fails, and the body's end goes back to the header
+    // a loop's header decides whether the body runs again, where a for-each's source is found once before it, a loop with a header goes on after it when the condition fails or the elements run out, and the body's end goes back to the header
     void repeat(RepeatExpr& r) {
+        if (r.source) expr(*r.source);
         size_t header = newBlock();
         link(current, header, nullptr, r.span);
         current = header;
@@ -379,10 +394,13 @@ class Ownership {
         size_t loop = newBlock();
         size_t after = newBlock();
         link(current, loop, nullptr, r.span);
-        if (r.cond) link(current, after, &r, r.span);
+        if (r.cond || r.binder) link(current, after, &r, r.span);
         loopHeaders.push_back({header, loop});
-        exits.push_back({TargetKind::Loop, r.name ? std::optional<std::string_view>(r.name->text) : std::nullopt, after, scopes.size()});
+        exits.push_back({TargetKind::Loop, r.name ? std::optional<std::string_view>(r.name->text) : std::nullopt, after, scopes.size(), &r, header});
         current = loop;
+        // a binder that views an element starts viewing it at the top of every pass
+        const Symbol* binder = r.binder && r.binder->kind == PatternKind::Binder ? static_cast<BinderPattern&>(*r.binder).decl : nullptr;
+        if (binder && facts.views.count(binder)) add(stepOf(Step::View, binder, binder->span));
         body(r.body->stmts, header, Span{r.body->span.end - 1, r.body->span.end}, true);
         exits.pop_back();
         current = after;
@@ -599,7 +617,7 @@ public:
                 add(stepOf(Step::Bind, input.decl, input.decl->span));
             }
         }
-        exits.push_back({TargetKind::Function, name, 0, 0});
+        exits.push_back({TargetKind::Function, name, 0, 0, nullptr, 0});
         for (auto& s : fn.body->stmts) stmt(*s);
         leave(0, &fn.body->stmts, Span{fn.body->span.end - 1, fn.body->span.end});
         exits.pop_back();

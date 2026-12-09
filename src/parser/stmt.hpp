@@ -50,6 +50,10 @@ class YieldStmt : public Stmt {
 public:
     std::unique_ptr<Expr> value;
     std::optional<Token> target;
+    // whether it goes back to a loop's header, -| () or -| outer (), for the loop's next pass
+    bool isHeader = false;
+    // the loop it goes on to the next pass of, when it's -| () or a yield to a for-each's binder, which sema finds
+    const Expr* skipped = nullptr;
     YieldStmt(std::unique_ptr<Expr> v, std::optional<Token> t, Span s) : Stmt(StmtKind::Yield, s), value(std::move(v)), target(t) {}
 };
 

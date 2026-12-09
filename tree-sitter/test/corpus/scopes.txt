@@ -224,6 +224,49 @@ match { }
     (matchExpression)))
 
 ================================================================================
+loop binders that write elements, and going on to a loop's next pass
+================================================================================
+
+repeat (x :: mut) <- xs { x <- 0; }
+repeat (x) <- xs { -| x }
+repeat outer (ok) { -| outer () }
+repeat (ok) { -| () }
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (expressionStatement
+    (repeatExpression
+      pattern: (identifier)
+      type: (qualifiedType)
+      source: (identifier)
+      body: (block
+        (assignmentStatement
+          place: (identifier)
+          value: (integer)))))
+  (expressionStatement
+    (repeatExpression
+      pattern: (identifier)
+      source: (identifier)
+      body: (block
+        (yieldStatement
+          target: (identifier)))))
+  (expressionStatement
+    (repeatExpression
+      name: (identifier)
+      condition: (identifier)
+      body: (block
+        (yieldStatement
+          target: (identifier)
+          header: (loopHeader)))))
+  (expressionStatement
+    (repeatExpression
+      condition: (identifier)
+      body: (block
+        (yieldStatement
+          header: (loopHeader))))))
+
+================================================================================
 every form of repeat
 ================================================================================
 

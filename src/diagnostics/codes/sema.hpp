@@ -106,7 +106,7 @@ inline constexpr Code operatorOverloading{"N008", "5.3"};
 inline constexpr Code genericFunctions{"N009", "5.4"};
 // a binding whose pattern takes a value apart
 inline constexpr Code destructuring{"N010", "3.2"};
-// a value yielded out of a loop with a header, which will make the loop an Option
+// a value yielded out of a loop with a header, which will make the loop a Maybe
 inline constexpr Code loopHeaderValue{"N011", "3.8"};
 // a variant pattern, which sums bring
 inline constexpr Code variantPatterns{"N012", "3.6"};
@@ -132,7 +132,7 @@ inline constexpr Code functionValues{"N021", "2.12"};
 inline constexpr Code fields{"N022", "2.10"};
 // a named pack, which is a record
 inline constexpr Code namedPacks{"N023", "2.10"};
-// a slice of an array
+// retired once slices were built, and kept so the code is never given out again
 inline constexpr Code slicing{"N024", "2.9"};
 // a call of anything but a function's name
 inline constexpr Code calleeName{"N025", "2.2"};
@@ -140,7 +140,7 @@ inline constexpr Code calleeName{"N025", "2.2"};
 inline constexpr Code oldValues{"N026", "5.2"};
 // a construction from a pack
 inline constexpr Code construction{"N027", "2.4"};
-// a range as a value
+// retired once ranges were built, and kept so the code is never given out again
 inline constexpr Code ranges{"N028", "2.6"};
 // a comprehension
 inline constexpr Code comprehensions{"N029", "2.7"};
@@ -250,8 +250,44 @@ inline constexpr Code unscopedUnmoved{"S084", "4.1"};
 inline constexpr Code loopMove{"S085", "3.8"};
 // nothing a live view points into can be freed or moved
 inline constexpr Code viewedMoved{"S086", "4.7"};
+// an array's length is its method, len, never a function called on it
+inline constexpr Code lenFunction{"S087", "2.2"};
+// a range's elements are integers, characters, floats, or boolfs
+inline constexpr Code rangeElement{"S088", "2.6"};
+// a range's elements have one type
+inline constexpr Code rangeOneType{"S089", "2.6"};
+// a range's first two elements differ, since their difference is its stride
+inline constexpr Code strideZero{"S090", "2.6"};
+// an exclusivity marker agrees with the way a range counts
+inline constexpr Code markerDirection{"S091", "2.6"};
+// a range of floats needs a stride to be counted, indexed, or looped over
+inline constexpr Code floatStride{"S092", "2.6"};
+// range[T] takes one type
+inline constexpr Code rangeTypeArgs{"S093", "2.6"};
+// counting is a range, never a function called range
+inline constexpr Code rangeFunction{"S094", "2.6"};
+// a range's elements can't be assigned, since it never stores them
+inline constexpr Code rangeAssign{"S095", "2.6"};
+// a for-each loops over an array or a range
+inline constexpr Code loopSource{"S096", "3.8"};
+// a loop's binder over a range is a value, so it's never mut
+inline constexpr Code rangeBinderMut{"S097", "3.8"};
+// an array stays the same array while a loop goes over it
+inline constexpr Code loopedReplaced{"S098", "3.8"};
+// a yield that goes on to a loop's next pass has no value
+inline constexpr Code skipValue{"S099", "3.8"};
+// the last element is xs[xs.len() - 1], since an index is never negative
+inline constexpr Code negativeIndex{"S100", "2.9"};
+// a slice views elements another array owns, so it's never moved
+inline constexpr Code sliceMoved{"S101", "2.9"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
 // a pack's elements share one type until tuples come
 inline constexpr Code packTuple{"N035", "2.10"};
+// a slice that skips elements or counts down
+inline constexpr Code stridedSlice{"N036", "2.9"};
+// slicing a range
+inline constexpr Code rangeSlice{"N037", "2.9"};
+// a function yielding a slice through a view output
+inline constexpr Code sliceYield{"N038", "2.9"};
 }

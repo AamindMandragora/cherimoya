@@ -87,15 +87,15 @@ The pipeline itself, from tokens to the first executable.
 
 ### 5. Collections
 
-- [5.1](commit_5.1.md) Ranges, For-Each Loops and Slices (next)
+- [5.1](commit_5.1.md) Ranges, For-Each Loops and Slices
 - 5.2 Tuples and destructuring
 - 5.3 Range, pack and set-builder patterns, and intervals
 - Planned: comprehensions, folds and loops whose headers yield values; dictionaries
 
 ### 6. Types
 
-- 6.1 Records, sums (`Maybe[T]`, `Maybe[T, E]`), enums, type definitions, multiple outputs, full exhaustiveness
-- 6.2 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels
+- 6.1 Records, sums (`Maybe[T]`, `Maybe[T, E]`), enums, type definitions, multiple outputs, full exhaustiveness, and `T` and `Some[T]` converting to each other and to `Maybe[T]` where one is expected
+- 6.2 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels, and `Int` and `Float` as protocols replacing the `int` and `float` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 
 ### 7. Functions
@@ -104,8 +104,8 @@ The pipeline itself, from tokens to the first executable.
 
 ### 8. Contracts
 
-- 8.1 Z3 contracts on integers, booleans, arrays, and ranges: preconditions and postconditions with `wit`, loop invariants, counterexamples, and checks that are proven removed (built right after 5.3)
-- Planned: refinements and `old`, assumptions, fuzzing against contracts, the verifier moving onto the control-flow graph
+- 8.1 Z3 contracts on integers, booleans, arrays, and ranges: preconditions and postconditions with `wit`, loop invariants, counterexamples, and checks that are proven removed, implicit widening, and implicit narrowing where it's proven to fit (built right after 5.3)
+- Planned: refinements and `old`, assumptions, fuzzing against contracts, the verifier moving onto the control-flow graph, lemmas, ghost functions and axioms, and proof hints (`assert` steps, `calc` chains, induction by recursion)
 
 ### 9. Modules and stdcheri
 
@@ -136,6 +136,10 @@ The pipeline itself, from tokens to the first executable.
 - [12.13](commit_12.13.md) Error Codes
 - 12.14 Agent tooling: `--diagnostics=json` and SARIF, test results as JSON, and `cheri guide` by topic or reference section
 - Planned: `cheri fmt`, `cheri doc`, `cheri bench`, a REPL with a JIT, custard (the package manager), hot reload
+
+### 13. Proofs
+
+- Planned, after stdcheri: a logic layer with its own universe levels, separate from comptime's `type`, a small kernel that checks proofs, program functions translated into the logic, Z3 as one tactic among others, `.poya` files of proofs, and a basic algebra library, with group theory as the benchmark
 
 ### Not Placed Yet
 

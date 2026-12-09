@@ -11,6 +11,12 @@ class Parser {
     size_t cursor;
     // set while parsing the top of a statement or a comprehension clause, where <- is an assignment or a membership clause instead of a construction
     bool arrowStops;
+    // the loops around what's being parsed, innermost last, each with its binder's name if it's a for-each with one, so 'continue' can be pointed at it
+    struct Loop {
+        bool isForEach;
+        std::string_view binder;
+    };
+    std::vector<Loop> loops;
 
     // returns the token at an index, or EOF if that's past the end
     const Token& at(size_t index) {
@@ -124,6 +130,74 @@ class Parser {
         return bindingPower(tok.op->level);
     }
 
+    // how strongly another language's range, 0..n, binds to its start: looser than ||, as in Rust, and tighter than a pipe
+    static constexpr int dottedPower = 35;
+
+    // checks whether a range the way another language writes it starts here, after a value: two dots that touch, or '...'
+    bool isDottedRange() {
+        if (peek().kind == TokenKind::Ellipsis) return true;
+        return peek().kind == TokenKind::Dot && peekAt(1).kind == TokenKind::Dot && peekAt(1).loc == peek().loc + 1;
+    }
+
+    // reads 0..n, 0..<n, 0..=n, 0...n, or 0.. as the range it means, reporting it with a fix for each way it could be meant, where 0..n stops below n in Rust and includes it in Kotlin and Haskell, so it gets both, and a range alone in brackets, [0..n], is fixed inside them
+    std::unique_ptr<Expr> parseDottedRange(std::unique_ptr<Expr> first) {
+        auto dots = advance();
+        std::string spelling = "...";
+        std::optional<Token> marker;
+        bool isAmbiguous = false;
+        if (dots.kind == TokenKind::Dot) {
+            advance();
+            spelling = "..";
+            if (peek().kind == TokenKind::Lt) {
+                marker = advance();
+                spelling = "..<";
+            } else if (peek().kind == TokenKind::Eq) {
+                advance();
+                spelling = "..=";
+            } else {
+                isAmbiguous = true;
+            }
+        }
+        std::unique_ptr<Expr> last;
+        if (!isBoundary(peek().kind) && peek().kind != TokenKind::Comma) last = parseExpr(dottedPower);
+        Span span{first->span.start, last ? last->span.end : prevEnd()};
+        std::string_view text = engine.getManager().text();
+        std::string from(text.substr(first->span.start, first->span.length()));
+        std::string to = last ? std::string(text.substr(last->span.start, last->span.length())) : "";
+        // a range alone in brackets keeps them, so only what's inside is rewritten
+        size_t before = span.start;
+        while (before > 0 && text[before - 1] == ' ') before--;
+        size_t after = span.end;
+        while (after < text.size() && text[after] == ' ') after++;
+        bool isBracketed = before > 0 && text[before - 1] == '[' && after < text.size() && text[after] == ']';
+        auto written = [&](const std::string& end) { return isBracketed ? from + ", ..., " + end : "[" + from + ", ..., " + end + "]"; };
+        auto shown = [&](const std::string& end) { return "[" + from + ", ..., " + end + "]"; };
+        std::vector<Fix> fixes;
+        std::string example;
+        if (!last) {
+            example = "'[" + from + ", ...]'";
+            fixes.push_back({"Write it as '[" + from + ", ...]'", {{span, isBracketed ? from + ", ..." : "[" + from + ", ...]"}}});
+        } else if (isAmbiguous) {
+            example = "'" + shown("<" + to) + "' stops below " + to + ", and '" + shown(to) + "' includes it";
+            fixes.push_back({"Stop below '" + to + "'", {{span, written("<" + to)}}});
+            fixes.push_back({"Include '" + to + "'", {{span, written(to)}}});
+        } else {
+            std::string end = marker ? "<" + to : to;
+            example = "'" + shown(end) + "'";
+            fixes.push_back({"Write it as '" + shown(end) + "'", {{span, written(end)}}});
+        }
+        engine.printError(codes::dottedRange, "cherimoya uses '[a, ..., b]' for a range instead of 'a" + spelling + (last ? "b" : "") + "' as follows: " + example, span, {}, fixes);
+        // it's read as the range it most likely means, so nothing after it reports again
+        if (isAmbiguous) marker = Token(TokenKind::Lt, "<", dots.loc, nullptr);
+        std::vector<RangeElem> elems;
+        elems.push_back({std::move(first), std::nullopt});
+        elems.push_back({nullptr, std::nullopt});
+        if (last) elems.push_back({std::move(last), marker});
+        auto range = std::make_unique<RangeExpr>(std::move(elems), span);
+        range->isDotted = true;
+        return range;
+    }
+
     // removes the name from an element that can't have one: the name, its <-, and the space after them
     template <typename Elem>
     Fix unnaming(const Elem& e) {
@@ -172,15 +246,16 @@ class Parser {
         return tokens.size() - 1;
     }
 
-    // checks for a comma between open and close that isn't nested inside another bracket
-    bool hasTopLevelComma(size_t open, size_t close) {
+    // checks for a token of a kind between open and close that isn't nested inside another bracket
+    bool hasTopLevel(size_t open, size_t close, TokenKind kind) {
         int depth = 0;
         for (size_t i = open + 1; i < close; i++) {
             depth += depthChange(tokens[i].kind);
-            if (depth == 0 && tokens[i].kind == TokenKind::Comma) return true;
+            if (depth == 0 && tokens[i].kind == kind) return true;
         }
         return false;
     }
+
 
     // parses with arrowStops set one way, then puts it back, for the places that decide whether <- ends an expression
     template <typename F>
@@ -247,7 +322,7 @@ class Parser {
             std::string op(tokens[openIdx + 1].text);
             return skip(codes::bareOperator, "cherimoya requires a bare operator to be a fold's reducer, please write '(" + op + ", seed)[xs]' since '(" + op + ")' on its own is reserved");
         }
-        if (hasTopLevelComma(openIdx, close)) {
+        if (hasTopLevel(openIdx, close, TokenKind::Comma)) {
             if (closed && after == TokenKind::LBracket) return parseFold(open, close);
             return skip(codes::tupleParens, "cherimoya uses packs for tuples instead of parentheses as follows: [a, b]", closed ? brackets("Write it as a pack, '[...]'") : std::vector<Fix>{});
         }
@@ -409,6 +484,11 @@ class Parser {
                 range.push_back({std::move(e.value), e.marker});
             }
             return std::make_unique<RangeExpr>(std::move(range), span);
+        }
+
+        // another language's range alone in brackets, [0..n], is the range, not a pack holding one
+        if (elems.size() == 1 && elems[0].value && elems[0].value->kind == ExprKind::Range && static_cast<RangeExpr&>(*elems[0].value).isDotted && !elems[0].name && !elems[0].marker) {
+            return std::move(elems[0].value);
         }
 
         // anything else is a pack
@@ -604,7 +684,15 @@ class Parser {
         if (next == TokenKind::Identifier || next == TokenKind::KwRepeat || next == TokenKind::KwMatch) {
             target = advance();
         }
-        return std::make_unique<YieldStmt>(std::move(value), target, Span{start, prevEnd()});
+        // -| () goes back to a loop's header for its next pass, and -| outer () to a named loop's
+        bool isHeader = peek().kind == TokenKind::LParen && peekAt(1).kind == TokenKind::RParen && (!target || target->kind == TokenKind::Identifier);
+        if (isHeader) {
+            advance();
+            advance();
+        }
+        auto yield = std::make_unique<YieldStmt>(std::move(value), target, Span{start, prevEnd()});
+        yield->isHeader = isHeader;
+        return yield;
     }
 
     // expects the ; that ends a statement, without consuming something else in its place or piling onto an earlier error
@@ -742,18 +830,30 @@ class Parser {
     std::unique_ptr<Expr> parseRepeat(const Token& start) {
         auto name = parseScopeName(TokenKind::LParen, TokenKind::LBrace);
         std::unique_ptr<Pattern> binder = nullptr;
+        std::unique_ptr<Type> binderType = nullptr;
         std::unique_ptr<Expr> source = nullptr;
         std::unique_ptr<Expr> cond = nullptr;
         if (peek().kind == TokenKind::LParen) {
-            advance();
-            auto inner = parseNested();
-            expect(codes::repeatShape, TokenKind::RParen, "')' after the loop header in 'repeat (binder) <- source { body }'");
-            if (peek().kind == TokenKind::LArrow) {
-                advance();
-                binder = toPattern(std::move(inner));
-                source = parseNested();
+            auto open = advance();
+            if (isLoopIn()) {
+                auto [named, from] = parseLoopIn(open);
+                binder = std::move(named);
+                source = std::move(from);
             } else {
-                cond = std::move(inner);
+                auto inner = parseNested();
+                // a binder can say how it holds each element, (x :: mut)
+                if (peek().kind == TokenKind::ColonColon) {
+                    advance();
+                    binderType = parseType();
+                }
+                expect(codes::repeatShape, TokenKind::RParen, "')' after the loop header in 'repeat (binder) <- source { body }'");
+                if (peek().kind == TokenKind::LArrow) {
+                    advance();
+                    binder = toPattern(std::move(inner));
+                    source = parseNested();
+                } else {
+                    cond = std::move(inner);
+                }
             }
         }
         std::unique_ptr<Expr> invariant = nullptr;
@@ -763,8 +863,218 @@ class Parser {
             invariant = parseNested();
             expect(codes::repeatShape, TokenKind::RBrace, "'}' after the invariant in 'wit {invariant}'");
         }
+        auto body = parseLoopBody(binder.get());
+        auto repeat = std::make_unique<RepeatExpr>(name, std::move(binder), std::move(source), std::move(cond), std::move(invariant), std::move(body), Span{start.loc, prevEnd()});
+        repeat->binderType = std::move(binderType);
+        return repeat;
+    }
+
+    // parses a loop's body with the loop on the stack, so a 'continue' in it knows where to skip to
+    std::unique_ptr<BlockExpr> parseLoopBody(const Pattern* binder) {
+        std::string_view name = binder && binder->kind == PatternKind::Binder ? static_cast<const BinderPattern*>(binder)->name.text : "";
+        loops.push_back({binder != nullptr, name});
         auto body = parseBlock(std::nullopt);
-        return std::make_unique<RepeatExpr>(name, std::move(binder), std::move(source), std::move(cond), std::move(invariant), std::move(body), Span{start.loc, prevEnd()});
+        loops.pop_back();
+        return body;
+    }
+
+    // checks for other languages' 'x in xs', 'x of xs', or 'x : xs' just inside a loop's header
+    bool isLoopIn() {
+        auto word = peekAt(1);
+        bool isWord = word.kind == TokenKind::Identifier && (word.text == "in" || word.text == "of");
+        return peek().kind == TokenKind::Identifier && (isWord || word.kind == TokenKind::Colon);
+    }
+
+    // parses 'x in xs)' after a loop header's '(' as the for-each it means, pointing at '<-'
+    std::pair<std::unique_ptr<Pattern>, std::unique_ptr<Expr>> parseLoopIn(const Token& open) {
+        auto named = advance();
+        auto word = advance();
+        auto source = parseNested();
+        auto close = peek();
+        expect(codes::repeatShape, TokenKind::RParen, "')' after the loop header in 'repeat (binder) <- source { body }'");
+        std::string binder(named.text);
+        std::string from(engine.getManager().text().substr(source->span.start, source->span.length()));
+        std::vector<Fix> fixes;
+        if (close.kind == TokenKind::RParen) fixes.push_back({"Write 'repeat (" + binder + ") <- " + from + "'", {{Span{named.loc + named.text.size(), source->span.start}, ") <- "}, {tokSpan(close), ""}}});
+        engine.printError(codes::loopIn, "cherimoya uses '<-' between a loop's binder and its source instead of '" + std::string(word.text) + "' as follows: repeat (" + binder + ") <- " + from + " { ... }",
+            Span{open.loc, prevEnd()}, {}, fixes);
+        return {std::make_unique<BinderPattern>(named, tokSpan(named)), std::move(source)};
+    }
+
+    // checks for other languages' slices, xs[a:b], xs[a:], xs[:b], or xs[::s], between the brackets that open at open
+    bool isColonSlice(size_t open) {
+        size_t close = findClose(open);
+        bool isStep = at(open + 1).kind == TokenKind::ColonColon || at(close - 1).kind == TokenKind::ColonColon;
+        return isStep || hasTopLevel(open, close, TokenKind::Colon);
+    }
+
+    // parses xs[a:b] as the slice it means, xs[a, ..., <b], where one with a step, xs[a:b:s], is strided, which waits, so it's only reported
+    std::unique_ptr<Expr> parseColonSlice(std::unique_ptr<Expr> object, const Token& open) {
+        std::unique_ptr<Expr> parts[3];
+        size_t part = 0;
+        while (peek().kind != TokenKind::RBracket && !isBoundary(peek().kind)) {
+            if (peek().kind == TokenKind::Colon || peek().kind == TokenKind::ColonColon) {
+                part += advance().kind == TokenKind::Colon ? 1 : 2;
+                continue;
+            }
+            if (part > 2 || parts[part]) break;
+            parts[part] = parseNested();
+        }
+        auto close = expect(codes::colonSlice, TokenKind::RBracket, "']' after the slice");
+        Span span{object->span.start, prevEnd()};
+        std::string_view text = engine.getManager().text();
+        auto spelled = [&](const std::unique_ptr<Expr>& e) { return std::string(text.substr(e->span.start, e->span.length())); };
+        std::string written = spelled(object);
+        // a step makes it strided, which waits
+        if (parts[2]) {
+            engine.printError(codes::stridedSlice, "cherimoya doesn't support strided slices yet, please loop over a strided range and index the array, like 'repeat (i) <- [0, 2, ..., <" + written + ".len()] { ... }'", Span{open.loc, prevEnd()});
+            return std::make_unique<ErrorExpr>(span);
+        }
+        std::string inner;
+        if (parts[0] && parts[1]) {
+            inner = spelled(parts[0]) + ", ..., <" + spelled(parts[1]);
+        } else if (parts[1]) {
+            inner = "..., <" + spelled(parts[1]);
+        } else {
+            inner = (parts[0] ? spelled(parts[0]) : "0") + ", ...";
+        }
+        std::vector<Fix> fixes;
+        if (close.kind == TokenKind::RBracket) fixes.push_back({"Write '" + written + "[" + inner + "]'", {{Span{open.loc + 1, close.loc}, inner}}});
+        engine.printError(codes::colonSlice, "cherimoya uses '[a, ..., <b]' for a slice instead of 'xs[a:b]' as follows: " + written + "[" + inner + "]", Span{open.loc, prevEnd()}, {}, fixes);
+        // it's read as the slice it means, so nothing after it reports again
+        std::vector<RangeElem> elems;
+        if (parts[0] || !parts[1]) elems.push_back({parts[0] ? std::move(parts[0]) : std::make_unique<IntLiteralExpr>("0", Span{open.loc, open.loc}), std::nullopt});
+        elems.push_back({nullptr, std::nullopt});
+        if (parts[1]) {
+            auto from = parts[1]->span.start;
+            elems.push_back({std::move(parts[1]), Token(TokenKind::Lt, "<", from)});
+        }
+        std::vector<std::unique_ptr<Expr>> args;
+        args.push_back(std::make_unique<RangeExpr>(std::move(elems), Span{open.loc + 1, close.loc}));
+        return std::make_unique<IndexExpr>(std::move(object), std::move(args), span);
+    }
+
+    // parses other languages' 'while (c) { }' as the loop it means, pointing at 'repeat'
+    std::unique_ptr<Stmt> parseWhile() {
+        auto word = advance();
+        engine.printError(codes::whileLoop, "cherimoya uses 'repeat (condition)' for a while loop instead of 'while' as follows: repeat (i < n) { ... }", tokSpan(word), {}, {{"Write 'repeat'", {{tokSpan(word), "repeat"}}}});
+        return scopeStmt(parseRepeat(word));
+    }
+
+    // parses other languages' 'for x in xs { }', with or without parentheses and with 'in', 'of', or ':', as the for-each it means, and a C-style 'for (i = 0; i < n; i++)' as a counting loop over a range
+    std::unique_ptr<Stmt> parseFor() {
+        auto word = advance();
+        bool isParenthesized = peek().kind == TokenKind::LParen;
+        size_t close = isParenthesized ? findClose(cursor) : cursor;
+        if (isParenthesized && hasTopLevel(cursor, close, TokenKind::Semi)) return parseCStyleFor(word, close);
+        if (isParenthesized) advance();
+        // types and declaration words before the binder, like 'const' or 'auto&', are left behind
+        size_t in = cursor;
+        while (at(in).kind != TokenKind::Eof && at(in).kind != TokenKind::LBrace && !(at(in + 1).kind == TokenKind::Identifier && (at(in + 1).text == "in" || at(in + 1).text == "of")) && at(in + 1).kind != TokenKind::Colon) in++;
+        bool isForEach = at(in).kind == TokenKind::Identifier && at(in + 1).kind != TokenKind::Eof && at(in + 1).kind != TokenKind::LBrace;
+        if (!isForEach) {
+            engine.printError(codes::forLoop, "cherimoya uses 'repeat (x) <- xs' for a for-each loop instead of 'for x in xs' as follows: repeat (x) <- xs { ... }", tokSpan(word));
+            return skipLoop(word);
+        }
+        bool isSimple = in == cursor || std::all_of(tokens.begin() + cursor, tokens.begin() + in, [](const Token& t) { return t.kind == TokenKind::Identifier || t.kind == TokenKind::TypeName || t.kind == TokenKind::KwLet || t.kind == TokenKind::KwMut || t.kind == TokenKind::Amp; });
+        cursor = in;
+        auto named = advance();
+        advance();
+        auto source = parseNested();
+        auto end = peek();
+        if (isParenthesized) expect(codes::repeatShape, TokenKind::RParen, "')' after the loop header");
+        std::string binder(named.text);
+        std::string from(engine.getManager().text().substr(source->span.start, source->span.length()));
+        std::vector<Fix> fixes;
+        if (isSimple) {
+            std::vector<Edit> edits{{Span{word.loc, source->span.start}, "repeat (" + binder + ") <- "}};
+            if (isParenthesized && end.kind == TokenKind::RParen) edits.push_back({tokSpan(end), ""});
+            fixes.push_back({"Write 'repeat (" + binder + ") <- " + from + "'", edits});
+        }
+        engine.printError(codes::forLoop, "cherimoya uses 'repeat (x) <- xs' for a for-each loop instead of 'for x in xs' as follows: repeat (" + binder + ") <- " + from + " { ... }", Span{word.loc, prevEnd()}, {}, fixes);
+        auto pattern = std::make_unique<BinderPattern>(named, tokSpan(named));
+        auto body = parseLoopBody(pattern.get());
+        auto repeat = std::make_unique<RepeatExpr>(std::nullopt, std::move(pattern), std::move(source), nullptr, nullptr, std::move(body), Span{word.loc, prevEnd()});
+        return scopeStmt(std::move(repeat));
+    }
+
+    // a C-style 'for (init; cond; step)' counts with a range, which the fix writes when it's the plain 'i = a; i < b; i++' shape
+    std::unique_ptr<Stmt> parseCStyleFor(const Token& word, size_t close) {
+        std::vector<std::vector<Token>> parts(1);
+        for (size_t i = cursor + 1; i < close; i++) {
+            if (tokens[i].kind == TokenKind::Semi) {
+                parts.emplace_back();
+            } else {
+                parts.back().push_back(tokens[i]);
+            }
+        }
+        std::string_view text = engine.getManager().text();
+        auto spell = [&](const std::vector<Token>& part, size_t from) {
+            return std::string(text.substr(part[from].loc, part.back().loc + part.back().text.size() - part[from].loc));
+        };
+        auto glued = [](const std::vector<Token>& part) {
+            std::string s;
+            for (auto& t : part) s += t.text;
+            return s;
+        };
+        std::string example = "repeat (i) <- [0, ..., <n]";
+        std::vector<Fix> fixes;
+        // the binder is the name just before the first '=' or '<-'
+        if (parts.size() == 3 && !parts[1].empty()) {
+            auto& init = parts[0];
+            auto assign = std::find_if(init.begin(), init.end(), [](const Token& t) { return t.kind == TokenKind::Eq || t.kind == TokenKind::LArrow; });
+            bool hasInit = assign != init.begin() && assign != init.end() && assign + 1 != init.end() && (assign - 1)->kind == TokenKind::Identifier;
+            if (hasInit) {
+                std::string i((assign - 1)->text);
+                std::string first = spell(init, assign - init.begin() + 1);
+                auto& cond = parts[1];
+                bool isBelow = cond.size() > 2 && cond[0].text == i && (cond[1].kind == TokenKind::Lt || cond[1].kind == TokenKind::Le);
+                std::string step = glued(parts[2]);
+                bool isStep = step == i + "++" || step == "++" + i || step == i + "+=1" || step == i + "+<-1" || step == i + "=" + i + "+1" || step == i + "<-" + i + "+1";
+                if (isBelow && isStep) {
+                    std::string last = (cond[1].kind == TokenKind::Lt ? "<" : "") + spell(cond, 2);
+                    example = "repeat (" + i + ") <- [" + first + ", ..., " + last + "]";
+                    fixes.push_back({"Write '" + example + "'", {{Span{word.loc, tokens[close].loc + 1}, example}}});
+                }
+            }
+        }
+        engine.printError(codes::cStyleFor, "cherimoya uses a range for a counting loop instead of a C-style 'for' as follows: " + example + " { ... }", Span{word.loc, tokens[close].loc + 1}, {}, fixes);
+        cursor = close + 1;
+        return skipLoop(word);
+    }
+
+    // skips a loop's body after an error that already said what it should be, so the body doesn't report errors of its own
+    std::unique_ptr<Stmt> skipLoop(const Token& word) {
+        while (peek().kind != TokenKind::LBrace && !isBoundary(peek().kind)) advance();
+        if (peek().kind == TokenKind::LBrace) {
+            size_t close = findClose(cursor);
+            if (tokens[close].kind == TokenKind::RBrace) cursor = close + 1;
+        }
+        Span span{word.loc, prevEnd()};
+        return std::make_unique<ExprStmt>(std::make_unique<ErrorExpr>(span), span);
+    }
+
+    // parses other languages' 'break;' and 'continue;' in a loop as the yields they mean, which take no ';': -| repeat leaves it, and a yield to a for-each's binder or to the header, -| (), goes on to its next pass
+    std::unique_ptr<Stmt> parseLoopExit() {
+        auto word = advance();
+        auto semi = advance();
+        auto& loop = loops.back();
+        bool isBreak = word.text == "break";
+        std::string fix = "-| " + (isBreak ? std::string("repeat") : loop.binder.empty() ? std::string("()") : std::string(loop.binder));
+        std::vector<Fix> fixes{{"Write '" + fix + "'", {{Span{word.loc, tokSpan(semi).end}, fix}}}};
+        if (isBreak) {
+            engine.printError(codes::breakKeyword, "cherimoya uses '-|' to leave a loop instead of 'break' as follows: -| repeat", tokSpan(word), {}, fixes);
+        } else if (loop.binder.empty()) {
+            engine.printError(codes::continueKeyword, "cherimoya uses '-| ()' to skip to the loop's next pass instead of 'continue' as follows: -| ()", tokSpan(word), {}, fixes);
+        } else {
+            engine.printError(codes::continueKeyword, "cherimoya uses '-| x' to skip to the loop's next element instead of 'continue' as follows: " + fix, tokSpan(word), {}, fixes);
+        }
+        std::optional<Token> to;
+        if (isBreak) to = Token(TokenKind::KwRepeat, "repeat", word.loc);
+        if (!isBreak && !loop.binder.empty()) to = Token(TokenKind::Identifier, loop.binder, word.loc);
+        auto yield = std::make_unique<YieldStmt>(nullptr, to, tokSpan(word));
+        yield->isHeader = !isBreak && loop.binder.empty();
+        return yield;
     }
 
     // parses chunk name { body }
@@ -1147,6 +1457,14 @@ public:
             default:
                 break;
         }
+        // other languages' loops at the start of a statement are read as the loops they mean
+        if (peek().kind == TokenKind::Identifier) {
+            auto word = peek().text;
+            auto next = peekAt(1).kind;
+            if (word == "while" && next == TokenKind::LParen) return parseWhile();
+            if (word == "for" && (next == TokenKind::LParen || next == TokenKind::Identifier)) return parseFor();
+            if ((word == "break" || word == "continue") && next == TokenKind::Semi && !loops.empty()) return parseLoopExit();
+        }
         // an identifier followed by { at the start of a statement can only be a named block
         if (peek().kind == TokenKind::Identifier && peekAt(1).kind == TokenKind::LBrace) {
             auto name = advance();
@@ -1313,8 +1631,13 @@ public:
         const OpInfo* pipe = parent != nullptr && parent->category == OpCategory::Pipe ? parent : nullptr;
         while (true) {
             auto op = peek();
-            auto lbp = leftBindingPower(op);
+            bool isDotted = isDottedRange();
+            auto lbp = isDotted ? dottedPower : leftBindingPower(op);
             if (lbp <= rbp) break;
+            if (isDotted) {
+                left = parseDottedRange(std::move(left));
+                continue;
+            }
             advance();
             auto start = left->span.start;
 
@@ -1339,6 +1662,10 @@ public:
 
                 // an index, slice, dereference, or generic arguments
                 case TokenKind::LBracket: {
+                    if (isColonSlice(cursor - 1)) {
+                        left = parseColonSlice(std::move(left), op);
+                        break;
+                    }
                     auto contents = parsePack(op);
                     std::vector<std::unique_ptr<Expr>> args;
                     if (contents->kind == ExprKind::Pack) {

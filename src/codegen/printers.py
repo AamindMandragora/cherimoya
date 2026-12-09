@@ -1,8 +1,8 @@
 # the gdb pretty-printers a debug build embeds, for the values gdb would print wrong, found by each type's name: the floats DWARF can't
 # describe, FP8, bfloat16, and f128, which the debug info holds as their raw bits, the 1-byte integers, which gdb would print as C chars,
 # alone or in an array, which it would print as a C string, runes, which it would print as hex escapes, arrays on the heap, which it
-# would print as an address and a length, and strings, which it would print as their elements, where CMake puts this file's text in
-# printers.hpp, so it can't hold the raw string's closing delimiter, a ) then py then a quote
+# would print as an address and a length, strings, which it would print as their elements, and ranges, which it would print as their
+# fields, where CMake puts this file's text in printers.hpp, so it can't hold the raw string's closing delimiter, a ) then py then a quote
 import gdb
 from decimal import Decimal, localcontext
 from fractions import Fraction
@@ -156,6 +156,75 @@ class AddressPrinter:
             return "addr 0x%x of %d" % (int(self.value["address"]), int(self.value["len"]))
         return "addr 0x%x" % int(self.value)
 
+# a float's value from its bits or as gdb reads it, as a Python float, for working out a range's elements
+def floatValue(value, name):
+    if name in FORMATS:
+        text = decode(int.from_bytes(bytes(value.bytes), "little"), *FORMATS[name])
+        return float("nan") if text.startswith("nan") else float(text)
+    return float(value)
+
+FLOATS = ("f8", "f8e4m3n", "f8e5m2", "f8e5m2n", "f16", "f16n", "f16e8m7", "f16e8m7n", "f32", "f32n", "float", "f64", "f64n", "f128", "f128n")
+
+# a range the way it's written, [first, second, ..., last], with its real last element, where a stride of 1 between integers isn't
+# written, a range of floats with no stride is an interval with its markers, and runes skip the surrogates
+class RangePrinter:
+    def __init__(self, value, name):
+        self.value = value
+        self.name = name
+
+    def to_string(self):
+        value = self.value
+        element = value["first"].type.strip_typedefs().unqualified().name
+        flags = int(value["flags"])
+        isDown = flags & 1
+        direction = -1 if isDown else 1
+        isFloat = element in FLOATS
+        def number(field):
+            if isFloat:
+                return floatValue(value[field], element)
+            return int.from_bytes(bytes(value[field].bytes), "little", signed=element.startswith("i") and "u" not in element)
+        def shown(n):
+            if element == "char":
+                return "'%s'" % chr(n) if chr(n).isprintable() and chr(n) not in "'\\" else "'\\u{%X}'" % n
+            if element == "rune":
+                return "'%s'" % RunePrinter(n).to_string().split("'", 1)[1][:-1]
+            if element == "boolf":
+                return "%g" % round(n / 255, 3)
+            if isFloat:
+                return repr(n)
+            return str(n)
+        if flags & 2:
+            return "%s = []" % self.name
+        first = number("first")
+        if flags & 8:
+            start = (">" if not isDown else "<") if flags & 16 else ""
+            stop = ("<" if not isDown else ">") if flags & 32 else ""
+            return "%s = [%s%s, ..., %s%s]" % (self.name, start, shown(first), stop, shown(number("end")))
+        stride = number("stride")
+        def at(i):
+            return first + direction * i * stride
+        # a range of runes counts the surrogates it skips in its last index, so the second element jumps past them, and how many it holds doesn't count them
+        last = number("end") if flags & 4 else at(int(value["last"]))
+        count = None if flags & 4 else int(value["last"])
+        second = at(1)
+        if element == "rune" and count is not None:
+            def reach(edge):
+                return max(0, -(-(edge - first) * direction // stride))
+            low, high = reach(0xD800 if not isDown else 0xDFFF), reach(0xE000 if not isDown else 0xD7FF)
+            skipped = max(0, min(high, count + 1) - low)
+            if skipped > count:
+                return "%s = []" % self.name
+            if low <= 1 < high:
+                second = at(high)
+            count -= skipped
+        if count == 0:
+            return "%s = [%s]" % (self.name, shown(first))
+        if count == 1:
+            return "%s = [%s, %s]" % (self.name, shown(first), shown(second))
+        if not isFloat and stride == 1:
+            return "%s = [%s, ..., %s]" % (self.name, shown(first), shown(last))
+        return "%s = [%s, %s, ..., %s]" % (self.name, shown(first), shown(second), shown(last))
+
 # finds the printer for a value, by its type's name without const, or none for every type gdb already prints right
 def lookup(value):
     name = value.type.strip_typedefs().unqualified().name
@@ -169,6 +238,8 @@ def lookup(value):
     stripped = value.type.strip_typedefs().unqualified()
     if (stripped.tag or name or "").startswith("addr["):
         return AddressPrinter(value)
+    if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("range["):
+        return RangePrinter(value, stripped.tag)
     if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("arr["):
         data = value["data"]
         element = data.type.target().strip_typedefs().unqualified().name

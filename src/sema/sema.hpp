@@ -115,6 +115,15 @@ class Sema {
     // what can go on the stack instead of the heap: every binding in a function made straight from a handle of a size known when the program compiles, with what made it, the bindings that moved or were replaced, which can't, and what's left of the first once the whole file is checked, along with the temporaries of a known size, each within stackLimit bytes
     std::unordered_map<Symbol*, Expr*> stackCandidates;
     std::unordered_set<const Symbol*> escaped;
+    // every for-each binder, over a range's values or an array's elements, which say how to make them writable in their own way
+    std::unordered_set<const Symbol*> rangeBinders;
+    std::unordered_set<const Symbol*> elementBinders;
+    // set while a slice's ends are checked, so a signed one is pointed at i64u like an index is
+    bool isSliceEnds = false;
+    // every view of a slice, whose handle lives in the function that made it
+    std::unordered_set<const Symbol*> sliceViews;
+    // the places each for-each around what's being checked goes over, innermost last, which stay the same until it ends
+    std::vector<std::vector<Path>> looped;
     std::unordered_map<const Expr*, uint64_t> stackMade;
     std::unordered_set<const Symbol*> stackOwners;
     static constexpr uint64_t stackLimit = 4096;
@@ -123,6 +132,9 @@ class Sema {
     // every fixed array passed to an input that borrows an arr[T], which lends it as one, its elements where they are and their count
     std::unordered_set<const Expr*> lent;
     std::deque<std::unique_ptr<Expr>> madeNames;
+    // every range of floats with no stride, and every immutable binding of one, which can be asked whether it holds a value but not counted, indexed, or looped over
+    std::unordered_set<const Expr*> unstrided;
+    std::unordered_set<const Symbol*> unstridedBindings;
 
     // reports something sema doesn't check yet, and poisons the result
     SemaType* unsupported(Code code, std::string_view what, Span span) {
@@ -162,6 +174,10 @@ class Sema {
     void consume(Expr& e, bool isAtCall = false) {
         if (e.type == nullptr || !owns(e.type)) return;
         if (e.kind == ExprKind::Ann) return consume(*static_cast<AnnExpr&>(e).expr);
+        if (isSlice(e)) {
+            engine.printError(codes::sliceMoved, "cherimoya requires an array of its own to move, please pass the slice where a view is taken instead, since a slice views elements another array owns", e.span);
+            return;
+        }
         if (e.kind == ExprKind::Index) {
             std::string what = static_cast<IndexExpr&>(e).args.empty() ? "a pointer" : "an element";
             engine.printError(codes::moveOutOfElement, "cherimoya doesn't support moving out of " + what + " yet, which take will do", e.span);
@@ -329,6 +345,7 @@ class Sema {
                     if (name == "char") return context.semaChar;
                     if (name == "rune") return context.semaRune;
                 }
+                if (named.path.size() == 1 && named.path[0].text == "range") return resolveRange(named);
                 std::string text;
                 for (size_t i = 0; i < named.path.size(); i++) text += (i ? "." : "") + std::string(named.path[i].text);
                 return unsupported(codes::namedTypes, "the type '" + text + "'", t.span);
@@ -376,6 +393,153 @@ class Sema {
             default:
                 return context.semaError;
         }
+    }
+
+    // resolves a range type, range[T], whose elements are integers, characters, floats, or boolfs
+    SemaType* resolveRange(const NamedType& named) {
+        if (named.args.size() != 1) {
+            engine.printError(codes::rangeTypeArgs, "cherimoya expected 1 type in 'range[T]', got " + std::to_string(named.args.size()) + " instead", named.span);
+            return context.semaError;
+        }
+        auto& arg = named.args[0];
+        if (!arg.type) {
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or boolfs, got '" + textOf(arg.value->span) + "' instead", arg.value->span);
+            return context.semaError;
+        }
+        SemaType* element = resolveType(*arg.type);
+        if (element == nullptr || isPoisoned(element)) return context.semaError;
+        if (!isRangeElement(element)) {
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or boolfs, got '" + element->toString() + "' instead", arg.type->span);
+            return context.semaError;
+        }
+        return context.rangeType(element);
+    }
+
+    // checks whether a type can be a range's elements: an integer, a character, a float, or a boolf
+    bool isRangeElement(SemaType* type) {
+        return asInt(type) || isCharacter(type) || asFloat(type) || isBoolf(type);
+    }
+
+    // the type a range's length is, the unsigned integer as wide as its elements, so a range of i8 is counted by an i8u, where a char and a boolf take a byte, a rune 32 bits, and a float its encoding's width
+    IntSemaType* lengthType(const RangeSemaType& range) {
+        unsigned bits = 8;
+        if (IntSemaType* integer = asInt(range.element)) bits = integer->bits;
+        if (range.element == context.semaRune) bits = 32;
+        if (FloatSemaType* floating = asFloat(range.element)) bits = byteSize(floating) * 8;
+        return context.intType("i" + std::to_string(bits) + "u");
+    }
+
+    // the value of a range's end the program knows when it compiles, a number or character literal, negated or not, or an integer that folds, which is enough to check its stride and its markers, or nothing for anything else
+    std::optional<long double> constantOf(const Expr& e) {
+        if (e.kind == ExprKind::CharLiteral) return (long double)charLiteralValue(static_cast<const CharLiteralExpr&>(e).literal);
+        if (const Expr* literal = literalOf(e)) {
+            long double value = 0;
+            if (literal->kind == ExprKind::FloatLiteral) {
+                value = floatLiteralValue(static_cast<const FloatLiteralExpr&>(*literal).literal);
+            } else {
+                auto whole = intLiteralValue(static_cast<const IntLiteralExpr&>(*literal).literal);
+                if (!whole) return std::nullopt;
+                value = (long double)*whole;
+            }
+            return literal == &e ? value : -value;
+        }
+        if (auto folded = fold(e)) return (long double)*folded;
+        return std::nullopt;
+    }
+
+    // checks whether a range is one of floats with no stride, written out or bound to an immutable name, which sema can tell can't be counted
+    bool isUnstrided(const Expr& e) {
+        if (e.kind == ExprKind::Ann) return isUnstrided(*static_cast<const AnnExpr&>(e).expr);
+        if (e.kind == ExprKind::Identifier) return unstridedBindings.count(static_cast<const IdentifierExpr&>(e).decl) > 0;
+        return unstrided.count(&e) > 0;
+    }
+
+    // reports counting, indexing, or looping over a range of floats with no stride, where what says which, like "to count it"
+    void requireStride(const Expr& range, std::string_view what) {
+        engine.printError(codes::floatStride, "cherimoya requires a range of floats to have a stride " + std::string(what) + ", please give it a second element, like '[0.0, 0.5, ..., 2.0]'", range.span);
+    }
+
+    // checks a range, [a, ..., b], whose elements share one type, picked the way a pack's are, where the first two values before the ... give its stride and markers say whether an end is left out, and a range of floats with no stride is an interval, which can only be asked what it holds
+    SemaType* checkRange(RangeExpr& range, SemaType* expected) {
+        // the values in order, and how many come before the ...
+        std::vector<Expr*> values;
+        size_t before = 0;
+        for (auto& elem : range.elems) {
+            if (!elem.value) {
+                before = values.size();
+                continue;
+            }
+            values.push_back(elem.value.get());
+        }
+        // a range with no bound is already reported by the parser, and so is a type it was meant to have that's broken, so its values are only checked
+        if (values.empty()) return context.semaError;
+        if (expected == context.semaError) {
+            for (Expr* value : values) checkExpr(*value);
+            return context.semaError;
+        }
+        SemaType* element = asRange(expected) ? asRange(expected)->element : nullptr;
+        bool isExpected = element != nullptr;
+        for (Expr* value : values) {
+            if (element == nullptr && !isLiteral(*value)) element = checkExpr(*value);
+        }
+        for (Expr* value : values) {
+            if (element == nullptr && isFloatLiteral(*value)) element = checkExpr(*value);
+        }
+        if (element == nullptr) element = checkExpr(*values[0]);
+        Expr* decider = nullptr;
+        for (Expr* value : values) {
+            if (value->type && !decider) decider = value;
+        }
+        for (Expr* value : values) {
+            auto type = value->type ? value->type : checkExpr(*value, element);
+            if (isCompatible(element, type) || isPoisoned(element)) continue;
+            if (isPoisoned(type)) return context.semaError;
+            // a slice's ends are indices, which say how to make a signed one unsigned
+            if (isSliceEnds && asInt(type) && asInt(type)->isSigned) {
+                engine.printError(codes::indexUnsigned, "cherimoya requires a slice's ends to be unsigned, please convert them, like 'i64u(" + textOf(value->span) + ")'", value->span, {},
+                    {{"Convert it with 'i64u(...)'", {insertion(value->span.start, "i64u("), insertion(value->span.end, ")")}}});
+            } else if (isExpected) {
+                mismatch(element, type, value->span);
+            } else {
+                engine.printError(codes::rangeOneType, "cherimoya requires a range's elements to have one type, please convert one of them", range.span,
+                    {{"this one is '" + element->toString() + "'", decider ? decider->span : values[0]->span}, {"this one is '" + type->toString() + "'", value->span}});
+            }
+            return context.semaError;
+        }
+        if (isPoisoned(element)) return element;
+        if (!isRangeElement(element)) {
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or boolfs, got '" + element->toString() + "' instead", range.span);
+            return context.semaError;
+        }
+        // the way it counts, when the program knows it when it compiles: by its stride, or else by a marker, where > on its start and < on its end count up
+        int direction = 0;
+        if (before == 2) {
+            auto first = constantOf(*values[0]);
+            auto second = constantOf(*values[1]);
+            if (first && second && *first == *second) {
+                engine.printError(codes::strideZero, "cherimoya requires a range's first two elements to differ, please make the second the next element, like '[0, 2, ..., 10]'", values[1]->span);
+                return context.semaError;
+            }
+            if (first && second) direction = *second > *first ? 1 : -1;
+        }
+        auto& start = range.elems.front().marker;
+        auto& end = range.elems.back().value ? range.elems.back().marker : range.elems.front().marker;
+        bool hasEnd = range.elems.back().value != nullptr;
+        if (direction == 0 && start) direction = start->kind == TokenKind::Gt ? 1 : -1;
+        if (direction == 0 && hasEnd && end) direction = end->kind == TokenKind::Lt ? 1 : -1;
+        // a marker that counts the other way contradicts the range, so it's an error, not an empty range
+        auto agrees = [&](const std::optional<Token>& marker, bool isEnd) {
+            if (!marker || direction == 0) return true;
+            bool isUp = direction > 0;
+            bool countsUp = isEnd ? marker->kind == TokenKind::Lt : marker->kind == TokenKind::Gt;
+            if (countsUp == isUp) return true;
+            std::string wanted = isEnd == isUp ? "<" : ">";
+            engine.printError(codes::markerDirection, "cherimoya expected '" + wanted + "' to " + (isEnd ? "end" : "start") + " a range that counts " + (isUp ? "up" : "down") + ", got '" + std::string(marker->text) + "' instead", tokSpan(*marker));
+            return false;
+        };
+        if (!agrees(start, false) || (hasEnd && !agrees(end, true))) return context.semaError;
+        if (asFloat(element) && before < 2) unstrided.insert(&range);
+        return context.rangeType(element);
     }
 
     // resolves an address type, addr[T], which names a place of T
@@ -657,7 +821,7 @@ class Sema {
             if (fn.body) {
                 auto output = signature->returns;
                 auto name = tokSpan(fn.name);
-                targets.push_back(Target{TargetKind::Function, fn.name.text, output, nullptr, {}, false, name});
+                targets.push_back(Target{TargetKind::Function, fn.name.text, output, nullptr, {}, false, name, {}, nullptr});
                 enclosing.push_back(fn.name.text);
                 bool completes = checkStmts(fn.body->stmts);
                 enclosing.pop_back();
@@ -708,6 +872,9 @@ class Sema {
                 mismatch(declared, init, let.init->span);
             }
         }
+        // a view, like a slice or what a function yields through a view output, can only be held as one, so binding one makes a view whatever its type says
+        bool isInferredView = !isView && mode == TokenKind::Error && let.init->kind != ExprKind::Wildcard && !isPoisoned(type) && (isSlice(*let.init) || viewCalls.count(let.init.get()));
+        isView = isView || isInferredView;
         if (type == context.semaVoid) {
             engine.printError(codes::bindingVoid, "cherimoya requires a binding to hold a value, please write it as its own statement instead", let.init->span);
             type = context.semaError;
@@ -750,6 +917,14 @@ class Sema {
         if (viewed) {
             symbol->isView = true;
             facts.views[symbol] = *viewed;
+            // one made without peek writes what the place it views lets be written
+            if (isInferredView) {
+                auto place = placeLevels(*let.init);
+                for (size_t i = 0; i < symbol->mutability.size() && i < place.size(); i++) symbol->mutability[i] = place[i];
+            }
+            // a slice's handle lives in the function that made it, which a view of it can't be yielded past
+            bool isOfSlice = isSlice(*let.init) || (let.init->kind == ExprKind::Identifier && sliceViews.count(static_cast<IdentifierExpr&>(*let.init).decl));
+            if (isOfSlice) sliceViews.insert(symbol);
             // a view that can replace what it views whole could free what's there, so that can't live on the stack
             if (!symbol->mutability.empty() && symbol->mutability[0] && owns(type)) {
                 for (auto& path : *viewed) escaped.insert(path.root);
@@ -783,6 +958,7 @@ class Sema {
         if (let.type) checkRefinements(*let.type, symbol);
         if (!symbol->isMutable() && !isView && let.init->kind != ExprKind::Wildcard) {
             if (auto value = fold(*let.init)) constants[symbol] = *value;
+            if (isUnstrided(*let.init)) unstridedBindings.insert(symbol);
         }
         if (!let.type && !isPoisoned(type)) inferred.push_back(symbol);
     }
@@ -906,6 +1082,12 @@ class Sema {
     std::vector<bool> placeLevels(const Expr& e) {
         if (e.kind == ExprKind::Ann) return placeLevels(*static_cast<const AnnExpr&>(e).expr);
         if (e.kind == ExprKind::Identifier && static_cast<const IdentifierExpr&>(e).decl) return static_cast<const IdentifierExpr&>(e).decl->mutability;
+        // a slice writes the elements its array lets be written, but never replaces itself, since its array owns them
+        if (isSlice(e)) {
+            auto levels = placeLevels(*static_cast<const IndexExpr&>(e).object);
+            if (!levels.empty()) levels[0] = false;
+            return levels;
+        }
         if (e.kind == ExprKind::Index) {
             auto levels = placeLevels(*static_cast<const IndexExpr&>(e).object);
             if (!levels.empty()) levels.erase(levels.begin());
@@ -984,7 +1166,7 @@ class Sema {
 
     // checks statements as a scope a yield can target, in a new lexical scope, and gives the type of what reaches its end, where what names the scope for diagnostics
     SemaType* checkScope(std::vector<std::unique_ptr<Stmt>>& stmts, TargetKind kind, const std::optional<Token>& name, Span span, std::string_view what) {
-        targets.push_back(Target{kind, labelOf(name), nullptr, nullptr, {}, false, span});
+        targets.push_back(Target{kind, labelOf(name), nullptr, nullptr, {}, false, span, {}, nullptr});
         if (name) labels.push_back({span, name->text});
         bool completes = true;
         inScope(span, [&] { completes = checkStmts(stmts); });
@@ -1012,27 +1194,42 @@ class Sema {
     Target* resolveTarget(const YieldStmt& y) {
         for (size_t i = targets.size(); i-- > 0;) {
             auto& target = targets[i];
-            if (!y.target) return &target;
-            auto kind = y.target->kind;
-            if (kind == TokenKind::KwMatch && target.kind == TargetKind::Match) return &target;
-            if (kind == TokenKind::KwRepeat && target.kind == TargetKind::Loop) return &target;
-            if (kind == TokenKind::Identifier && target.label == y.target->text) return &target;
+            // -| () goes back to the innermost loop's header, and -| outer () to the header of the loop named outer
+            if (y.isHeader) {
+                if (target.kind == TargetKind::Loop && (!y.target || target.label == y.target->text)) return &target;
+            } else {
+                if (!y.target) return &target;
+                auto kind = y.target->kind;
+                if (kind == TokenKind::KwMatch && target.kind == TargetKind::Match) return &target;
+                if (kind == TokenKind::KwRepeat && target.kind == TargetKind::Loop) return &target;
+                if (kind == TokenKind::Identifier && (target.label == y.target->text || target.binder == y.target->text)) return &target;
+            }
             if (target.kind == TargetKind::Function) break;
         }
         return nullptr;
+    }
+
+    // checks whether a yield goes on to its loop's next pass, as -| () and a yield to a for-each's binder do, instead of leaving it
+    bool isSkip(const YieldStmt& y, const Target& target) {
+        if (target.kind != TargetKind::Loop) return false;
+        return y.isHeader || (y.target && y.target->kind == TokenKind::Identifier && target.label != y.target->text);
     }
 
     // checks a yield against its target, and records its type for the target's own type
     void checkYield(YieldStmt& y) {
         // the target is found first, so the value can take the type it wants: a function's output, or whatever an earlier yield gave a scope
         auto target = resolveTarget(y);
+        bool skips = target && isSkip(y, *target);
         SemaType* wanted = nullptr;
-        if (target) wanted = target->kind == TargetKind::Function ? unview(target->expected) : target->yielded;
+        if (target && !skips) wanted = target->kind == TargetKind::Function ? unview(target->expected) : target->yielded;
         bool isView = target && target->kind == TargetKind::Function && asView(target->expected);
         auto value = y.value ? checkExpr(*y.value, wanted) : context.semaVoid;
         auto span = y.value ? y.value->span : y.span;
         // a function that yields a view hands back where something already is, which has to be one of its inputs that are views, since anything else is gone once it returns, and anything else is moved out
-        if (y.value && isView && !isPoisoned(value)) {
+        bool isOfSlice = y.value && (isSlice(*y.value) || (y.value->kind == ExprKind::Identifier && sliceViews.count(static_cast<IdentifierExpr&>(*y.value).decl)));
+        if (isView && isOfSlice && !isPoisoned(value)) {
+            unsupported(codes::sliceYield, "yielding a slice out of a function", span);
+        } else if (y.value && isView && !isPoisoned(value)) {
             auto viewed = pathsOf(*y.value);
             bool isInput = viewed && std::all_of(viewed->begin(), viewed->end(), [&](const Path& path) {
                 return path.root->kind == SymbolKind::Param && path.root->owner == owner && (path.root->isView || (!path.root->isOwned && owns(path.root->type)));
@@ -1053,12 +1250,23 @@ class Sema {
         // the value can hold scopes that push targets of their own, which can move the stack, so the target is found again instead of kept
         target = resolveTarget(y);
         if (target == nullptr) {
-            if (!y.target) {
+            if (y.isHeader) {
+                std::string named = y.target ? " named '" + std::string(y.target->text) + "'" : "";
+                std::string written = y.target ? std::string(y.target->text) + " ()" : "()";
+                engine.printError(codes::yieldTarget, "cherimoya expected a loop" + named + " around '-| " + written + "', got none instead", y.span);
+            } else if (!y.target) {
                 engine.printError(codes::yieldOutside, "cherimoya requires a yield to be inside a function or scope, please move it into one", y.span);
             } else {
                 std::string name(y.target->text);
                 engine.printError(codes::yieldTarget, "cherimoya expected a function or scope named '" + name + "' around this yield, got none instead", tokSpan(*y.target));
             }
+            return;
+        }
+        // going on to a loop's next pass carries nothing, since a loop's passes have no value
+        if (skips) {
+            y.skipped = target->loop;
+            std::string to = y.isHeader ? (y.target ? std::string(y.target->text) + " ()" : "()") : std::string(y.target->text);
+            if (y.value) engine.printError(codes::skipValue, "cherimoya requires a yield to '" + to + "' to have no value, please remove it, since it only goes on to the loop's next pass", y.value->span);
             return;
         }
         if (isPoisoned(value)) return;
@@ -1072,7 +1280,7 @@ class Sema {
             return;
         }
         if (target->kind == TargetKind::Loop && !target->isInfinite && value != context.semaVoid) {
-            unsupported(codes::loopHeaderValue, "yielding a value out of a loop with a header", span);
+            engine.printError(codes::loopHeaderValue, "cherimoya doesn't support yielding a value out of a loop with a header yet, which will make the loop a 'Maybe[" + value->toString() + "]'", span);
             contribute(*target, context.semaError, span);
             return;
         }
@@ -1139,7 +1347,7 @@ class Sema {
     // checks a match: each arm is a target of its own whose value goes to the match, and the arms have to cover every value that the match needs, which for now means a catch-all, or both true and false on a bool
     SemaType* checkMatch(MatchExpr& m) {
         auto subject = m.subject ? checkExpr(*m.subject) : nullptr;
-        targets.push_back(Target{TargetKind::Match, labelOf(m.name), nullptr, nullptr, {}, false, m.span});
+        targets.push_back(Target{TargetKind::Match, labelOf(m.name), nullptr, nullptr, {}, false, m.span, {}, nullptr});
         if (m.name) labels.push_back({m.span, m.name->text});
         bool covered = false;
         bool seenTrue = false;
@@ -1184,18 +1392,26 @@ class Sema {
         return finish(target, true, "this match");
     }
 
-    // checks a loop: one with a condition is void, and one without only ends by a yield, so it takes that yield's type
+    // checks a loop: a for-each binds each element of an array or a range in turn, one with a condition is void, and one without a header only ends by a yield, so it takes that yield's type
     SemaType* checkRepeat(RepeatExpr& r) {
-        if (r.binder) return unsupported(codes::forEachLoops, "for-each loops", r.binder->span);
+        SemaType* element = r.binder ? checkLoopSource(r) : nullptr;
         if (r.cond) expectBool(*r.cond, "a loop's condition");
-        if (r.invariant) expectBool(*r.invariant, "a loop's invariant");
-        targets.push_back(Target{TargetKind::Loop, labelOf(r.name), nullptr, nullptr, {}, r.cond == nullptr, r.span});
+        std::string_view binder = r.binder && r.binder->kind == PatternKind::Binder ? static_cast<BinderPattern&>(*r.binder).name.text : std::string_view{};
+        targets.push_back(Target{TargetKind::Loop, labelOf(r.name), nullptr, nullptr, {}, !r.cond && !r.binder, r.span, binder, &r});
         if (r.name) labels.push_back({r.span, r.name->text});
-        inScope(r.span, [&] { checkStmts(r.body->stmts); });
+        // an array a for-each views the elements of stays the same array until the loop ends
+        auto viewed = r.binder && !asRange(r.source->type) ? pathsOf(*r.source) : std::nullopt;
+        looped.push_back(viewed ? *viewed : std::vector<Path>{});
+        inScope(r.span, [&] {
+            if (r.binder) bindElement(r, element);
+            if (r.invariant) expectBool(*r.invariant, "a loop's invariant");
+            checkStmts(r.body->stmts);
+        });
+        looped.pop_back();
         auto target = targets.back();
         targets.pop_back();
         r.body->type = context.semaVoid;
-        if (r.cond) return target.yielded == context.semaError ? static_cast<SemaType*>(context.semaError) : context.semaVoid;
+        if (r.cond || r.binder) return target.yielded == context.semaError ? static_cast<SemaType*>(context.semaError) : context.semaVoid;
         return target.yielded ? target.yielded : context.semaNever;
     }
 
@@ -1343,27 +1559,135 @@ class Sema {
     // checks an element as the left side of an assignment, xs[i] or m[i][j], where the array has to be a binding whose elements at that depth can be written
     SemaType* checkElementPlace(IndexExpr& place) {
         auto type = checkExpr(place);
+        // a range works its elements out instead of storing them, so there's nothing to write
+        if (asRange(place.object->type)) {
+            engine.printError(codes::rangeAssign, "cherimoya requires an array to assign to an element, since an array is a collection that stores its elements while a range is one that lazily calculates them from how it was made, please make an array from the range", place.span);
+            return type;
+        }
+        // a slice's elements are its array's, at the same depth, and a slice itself is never replaced
+        if (isSlice(place)) {
+            if (!isPoisoned(type)) engine.printError(codes::assignFunction, "cherimoya requires the left side of an assignment to be a binding or its elements, please assign to the slice's elements one at a time", place.span);
+            return type;
+        }
         size_t depth = 0;
         Expr* root = &place;
         while (root->kind == ExprKind::Index) {
+            if (!isSlice(*root)) depth++;
             root = static_cast<IndexExpr&>(*root).object.get();
-            depth++;
         }
         auto symbol = root->kind == ExprKind::Identifier ? static_cast<IdentifierExpr&>(*root).decl : nullptr;
         if (symbol == nullptr || symbol->kind == SymbolKind::Function) {
             if (!isPoisoned(type)) engine.printError(codes::assignFunction, "cherimoya requires the left side of an assignment to be a binding or its elements, please store the value in a 'let' first", place.span);
             return type;
         }
+        checkLooped(place);
         auto& levels = symbol->mutability;
         if (isPoisoned(type) || (depth < levels.size() && levels[depth])) return type;
         std::string name(symbol->name);
         // what holds the place, depth - 1 levels in, says whether it's elements or a pointer's value
         SemaType* holder = symbol->type;
         for (size_t i = 1; i < depth && holder; i++) holder = elementOf(holder);
+        // a slice's elements are its array's, which is where they'd be made writable
+        if (sliceViews.count(symbol) && !facts.views[symbol].empty()) {
+            const Path& viewed = facts.views[symbol].front();
+            size_t level = depth - 1 + viewed.steps.size() - 1;
+            std::string array(viewed.root->name);
+            engine.printError(codes::elementsImmutable, "cherimoya requires the elements of '" + array + "' to be mutable to write them through '" + name + "', please declare it as '" + writableAt(viewed.root->type, level) + "'",
+                place.span, {{"'" + array + "' is declared here", viewed.root->span}}, mutability(*viewed.root, true));
+            return type;
+        }
         std::string what = asPointer(holder) ? "the value of '" + name + "' to be mutable to assign to it" : "the elements of '" + name + "' to be mutable to assign to them";
         engine.printError(codes::elementsImmutable, "cherimoya requires " + what + ", please declare it as '" + writableAt(symbol->type, depth - 1) + "'",
             place.span, {{"'" + name + "' is declared here", symbol->span}}, mutability(*symbol, true));
         return type;
+    }
+
+    // checks what a for-each goes over, an array or a range, and gives the type of its elements, or the error type
+    SemaType* checkLoopSource(RepeatExpr& r) {
+        auto type = checkExpr(*r.source);
+        if (isPoisoned(type)) return context.semaError;
+        if (RangeSemaType* range = asRange(type)) {
+            if (isUnstrided(*r.source)) requireStride(*r.source, "to loop over it");
+            return range->element;
+        }
+        if (asArray(type) || asHeapArray(type)) return elementOf(type);
+        engine.printError(codes::loopSource, "cherimoya expected an array or a range to loop over, got '" + type->toString() + "' instead", r.source->span);
+        return context.semaError;
+    }
+
+    // binds a for-each's binder to each element in turn: a range's is a value, and an array's is a view of the element, which (x :: mut) writes through
+    void bindElement(RepeatExpr& r, SemaType* element) {
+        if (r.binder->kind == PatternKind::Wildcard) return;
+        if (r.binder->kind != PatternKind::Binder) {
+            unsupported(codes::destructuring, "destructuring", r.binder->span);
+            return;
+        }
+        auto& binder = static_cast<BinderPattern&>(*r.binder);
+        std::string name(binder.name.text);
+        SemaType* declared = r.binderType ? resolveType(*r.binderType) : nullptr;
+        if (declared && !isPoisoned(element) && !isCompatible(declared, element)) mismatch(declared, element, r.binderType->span);
+        auto levels = mutabilityOf(r.binderType.get(), element);
+        bool isView = !isPoisoned(element) && !asRange(r.source->type);
+        if (!isView) {
+            if (levels[0] && asRange(r.source->type)) {
+                // the fix drops ' :: mut' when that's all the annotation says, and 'mut ' from in front of a type otherwise
+                auto& written = *r.binderType;
+                bool isBare = written.kind == TypeKind::Qualified && !static_cast<const QualifiedType&>(written).inner;
+                Span dropped = isBare ? Span{binder.span.end, written.span.end} : Span{written.span.start, static_cast<const QualifiedType&>(written).inner->span.start};
+                engine.printError(codes::rangeBinderMut, "cherimoya requires '" + name + "' to be a view of an array's element to be 'mut', please remove 'mut', since a range's elements are values",
+                    written.span, {}, {{"Remove 'mut'", {{dropped, ""}}}});
+            }
+            binder.decl = makeSymbol(binder.name.text, SymbolKind::Binding, element, levels, binder.span);
+            rangeBinders.insert(binder.decl);
+            scope->insert(binder.decl);
+            return;
+        }
+        auto symbol = makeSymbol(binder.name.text, SymbolKind::Binding, element, levels, binder.span, false);
+        symbol->isView = true;
+        binder.decl = symbol;
+        elementBinders.insert(symbol);
+        scope->insert(symbol);
+        // it views whichever element the pass is on, which might be any of them
+        auto viewed = pathsOf(*r.source);
+        std::vector<Path> paths = viewed ? *viewed : std::vector<Path>{};
+        for (auto& path : paths) path.steps.push_back(PathStep{false, std::nullopt});
+        facts.views[symbol] = paths;
+        // replacing an element that owns something frees what was there, so the array can't live on the stack
+        if (levels[0] && owns(element)) {
+            for (auto& path : paths) escaped.insert(path.root);
+        }
+        // it can only write what the array lets be written
+        auto place = placeLevels(*r.source);
+        Expr* root = r.source.get();
+        size_t depth = 0;
+        while (root->kind == ExprKind::Index) {
+            root = static_cast<IndexExpr&>(*root).object.get();
+            depth++;
+        }
+        auto array = root->kind == ExprKind::Identifier ? static_cast<IdentifierExpr&>(*root).decl : nullptr;
+        for (size_t i = 0; i < levels.size(); i++) {
+            if (!levels[i] || (i + 1 < place.size() && place[i + 1]) || array == nullptr) continue;
+            std::string source(engine.getManager().text().substr(r.source->span.start, r.source->span.length()));
+            engine.printError(codes::elementsImmutable, "cherimoya requires the elements of '" + source + "' to be mutable to write them through '" + name + "', please declare it as '" + writableAt(array->type, depth + i) + "'",
+                binder.span, {{"'" + std::string(array->name) + "' is declared here", array->span}}, mutability(*array, true));
+            break;
+        }
+    }
+
+    // reports replacing an array a for-each around it is going over, which its binder views the elements of, where writing one of those elements is fine
+    void checkLooped(const Expr& place) {
+        auto paths = pathsOf(place);
+        if (!paths) return;
+        for (auto& viewed : looped) {
+            for (auto& loopPath : viewed) {
+                for (auto& path : *paths) {
+                    if (!reaches(loopPath, path, true)) continue;
+                    std::string name(engine.getManager().text().substr(place.span.start, place.span.length()));
+                    engine.printError(codes::loopedReplaced, "cherimoya requires '" + name + "' to stay the same array while looping over it, please assign it after the loop", place.span);
+                    return;
+                }
+            }
+        }
     }
 
     // checks the left side of an assignment: it has to be a binding declared mut, or an element it can write, and gives the type it holds
@@ -1374,11 +1698,22 @@ class Sema {
         auto type = checkIdentifier(identifier, true);
         place.type = type;
         auto symbol = identifier.decl;
+        if (symbol && !symbol->isView) checkLooped(place);
         if (symbol == nullptr || symbol->isMutable()) return type;
         std::string name(identifier.name);
         if (symbol->kind == SymbolKind::Function) {
             engine.printError(codes::assignFunction, "cherimoya requires the left side of an assignment to be a binding, please assign to a 'let' instead of the function '" + name + "'", place.span);
             return context.semaError;
+        }
+        // a loop's binder over an array writes the element through (x :: mut), and one over a range is a value of that pass, which a new binding holds
+        if (rangeBinders.count(symbol)) {
+            engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please bind its value to a new name with 'let', since a range's elements are values", place.span, {{"'" + name + "' is declared here", symbol->span}});
+            return type;
+        }
+        if (elementBinders.count(symbol)) {
+            engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please declare it as '(" + name + " :: mut)'", place.span, {{"'" + name + "' is declared here", symbol->span}},
+                {{"Make '" + name + "' mutable", {insertion(symbol->span.end, " :: mut")}}});
+            return type;
         }
         auto fix = symbol->kind == SymbolKind::Param && !isPoisoned(type) ? "declare it as '" + name + " :: mut " + type->toString() + "'" : "declare it with 'let " + name + " :: mut <- ...;'";
         engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please " + fix, place.span, {{"'" + name + "' is declared here", symbol->span}}, mutability(*symbol));
@@ -1944,9 +2279,28 @@ class Sema {
         return slots;
     }
 
-    // checks whether a type has a method by a protocol it implements, where the only protocol so far is the built-in Sized, whose len every array has, until protocols can be written
+    // checks whether a type has a method by a protocol it implements, where until protocols can be written the built-in ones are Sized, whose len every array and range has, and a range's has, which asks whether a value is one of its elements
     bool hasMethod(SemaType* type, std::string_view name) {
+        if (asRange(type)) return name == "len" || name == "has";
         return (asArray(type) != nullptr || asHeapArray(type) != nullptr) && name == "len";
+    }
+
+    // the span of the name a member ends with, xs.size or .size, which a fix renames
+    Span memberName(const MemberExpr& member) {
+        return {member.span.end - member.field.size(), member.span.end};
+    }
+
+    // checks whether a name is what another language calls a length: length, size, or count
+    bool isLengthName(std::string_view name) {
+        return name == "length" || name == "size" || name == "count";
+    }
+
+    // reports a method a type doesn't have, where an array's length by the name another language gives it, length, size, or count, gets a fix that calls len, written as the member it renames, with the call's parentheses when it had none
+    SemaType* unknownMethod(SemaType* type, std::string_view name, Span span, Span named, bool isCalled) {
+        std::vector<Fix> fixes;
+        if (isLengthName(name) && hasMethod(type, "len")) fixes.push_back({"Call 'len' instead", {{named, isCalled ? "len" : "len()"}}});
+        engine.printError(codes::methodUnknown, "cherimoya expected a method that '" + type->toString() + "' has, got '" + std::string(name) + "' instead", span, {}, fixes);
+        return context.semaError;
     }
 
     // reports a method with no object, .len, anywhere but a pipe, which is what gives it one
@@ -1964,28 +2318,76 @@ class Sema {
             engine.printError(codes::methodUncalled, "cherimoya requires a method to be called, please write '" + textOf(member.span) + "()'", member.span, {}, {{"Call it with '()'", {insertion(member.span.end, "()")}}});
             return context.semaError;
         }
+        // an array's length by the name another language gives it is len, called
+        if (isLengthName(member.field) && hasMethod(type, "len")) return unknownMethod(type, member.field, member.span, memberName(member), false);
         return unsupported(codes::fields, "fields", member.span);
     }
 
-    // checks whether a name is a method of any protocol, which is what makes a call by that name worth checking as a method first
-    bool isMethodName(std::string_view name) {
-        return name == "len";
+    // reports len(xs) or xs |> len, the way a language where len is a function writes it, with a fix that calls the method instead, where anything but a name, a call, an index, or a literal goes in parentheses before its dot
+    SemaType* lenFunction(Expr& callee, const std::vector<Argument>& args, Span span, bool isPipe) {
+        for (auto& arg : args) checkExpr(*arg.value);
+        std::string fixed;
+        std::vector<Edit> edits;
+        if (isPipe) {
+            fixed = textOf({span.start, callee.span.start}) + ".len" + textOf({callee.span.end, span.end});
+            edits.push_back({callee.span, ".len"});
+        } else {
+            Expr& object = *args[0].value;
+            bool isAtom = object.kind == ExprKind::Identifier || object.kind == ExprKind::Call || object.kind == ExprKind::Index || object.kind == ExprKind::Member || isLiteral(object);
+            fixed = (isAtom ? textOf(object.span) : "(" + textOf(object.span) + ")") + ".len()";
+            edits.push_back({span, fixed});
+        }
+        engine.printError(codes::lenFunction, "cherimoya uses a method for an array's length instead of a function as follows: '" + fixed + "'", callee.span, {}, {{"Call the method, '" + fixed + "'", edits}});
+        return context.semaError;
+    }
+
+    // reports range(n), range(a, b), or range(a, b, s), the way Python counts, with a fix that writes the range it means, where a negative step counts down, so it stops above b
+    SemaType* rangeFunction(const std::vector<Argument>& args, Span span) {
+        for (auto& arg : args) checkExpr(*arg.value);
+        std::string from = args.size() == 1 ? "0" : textOf(args[0].value->span);
+        std::string to = textOf(args[args.size() == 1 ? 0 : 1].value->span);
+        std::string fixed = "[" + from + ", ..., <" + to + "]";
+        if (args.size() == 3) {
+            // a negative step counts down, so it's subtracted and stops above b
+            Expr& step = *args[2].value;
+            auto value = constantOf(step);
+            bool isDown = value && *value < 0;
+            std::string stride = isDown && step.kind == ExprKind::Unary ? " - " + textOf(static_cast<UnaryExpr&>(step).operand->span) : " + " + textOf(step.span);
+            fixed = "[" + from + ", " + from + stride + ", ..., " + (isDown ? ">" : "<") + to + "]";
+        }
+        engine.printError(codes::rangeFunction, "cherimoya uses a range for counting instead of a function as follows: '" + fixed + "'", span, {}, {{"Write it as '" + fixed + "'", {{span, fixed}}}});
+        return context.semaError;
     }
 
     // checks a method call on an object, the rest of its arguments given, which calls the method a protocol the object's type implements gives it, where Sized's len takes nothing more and gives how many elements an array holds, as an i64u, the type that indexes it
-    SemaType* checkMethod(Expr& object, std::string_view name, const std::vector<Argument>& args, Span span) {
+    SemaType* checkMethod(Expr& object, const MemberExpr& method, const std::vector<Argument>& args, Span span) {
+        std::string_view name = method.field;
         auto type = object.type ? object.type : checkExpr(object);
-        for (auto& arg : args) checkExpr(*arg.value);
+        // has takes one of the range's elements, which a literal adapts to
+        bool isHas = asRange(type) && name == "has";
+        for (auto& arg : args) checkExpr(*arg.value, isHas ? asRange(type)->element : nullptr);
         if (isPoisoned(type)) return type;
-        if (!hasMethod(type, name)) {
-            engine.printError(codes::methodUnknown, "cherimoya expected a method that '" + type->toString() + "' has, got '" + std::string(name) + "' instead", span);
+        if (!hasMethod(type, name)) return unknownMethod(type, name, span, memberName(method), true);
+        size_t wanted = isHas ? 1 : 0;
+        if (args.size() != wanted) {
+            engine.printError(codes::argumentCount, "cherimoya expected " + std::to_string(wanted) + " argument" + (wanted == 1 ? "" : "s") + " in the call to '" + std::string(name) + "', got " + std::to_string(args.size()) + " instead", span);
             return context.semaError;
         }
-        if (!args.empty()) {
-            engine.printError(codes::argumentCount, "cherimoya expected 0 arguments in the call to '" + std::string(name) + "', got " + std::to_string(args.size()) + " instead", span);
+        RangeSemaType* range = asRange(type);
+        if (!range) return context.intType("i64u");
+        if (isHas) {
+            auto value = args[0].value->type;
+            if (!isCompatible(range->element, value)) {
+                mismatch(range->element, value, args[0].value->span);
+                return context.semaError;
+            }
+            return context.semaBool;
+        }
+        if (isUnstrided(object)) {
+            requireStride(object, "to count it");
             return context.semaError;
         }
-        return context.intType("i64u");
+        return lengthType(*range);
     }
 
     // checks an array literal, [1, 2, 3], whose elements share one type, picked the way an operator picks its operands': the element type the context expects, else the first element that isn't a literal, else a float literal's, so [1, 2.5] is floats, where an empty one needs its type from where it goes
@@ -2026,9 +2428,71 @@ class Sema {
         return isNever ? static_cast<SemaType*>(context.semaNever) : context.arrayType(element, pack.elems.size());
     }
 
+    // checks a slice, xs[a, ..., <b], a view of the elements of an array from a up to b, whose open ends are the array's own, and gives it as an arr[T] however the array holds them, where one that skips elements or counts down waits for strided slices
+    SemaType* checkSlice(IndexExpr& index) {
+        auto object = checkExpr(*index.object);
+        auto& range = static_cast<RangeExpr&>(*index.args[0]);
+        isSliceEnds = true;
+        auto bounds = checkExpr(range, context.rangeType(context.intType("i64u")));
+        isSliceEnds = false;
+        if (isPoisoned(object) || isPoisoned(bounds)) return context.semaError;
+        auto integer = asInt(asRange(bounds)->element);
+        if (!integer || integer->isSigned) {
+            std::string what = integer ? "unsigned, please convert them, like 'i64u(i)'" : "unsigned integers, please use 'i64u' ends";
+            engine.printError(codes::indexUnsigned, "cherimoya requires a slice's ends to be " + what, range.span);
+            return context.semaError;
+        }
+        if (asRange(object)) {
+            engine.printError(codes::rangeSlice, "cherimoya doesn't support slicing a range yet, please make a range with the ends you want", index.span);
+            return context.semaError;
+        }
+        if (!asArray(object) && !asHeapArray(object)) {
+            engine.printError(codes::indexArray, "cherimoya expected an array or a range before '[...]', got '" + object->toString() + "' instead", index.object->span);
+            return context.semaError;
+        }
+        // a second element before the ... is a stride, which a slice can only have when it's 1
+        std::vector<RangeElem*> values;
+        size_t before = 0;
+        for (auto& elem : range.elems) {
+            if (!elem.value) {
+                before = values.size();
+                continue;
+            }
+            values.push_back(&elem);
+        }
+        bool isStrided = before == 2 && !(fold(*values[0]->value) && fold(*values[1]->value) && *fold(*values[1]->value) == *fold(*values[0]->value) + 1);
+        // a marker that counts down, or two ends known when compiling that do, make it reversed, which is strided too
+        bool isDown = std::any_of(values.begin(), values.end(), [&](RangeElem* e) {
+            bool isFirst = e == values.front() && before > 0;
+            return e->marker && e->marker->kind == (isFirst ? TokenKind::Lt : TokenKind::Gt);
+        });
+        if (before == 1 && values.size() == 2 && !values[0]->marker && !values[1]->marker) {
+            auto first = fold(*values[0]->value);
+            auto last = fold(*values[1]->value);
+            isDown = isDown || (first && last && *first > *last);
+        }
+        if (isStrided || isDown) {
+            engine.printError(codes::stridedSlice, "cherimoya doesn't support strided slices yet, please loop over a strided range and index the array, like 'repeat (i) <- [0, 2, ..., <" + textOf(index.object->span) + ".len()] { ... }'", index.span);
+            return context.semaError;
+        }
+        return context.handleType(HandleKind::Array, elementOf(object));
+    }
+
     // checks indexing an array, xs[i], by one unsigned integer, where a literal index is an i64u, and one into a fixed array known when the program compiles has to be below its length, and gives the element's type, or dereferencing a pointer, p[], which gives its value
     SemaType* checkIndex(IndexExpr& index) {
-        if (index.args.size() == 1 && index.args[0]->kind == ExprKind::Range) return unsupported(codes::slicing, "slicing", index.span);
+        if (isSlice(index)) return checkSlice(index);
+        // other languages count from the end with a negative index
+        if (index.args.size() == 1 && index.args[0]->kind == ExprKind::Unary) {
+            auto& unary = static_cast<UnaryExpr&>(*index.args[0]);
+            if (unary.op.kind == TokenKind::Minus && unary.operand->kind == ExprKind::IntLiteral) {
+                checkExpr(*index.object);
+                std::string object = textOf(index.object->span);
+                std::string written = object + ".len() - " + textOf(unary.operand->span);
+                engine.printError(codes::negativeIndex, "cherimoya uses 'xs[xs.len() - 1]' for the last element instead of 'xs[-1]' as follows: " + object + "[" + written + "]", unary.span, {},
+                    {{"Write '" + written + "'", {{unary.span, written}}}});
+                return context.semaError;
+            }
+        }
         auto object = checkExpr(*index.object);
         if (index.args.empty()) {
             if (isPoisoned(object)) return object;
@@ -2043,8 +2507,9 @@ class Sema {
         if (isPoisoned(object)) return object;
         auto array = asArray(object);
         auto heap = asHeapArray(object);
-        if (!array && !heap) {
-            engine.printError(codes::indexArray, "cherimoya expected an array before '[...]', got '" + object->toString() + "' instead", index.object->span);
+        auto range = asRange(object);
+        if (!array && !heap && !range) {
+            engine.printError(codes::indexArray, "cherimoya expected an array or a range before '[...]', got '" + object->toString() + "' instead", index.object->span);
             return context.semaError;
         }
         if (index.args.size() != 1) {
@@ -2064,6 +2529,11 @@ class Sema {
                 {{"Convert it with 'i64u(...)'", {insertion(at.span.start, "i64u("), insertion(at.span.end, ")")}}});
             return context.semaError;
         }
+        if (range) {
+            if (!isUnstrided(*index.object)) return range->element;
+            requireStride(*index.object, "to index it");
+            return context.semaError;
+        }
         if (!array) return heap->element;
         if (auto value = fold(at); value && *value >= array->size) {
             engine.printError(codes::indexBounds, "cherimoya expected an index below " + std::to_string(array->size) + " into '" + textOf(index.object->span) + "', got " + std::to_string(*value) + " instead", at.span);
@@ -2074,17 +2544,15 @@ class Sema {
 
     // checks a call: the callee has to be a function's name, and each argument has to match the input it goes to, where close is where the call's ) is, if it has one, and inputs gets the value each input takes
     SemaType* checkCall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span, std::vector<Expr*>& inputs, std::optional<size_t> close, bool isPipe = false) {
-        // object.name(args) calls a method, and so does a call by a method's name whose first argument's type has that method, which wins over a function by the same name, so len(xs) is xs.len() even beside a function named len
+        // object.name(args) calls a method, and a call by a method's name calls a function by that name, if there is one
         if (callee.kind == ExprKind::Member) {
             auto& member = static_cast<MemberExpr&>(callee);
             if (!member.object) return unpipedMethod(member);
-            return checkMethod(*member.object, member.field, args, span);
+            return checkMethod(*member.object, member, args, span);
         }
-        if (callee.kind == ExprKind::Identifier && !args.empty() && !args[0].name && isMethodName(static_cast<IdentifierExpr&>(callee).name)) {
-            std::string_view name = static_cast<IdentifierExpr&>(callee).name;
-            auto first = checkExpr(*args[0].value);
-            if (hasMethod(first, name) || scope->lookup(name) == nullptr) return checkMethod(*args[0].value, name, {args.begin() + 1, args.end()}, span);
-        }
+        if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "len" && !args.empty() && scope->lookup("len") == nullptr) return lenFunction(callee, args, span, isPipe);
+        bool isNamed = std::any_of(args.begin(), args.end(), [](const Argument& arg) { return arg.name.has_value(); });
+        if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "range" && !isPipe && !isNamed && !args.empty() && args.size() <= 3 && scope->lookup("range") == nullptr) return rangeFunction(args, span);
         SemaType* type;
         if (callee.kind == ExprKind::Identifier) {
             type = checkIdentifier(static_cast<IdentifierExpr&>(callee), true);
@@ -2334,7 +2802,7 @@ class Sema {
                     close = call.span.end - 1;
                 }
                 bool isMethod = callee->kind == ExprKind::Member && !static_cast<MemberExpr&>(*callee).object;
-                auto type = isMethod ? checkMethod(arg, static_cast<MemberExpr&>(*callee).field, {args.begin() + 1, args.end()}, e.span)
+                auto type = isMethod ? checkMethod(arg, static_cast<MemberExpr&>(*callee), {args.begin() + 1, args.end()}, e.span)
                     : checkCall(e, *callee, args, e.span, pipe.inputs, close, true);
                 if (fn.kind == ExprKind::Call) fn.type = type;
                 // a forward pipe reads top to bottom, so each one is a step, and so is the value it starts from, when that isn't a forward pipe itself, where a step with a poisoned type has nothing to show
@@ -2363,7 +2831,7 @@ class Sema {
             case ExprKind::Construct:
                 return unsupported(codes::construction, "construction", e.span);
             case ExprKind::Range:
-                return unsupported(codes::ranges, "ranges", e.span);
+                return checkRange(static_cast<RangeExpr&>(e), expected);
             case ExprKind::Compr:
                 return unsupported(codes::comprehensions, "comprehensions", e.span);
             case ExprKind::Fold:
@@ -2440,8 +2908,9 @@ public:
     bool isOnStack(const Expr* e) const { return stackMade.count(e) > 0; }
     uint64_t stackCount(const Expr* e) const { return stackMade.at(e); }
 
-    // the rune type, which codegen tells string literals of runes by
+    // the rune and char types, which codegen tells string literals of runes and the ends of ranges by
     SemaType* runeType() const { return context.semaRune; }
+    SemaType* charType() const { return context.semaChar; }
 
     // an integer type by the name it's written with, which codegen tells a string of bytes by
     SemaType* intType(std::string_view name) const { return context.intType(name); }

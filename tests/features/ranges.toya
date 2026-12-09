@@ -1,0 +1,196 @@
+# checks ranges: making them from their ends, strides, and markers, their lengths, elements, and what they have, and comparing them
+
+## ends the program only knows at run time, so every range below is worked out when it runs too
+let zero :: mut <- 0;
+let three :: mut <- 3;
+let five :: mut <- 5;
+let ten :: mut <- 10;
+
+# a range of floats passed in, which sema can't tell has no stride
+let (r :: range[float]) -> count -> (n :: i64u) { r.len() -| }
+
+@test
+let () -> counting -> () {
+    let r <- [zero, ..., <five];
+    assert (r.len() = 5);
+    assert (r[0] = 0);
+    assert (r[4] = 4);
+    assert ([zero, ..., five].len() = 6);
+    assert ([>zero, ..., <five].len() = 4);
+    assert ([>zero, ..., <five][0] = 1);
+}
+
+@test
+let () -> strides -> () {
+    let evens <- [zero, 2, ..., ten];
+    assert (evens.len() = 6);
+    assert (evens[5] = 10);
+    let down <- [ten, 8, ..., >zero];
+    assert (down.len() = 5);
+    assert (down[4] = 2);
+    # an end the stride steps over isn't an element
+    assert ([zero, 3, ..., ten].len() = 4);
+    assert ([zero, 3, ..., ten][3] = 9);
+}
+
+@test
+let () -> direction -> () {
+    # with no stride or marker, the ends say which way it counts
+    let r <- [five, ..., zero];
+    assert (r.len() = 6);
+    assert (r[1] = 4);
+    assert (r[5] = 0);
+    # and a marker says it for them, so counting up from 5 to below 0 holds nothing
+    assert ([five, ..., <zero].len() = 0);
+    assert ([zero, ..., <zero].len() = 0);
+}
+
+@test
+let () -> signed -> () {
+    let r <- [-three, ..., three];
+    assert (r.len() = 7);
+    assert (r[0] = -3);
+    assert (r[6] = 3);
+    let bytes :: range[i8] <- [-128, ..., 126];
+    assert (bytes.len() = 255);
+    assert (bytes[0] = -128);
+}
+
+@test
+let () -> neverOverflows -> () {
+    # stepping is never done by adding past the end, so a stride that would carry past the largest value stops
+    let wide :: range[i64u] <- [0, 9223372036854775809, ..., 18446744073709551615];
+    assert (wide.len() = 2);
+    let bytes :: range[i8u] <- [255, 128, ..., 0];
+    assert (bytes.len() = 3);
+    assert (bytes[2] = 1);
+}
+
+@test
+let () -> endless -> () {
+    # a range with no end runs to its type's largest value, and one with no start from its smallest
+    let up :: range[i8] <- [0, ...];
+    assert (up.len() = 128);
+    assert (up[127] = 127);
+    let below :: range[i8] <- [..., <0];
+    assert (below.len() = 128);
+    assert (below[0] = -128);
+}
+
+@test
+let () -> characters -> () {
+    let letters <- ['a', ..., 'z'];
+    assert (letters.len() = 26);
+    assert (letters[25] = 'z');
+    assert (letters.has('m'));
+    assert (!letters.has('A'));
+    # runes skip the surrogates, which aren't characters
+    let runes :: range[rune] <- ['\u{D7FE}', ..., '\u{E001}'];
+    assert (runes.len() = 4);
+    assert (runes[1] = '\u{D7FF}');
+    assert (runes[2] = '\u{E000}');
+    let down :: range[rune] <- ['\u{E001}', ..., '\u{D7FE}'];
+    assert (down.len() = 4);
+    assert (down[2] = '\u{D7FF}');
+}
+
+@test
+let () -> has -> () {
+    let evens <- [zero, 2, ..., ten];
+    assert (evens.has(4));
+    assert (!evens.has(3));
+    assert (!evens.has(12));
+    assert (!evens.has(-2));
+    let down <- [ten, 7, ..., zero];
+    assert (down.has(1));
+    assert (!down.has(0));
+    assert (![zero, ..., <zero].has(0));
+}
+
+@test
+let () -> floats -> () {
+    let tenths <- [0.0, 0.1, ..., 1.0];
+    assert (tenths.len() = 11);
+    assert (tenths[10] = 1.0);
+    # every element is worked out from the first, so the third is 3 * 0.1, not 0.1 + 0.1 + 0.1
+    assert (tenths[3] = 3.0 * 0.1);
+    assert ([0.0, 0.5, ..., <2.0].len() = 4);
+    let down <- [1.0, 0.75, ..., 0.0];
+    assert (down.len() = 5);
+    assert (down[4] = 0.0);
+    assert (tenths.has(0.5));
+    assert (!tenths.has(0.55));
+    let small :: range[f8] <- [0.0, 0.5, ..., 2.0];
+    assert (small.len() = 5);
+    assert (small[3] = 1.5);
+}
+
+@test
+let () -> intervals -> () {
+    let unit <- [0.0, ..., 1.0];
+    assert (unit.has(0.5));
+    assert (unit.has(1.0));
+    assert (!unit.has(1.5));
+    assert (![0.0, ..., <1.0].has(1.0));
+    assert (![>0.0, ..., 1.0].has(0.0));
+    assert ([1.0, ..., 0.0].has(0.25));
+    # an endless interval of floats runs to infinity
+    assert ([0.0, ...].has(100000000000000000000.0));
+    assert (!([0.0, ...] :: range[float]).has(-1.0));
+}
+
+@test
+let () -> equality -> () {
+    assert ([zero, ..., 4] = [0, 1, ..., <5]);
+    assert ([zero, ..., 4] == [0, 1, ..., <5]);
+    assert ([zero, ..., 4] != [zero, ..., 5]);
+    # every empty range is the same as every other
+    assert ([zero, ..., <zero] = [five, ..., <zero]);
+    # one element is the same whichever way it would count
+    assert ([three, ..., three] = [three, ..., >2]);
+    assert ([zero, 2, ..., 4] != [zero, ..., 4]);
+    # an interval is the same set written either way round for ==, but not for =
+    assert ([0.0, ..., 1.0] == [1.0, ..., 0.0]);
+    assert ([0.0, ..., 1.0] != [1.0, ..., 0.0]);
+    assert ([0.0, ..., <1.0] !== [0.0, ..., 1.0]);
+}
+
+# the traps
+@test(traps <- "the range's first two elements are equal, so it has no stride")
+let () -> zeroStride -> () {
+    _ <- [three, three, ..., ten];
+}
+
+@test(traps <- "index 5 is past the end of 'r', which holds 5")
+let () -> indexPastEnd -> () {
+    let r <- [zero, ..., <five];
+    _ <- r[i64u(five)];
+}
+
+@test(traps <- "the range holds more elements than 'i8u' can count")
+let () -> tooLong -> () {
+    let bytes :: range[i8] <- [-128, ..., 127];
+    _ <- bytes.len();
+}
+
+@test(traps <- "the range holds more elements than 'i8u' can count")
+let () -> boolfTooLong -> () {
+    let steps :: range[boolf] <- [0, ..., 1];
+    _ <- steps.len();
+}
+
+@test(traps <- "the range has no stride to count by")
+let () -> noStride -> () {
+    _ <- count([0.0, ..., 1.0]);
+}
+
+@test(traps <- "the range holds more elements than 'i64u' can count")
+let () -> endlessFloats -> () {
+    _ <- [0.0, 0.5, ...].len();
+}
+
+@test(traps <- "the range's end is a NaN")
+let () -> nanEnd -> () {
+    let nothing :: f64n <- 0.0 / 0.0;
+    _ <- [0.0, ..., nothing];
+}

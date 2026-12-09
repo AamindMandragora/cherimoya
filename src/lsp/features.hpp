@@ -350,7 +350,7 @@ inline std::string keywordHelp(std::string_view keyword) {
         {"export", "Lists what a module shares with other modules, which cheri doesn't support yet."},
         {"import", "Brings in names from another module, which cheri doesn't support yet."},
         {"match", "Picks the first arm whose pattern matches its subject, `match (x) { 0 -> { ... } _ -> { ... } }`, or, with no subject, the first arm whose guard holds."},
-        {"repeat", "A loop: `repeat (cond) { ... }` runs while `cond` holds, and `repeat { ... }` runs until a yield leaves it."},
+        {"repeat", "A loop: `repeat (x) <- xs { ... }` runs once for each element of an array or a range, where `x` views an array's element, which `(x :: mut)` writes, and is a range's value, `repeat (cond) { ... }` runs while `cond` holds, and `repeat { ... }` runs until a yield leaves it. `-| repeat` leaves a loop, and `-| x` or `-| ()` goes on to its next pass."},
         {"chunk", "A scope that runs like a block, and will get its own allocator."},
         {"unscoped", "Owns heap memory that has to be moved before its scope ends: yielded, bound somewhere else, or passed to another unscoped input. An input declared `(xs :: unscoped arr[int])` takes over what it's given, so `xs <- grow(xs);` hands an array to a function and gets it back. Only inputs can be unscoped so far."},
         {"peek", "A view of a place, `let v :: peek <- xs[1];`, which reads and writes as what it views, `v <- 5` with `peek mut`, and never owns or frees it. An input or an output can be one too, `(n :: peek mut int)`. While a view is still used, nothing it points into can be freed or moved."},
@@ -373,6 +373,8 @@ inline std::string keywordHelp(std::string_view keyword) {
 
 // what a built-in word means, a type spelling or a keyword, or "" for anything else
 inline std::string builtinHelp(std::string_view word) {
+    // range is a name sema resolves rather than a keyword, so a binding called range still hovers as itself
+    if (word == "range") return "A range of integers, characters, floats, or boolfs, `range[T]`, written `[0, ..., <n]` or `[0, 2, ..., 10]`, and worked out from its first element, its stride, and its end instead of stored. `r.len()` counts it, `r[i]` and `r.has(x)` read it, `repeat (i) <- r { ... }` loops over it, and `xs[a, ..., <b]` slices an array by it. A range of floats with no stride, `[0.0, ..., 1.0]`, is an interval, which can only say what it holds.";
     auto kind = lookupKeyword(word);
     if (!kind) return "";
     return *kind == TokenKind::TypeName ? typeHelp(word) : keywordHelp(word);

@@ -14,6 +14,18 @@ _Noreturn void cheri_trap_index(unsigned long long index, unsigned long long len
     abort();
 }
 
+// reports a slice past the end of an array, with its first and last index, the array as it's written, and how many it holds, and stops the program
+_Noreturn void cheri_trap_slice(unsigned long long first, unsigned long long last, unsigned long long length, const char* array, long long line) {
+    fprintf(stderr, "trap at line %lld: the slice from %llu to %llu is past the end of '%s', which holds %llu\n", line, first, last, array, length);
+    abort();
+}
+
+// reports a slice whose ends, only known at run time, count down, which reverses it, and stops the program
+_Noreturn void cheri_trap_slice_down(unsigned long long first, unsigned long long last, long long line) {
+    fprintf(stderr, "trap at line %lld: the slice counts down from %llu to %llu, which needs a strided slice\n", line, first, last);
+    abort();
+}
+
 // allocates count values of size bytes each on the heap, zeroed when asked, and traps with the message when they wouldn't fit in memory at all or malloc fails, where nothing at all needs no memory, so it's null, which free takes
 void* cheri_alloc(unsigned long long count, unsigned long long size, int zeroed, const char* message, long long line) {
     if (count == 0 || size == 0) return NULL;

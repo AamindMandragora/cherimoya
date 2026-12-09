@@ -1,0 +1,47 @@
+# dwarf: DW_AT_name	("range[int]")
+# dwarf: DW_AT_name	("stride")
+# gdb: break ranges.moya:46
+# gdb: run
+# gdb: print counting
+# gdb: print evens
+# gdb: print down
+# gdb: print one
+# gdb: print empty
+# gdb: print letters
+# gdb: print runes
+# gdb: print halves
+# gdb: print unit
+# gdb: print strided
+# gdb: print endless
+# gdb: print bytes
+# expect: $1 = range[int] = [0, ..., 9]
+# expect: $2 = range[int] = [0, 2, ..., 8]
+# expect: $3 = range[int] = [10, 7, ..., 1]
+# expect: $4 = range[int] = [5]
+# expect: $5 = range[int] = []
+# expect: $6 = range[char] = ['a', ..., 'z']
+# expect: $7 = range[rune] = ['\u{D7FE}', ..., '\u{E001}']
+# expect: $8 = range[float] = [0.0, 0.5, ..., 2.0]
+# expect: $9 = range[float] = [>0.0, ..., <1.0]
+# expect: $10 = range[rune] = ['ퟰ', 'ퟺ', ..., '\u{E010}']
+# expect: $11 = range[int] = [0, ..., 9223372036854775807]
+# expect: $12 = range[i8u] = [255, 128, ..., 1]
+# checks how gdb shows ranges: the way they're written, with their real last element
+
+## ends the program only knows at run time
+let ten :: mut <- 10;
+let () -> start -> (code :: int) {
+    let counting <- [0, ..., <ten];
+    let evens <- [0, 2, ..., <ten];
+    let down <- [ten, ten - 3, ..., 0];
+    let one <- [5, ..., 5];
+    let empty <- [ten, ..., <ten];
+    let letters <- ['a', ..., 'z'];
+    let runes <- ['\u{D7FE}', ..., '\u{E001}'];
+    let halves <- [0.0, 0.5, ..., 2.0];
+    let unit <- [>0.0, ..., <1.0];
+    let strided <- ['\u{D7F0}', '\u{D7FA}', ..., '\u{E018}'];
+    let endless <- [0, ...];
+    let bytes <- [(255 :: i8u), 128, ..., 0];
+    0 -|
+}
