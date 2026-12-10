@@ -4,11 +4,11 @@
 let (x :: f16) -> toBrain -> (r :: f16e8m7) { f16e8m7(x) -| }
 # converts an unsigned integer to an f32
 let (x :: i8u) -> toSingle -> (r :: f32) { f32(x) -| }
-# converts an int, which can be past what a half holds
-let (x :: int) -> toHalf -> (r :: f16) { f16(x) -| }
+# converts an integer, which can be past what a half holds
+let (x :: i64) -> toHalf -> (r :: f16) { f16(x) -| }
 # narrows an f32 to a half
 let (x :: f32) -> toHalfFloat -> (r :: f16) { f16(x) -| }
-# converts a half to an int, which can be past what it holds
+# converts a half to an integer, which can be past what it holds
 let (x :: f16) -> narrowHalf -> (r :: i32) { i32(x) -| }
 # converts a NaN-carrying float to a float that can't hold a NaN
 let (x :: f64n) -> strict -> (r :: f64) { f64(x / x) -| }
@@ -56,7 +56,7 @@ let () -> negatedIntegerLiteral -> () {
     assert (negative * a == -4.5);
 }
 
-# widened to an f64 and converted to an int
+# widened to an f64 and converted to an integer
 @test
 let () -> widenToDouble -> () {
     let a :: f32 <- 1.5;
@@ -77,7 +77,7 @@ let () -> fromUnsigned -> () {
     assert (toSingle(200) == 200.0);
 }
 
-# an int past what a half holds becomes infinity
+# an integer past what a half holds becomes infinity
 @test
 let () -> fromIntPastRange -> () {
     assert (toHalf(100000) > 65504.0);
@@ -172,7 +172,7 @@ let () -> matchBits -> () {
     assert (shallow = 3);
 }
 
-# the trap for converting infinity to an int
+# the trap for converting infinity to an integer
 @test(traps <- "'i32(x)' doesn't fit in i32")
 let () -> infinityToInt -> () {
     let zero :: f16 <- 0.0;
@@ -180,18 +180,18 @@ let () -> infinityToInt -> () {
 }
 
 # the trap for converting a NaN to a float that can't hold one
-@test(traps <- "'f64(x / x)' is a NaN, which float can't hold")
+@test(traps <- "'f64(x / x)' is a NaN, which f64 can't hold")
 let () -> nanConvert -> () {
     _ <- strict(0.0);
 }
 
 # the trap for making a NaN in a float that can't hold one
-@test(traps <- "'x / x' made a NaN, which float can't hold")
+@test(traps <- "'x / x' made a NaN, which f64 can't hold")
 let () -> nanMade -> () {
     _ <- broken(0.0);
 }
 
-# the trap for a float that doesn't fit an int
+# the trap for a float that doesn't fit an integer
 @test(traps <- "'i8(x)' doesn't fit in i8")
 let () -> floatToIntOutOfRange -> () {
     _ <- narrow(300.0);

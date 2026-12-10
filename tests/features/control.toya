@@ -1,7 +1,7 @@
 # checks blocks, chunks, matches, nested functions, bindings, and pipes
 
 # matches on a literal, a negative literal, and a binder
-let (n :: int) -> classify -> (r :: int) {
+let (n :: i64) -> classify -> (r :: i64) {
     match (n) {
         0 -> { 10 -| }
         -1 -> { 20 -| }
@@ -9,36 +9,36 @@ let (n :: int) -> classify -> (r :: int) {
     } -|
 }
 # guard arms that yield out of the function early
-let (n :: int) -> clamp -> (r :: int) {
+let (n :: i64) -> clamp -> (r :: i64) {
     match { (n > 100) -> { 100 -| clamp } }
     match { (n < 0) -> { 0 -| clamp } }
     n -|
 }
 # has functions nested in its body and in a block, and calls one declared after it
-let (n :: int) -> outer -> (r :: int) {
-    let (x :: int) -> square -> (r :: int) { x * x -| }
+let (n :: i64) -> outer -> (r :: i64) {
+    let (x :: i64) -> square -> (r :: i64) { x * x -| }
     let total <- {
-        let (x :: int) -> twice -> (r :: int) { x + x -| }
+        let (x :: i64) -> twice -> (r :: i64) { x + x -| }
         twice(n) -|
     };
     square(n) + total + helper(n) -|
 }
 # its nested square doesn't clash with the one in outer
-let (x :: int) -> helper -> (r :: int) {
-    let (y :: int) -> square -> (r :: int) { y + 1 -| }
+let (x :: i64) -> helper -> (r :: i64) {
+    let (y :: i64) -> square -> (r :: i64) { y + 1 -| }
     square(x) -|
 }
 # has functions nested in an assert's condition and in a match guard
-let (n :: int) -> f -> (r :: int) {
-    assert ({ let () -> two -> (t :: int) { 2 -| } two() = 2 -| });
+let (n :: i64) -> f -> (r :: i64) {
+    assert ({ let () -> two -> (t :: i64) { 2 -| } two() = 2 -| });
     match {
-        ({ let () -> big -> (b :: int) { 100 -| } n < big() -| }) -> { n * 2 -| f }
+        ({ let () -> big -> (b :: i64) { 100 -| } n < big() -| }) -> { n * 2 -| f }
         _ -> { 0 -| f }
     }
 }
 ## used by the pipes
-let (a :: int) -> succ -> (r :: int) { a + 1 -| }
-let (n :: int) -> double -> (r :: int) { n * 2 -| }
+let (a :: i64) -> succ -> (r :: i64) { a + 1 -| }
+let (n :: i64) -> double -> (r :: i64) { n * 2 -| }
 
 # a block yields its value
 @test
@@ -131,7 +131,7 @@ let () -> nestedInConditions -> () {
 @test
 let () -> bindings -> () {
     let x <- 13;
-    let y :: int <- x * 11;
+    let y :: i64 <- x * 11;
     assert (x = 13);
     assert (y = 143);
     assert (y + 6 = 149);

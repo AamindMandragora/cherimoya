@@ -1,10 +1,10 @@
 # checks bool logic and its compound assignments
 
 # takes a remainder by n, so it traps when it's called with 0
-let (n :: int) -> divides -> (r :: bool) { 84 % n = 0 -| }
+let (n :: i64) -> divides -> (r :: bool) { 84 % n = 0 -| }
 ## each divides by n, so it traps when it's called with 0
-let (n :: int) -> bad -> (b :: bool) { 1 / n = 1 -| }
-let (n :: int) -> badf -> (x :: boolf) { boolf(f64(1 / n)) -| }
+let (n :: i64) -> bad -> (b :: bool) { 1 / n = 1 -| }
+let (n :: i64) -> badf -> (x :: fool) { fool(f64(1 / n)) -| }
 
 # && doesn't run its right side once its left is false
 @test
@@ -59,44 +59,44 @@ let () -> exclusiveOrAssign -> () {
     assert (!ok);
 }
 
-# ||<- on a boolf keeps the larger
+# ||<- on a fool keeps the larger
 @test
-let () -> boolfOrAssign -> () {
-    let best :: mut boolf <- 0.2;
+let () -> foolOrAssign -> () {
+    let best :: mut fool <- 0.2;
     best ||<- 0.6;
     assert (i8u(best) = 153);
     best ||<- 0.4;
     assert (i8u(best) = 153);
 }
 
-# &&<- on a boolf keeps the smaller
+# &&<- on a fool keeps the smaller
 @test
-let () -> boolfAndAssign -> () {
-    let trust :: mut boolf <- 1;
+let () -> foolAndAssign -> () {
+    let trust :: mut fool <- 1;
     trust &&<- 0.8;
     assert (i8u(trust) = 204);
 }
 
-# &&<- on a boolf doesn't run its value once the binding is 0
+# &&<- on a fool doesn't run its value once the binding is 0
 @test
-let () -> boolfAndAssignSkips -> () {
-    let none :: mut boolf <- 0;
+let () -> foolAndAssignSkips -> () {
+    let none :: mut fool <- 0;
     none &&<- badf(0);
     assert (i8u(none) = 0);
 }
 
-# ||<- on a boolf doesn't run its value once the binding is 1
+# ||<- on a fool doesn't run its value once the binding is 1
 @test
-let () -> boolfOrAssignSkips -> () {
-    let all :: mut boolf <- 1;
+let () -> foolOrAssignSkips -> () {
+    let all :: mut fool <- 1;
     all ||<- badf(0);
     assert (i8u(all) = 255);
 }
 
-# ^^<- on a boolf
+# ^^<- on a fool
 @test
-let () -> boolfExclusiveOrAssign -> () {
-    let flip :: mut boolf <- 0.8;
+let () -> foolExclusiveOrAssign -> () {
+    let flip :: mut fool <- 0.8;
     flip ^^<- 0.4;
     assert (i8u(flip) = 153);
 }

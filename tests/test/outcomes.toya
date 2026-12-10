@@ -1,7 +1,7 @@
 # checks every outcome a test can have
 
-let (a :: int, b :: int) -> add -> (r :: int) { a + b -| }
-let (n :: int) -> square -> (r :: int) { n * n -| }
+let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| }
+let (n :: i64) -> square -> (r :: i64) { n * n -| }
 
 # passes
 @test
@@ -10,7 +10,7 @@ let () -> adds_negatives -> () {
 }
 
 # traps as expected
-@test(traps <- "overflowed int")
+@test(traps <- "overflowed i64")
 let () -> overflows -> () {
     _ <- square(4294967296);
 }

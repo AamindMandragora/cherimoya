@@ -75,7 +75,7 @@ inline std::string excerpt(const Document& document, Span span) {
     return newline == std::string_view::npos ? std::string(text) : std::string(text.substr(0, newline)) + " ...";
 }
 
-// how one of a function's inputs is written in its signature, n :: int, with unscoped when it takes over what it's given, and its default after it, b :: int <- 1
+// how one of a function's inputs is written in its signature, n :: i64, with unscoped when it takes over what it's given, and its default after it, b :: i64 <- 1
 inline std::string inputText(const Document& document, const Symbol& function, size_t i) {
     auto& input = function.function->inputs[i];
     std::string mode = input.decl && input.decl->isOwned ? "unscoped " : "";
@@ -94,7 +94,7 @@ inline std::string defaultOf(const Document& document, const Symbol& param) {
     return "";
 }
 
-// shows a symbol the way it's declared: a function as let (a :: int, b :: int <- 1) -> f -> (r :: int), a binding as let x :: mut i8, and a parameter as n :: int, or b :: int <- 1 when it's an input with a default
+// shows a symbol the way it's declared: a function as let (a :: i64, b :: i64 <- 1) -> f -> (r :: i64), a binding as let x :: mut i8, and a parameter as n :: i64, or b :: i64 <- 1 when it's an input with a default
 inline std::string render(const Document& document, const Symbol& symbol) {
     std::string name(symbol.name);
     std::string mut = symbol.isMutable() ? "mut " : "";
@@ -265,7 +265,7 @@ inline Array semanticTokens(const Document& document) {
     for (auto& token : document.tokens) {
         Span span{token.loc, token.loc + token.text.size()};
         auto kind = static_cast<int>(token.kind);
-        if (kind >= static_cast<int>(TokenKind::KwLet) && kind <= static_cast<int>(TokenKind::KwFalse)) {
+        if (kind >= static_cast<int>(TokenKind::KwLet) && kind <= static_cast<int>(TokenKind::KwIndet)) {
             pieces.push_back({span, TokenType::Keyword, 0});
         } else if (token.kind == TokenKind::TypeName) {
             pieces.push_back({span, TokenType::Type, 0});
@@ -310,12 +310,11 @@ inline Array semanticTokens(const Document& document) {
 
 // what a built-in type spelling means, worked out from the spelling itself: i8uw is an 8-bit unsigned integer that wraps, and f16n is IEEE half precision that can hold a NaN
 inline std::string typeHelp(std::string_view type) {
-    if (type == "int") return "`int` is `i64`, a 64-bit signed integer that traps on overflow.";
-    if (type == "float") return "`float` is `f64`, IEEE double precision, which traps when an operation makes a NaN.";
     if (type == "bool") return "`true` or `false`.";
-    if (type == "char") return "One ASCII character, 0 to 7F, held in a byte.";
+    if (type == "ascii") return "One ASCII character, 0 to 7F, held in a byte.";
+    if (type == "tool") return "`true`, `false`, or `indet`, ordered `false < indet < true`, where `&&` is the minimum, `||` the maximum, and `!` swaps `true` and `false`. A condition takes a `bool`, so a `tool` is matched to decide what `indet` does.";
     if (type == "rune") return "One Unicode scalar value, 0 to 10FFFF but not the surrogates D800 to DFFF, held in 4 bytes.";
-    if (type == "boolf") return "A fuzzy boolean, a truth value from 0 to 1 in 256 steps, held in a byte, where `&&` is the minimum, `||` the maximum, and `*` the product.";
+    if (type == "fool") return "A fuzzy boolean, a truth value from 0 to 1 in 256 steps, held in a byte, where `&&` is the minimum, `||` the maximum, and `*` the product.";
     if (type[0] == 'i') {
         // the width is the digits after the i, and the suffix is u for unsigned and w for wrapping
         size_t digits = 1;
@@ -345,15 +344,15 @@ inline std::string typeHelp(std::string_view type) {
 // what a keyword means, from the language's own description of it, where the ones that wait for a later feature say so
 inline std::string keywordHelp(std::string_view keyword) {
     static const std::map<std::string_view, std::string> help = {
-        {"let", "Declares a binding, `let x <- 5;`, or a function, `let (n :: int) -> f -> (r :: int) { ... }`."},
+        {"let", "Declares a binding, `let x <- 5;`, or a function, `let (n :: i64) -> f -> (r :: i64) { ... }`."},
         {"type", "Defines a type, which cheri doesn't support yet."},
         {"export", "Lists what a module shares with other modules, which cheri doesn't support yet."},
         {"import", "Brings in names from another module, which cheri doesn't support yet."},
         {"match", "Picks the first arm whose pattern matches its subject, `match (x) { 0 -> { ... } _ -> { ... } }`, or, with no subject, the first arm whose guard holds."},
         {"repeat", "A loop: `repeat (x) <- xs { ... }` runs once for each element of an array or a range, where `x` views an array's element, which `(x :: mut)` writes, and is a range's value, `repeat (cond) { ... }` runs while `cond` holds, and `repeat { ... }` runs until a yield leaves it. `-| repeat` leaves a loop, and `-| x` or `-| ()` goes on to its next pass."},
         {"chunk", "A scope that runs like a block, and will get its own allocator."},
-        {"unscoped", "Owns heap memory that has to be moved before its scope ends: yielded, bound somewhere else, or passed to another unscoped input. An input declared `(xs :: unscoped arr[int])` takes over what it's given, so `xs <- grow(xs);` hands an array to a function and gets it back. Only inputs can be unscoped so far."},
-        {"peek", "A view of a place, `let v :: peek <- xs[1];`, which reads and writes as what it views, `v <- 5` with `peek mut`, and never owns or frees it. An input or an output can be one too, `(n :: peek mut int)`. While a view is still used, nothing it points into can be freed or moved."},
+        {"unscoped", "Owns heap memory that has to be moved before its scope ends: yielded, bound somewhere else, or passed to another unscoped input. An input declared `(xs :: unscoped arr[i64])` takes over what it's given, so `xs <- grow(xs);` hands an array to a function and gets it back. Only inputs can be unscoped so far."},
+        {"peek", "A view of a place, `let v :: peek <- xs[1];`, which reads and writes as what it views, `v <- 5` with `peek mut`, and never owns or frees it. An input or an output can be one too, `(n :: peek mut i64)`. While a view is still used, nothing it points into can be freed or moved."},
         {"mut", "Makes a binding or parameter assignable: `let x :: mut <- 0;`. Before a handle it lets the handle be rebound, and after one, `arr[mut T]`, it makes the elements mutable."},
         {"ptr", "A handle to one value on the heap, `ptr[T](value)`, never null. `p[]` reads it, `p[] <- v` writes it when it's `ptr[mut T]`, and `=` and `==` compare their values, while `addr p = addr q` asks whether two are the same memory. Freed at the end of its owner's scope."},
         {"arr", "An array: `arr[N, T]` holds N values of type T inline, like `[1, 2, 3]`, indexed from 0 by an unsigned integer as `xs[i]`, and `xs.len()` gives N. `arr[N, mut T]` lets its elements be written. `arr[n, mut T](fill)` makes n copies of fill, `arr[n, mut T]()` n defaults, and `arr[n, mut T](_)` leaves them uninitialized, as a fixed array when n is known when the program compiles, and otherwise as `arr[T]`, an array on the heap, freed at the end of its owner's scope, which `arr[T](xs)` also makes from a fixed array."},
@@ -364,8 +363,9 @@ inline std::string keywordHelp(std::string_view keyword) {
         {"wit", "A value or obligation only the verifier sees, which is checked like any other but never runs."},
         {"assert", "Checks a condition when the program runs, and traps with its line when it's false: `assert (n > 0);`."},
         {"old", "In an output refinement, a parameter's value on entry: `{count(g) = count(old g)}`."},
-        {"true", "One of the two `bool` values."},
-        {"false", "One of the two `bool` values."},
+        {"true", "One of the two `bool` values, or a `tool`'s or `fool`'s highest."},
+        {"false", "One of the two `bool` values, or a `tool`'s or `fool`'s lowest."},
+        {"indet", "The `tool` value between `false` and `true`, which says a question isn't decided."},
     };
     auto found = help.find(keyword);
     return found == help.end() ? "" : found->second;
@@ -374,7 +374,7 @@ inline std::string keywordHelp(std::string_view keyword) {
 // what a built-in word means, a type spelling or a keyword, or "" for anything else
 inline std::string builtinHelp(std::string_view word) {
     // range is a name sema resolves rather than a keyword, so a binding called range still hovers as itself
-    if (word == "range") return "A range of integers, characters, floats, or boolfs, `range[T]`, written `[0, ..., <n]` or `[0, 2, ..., 10]`, and worked out from its first element, its stride, and its end instead of stored. `r.len()` counts it, `r[i]` and `r.has(x)` read it, `repeat (i) <- r { ... }` loops over it, and `xs[a, ..., <b]` slices an array by it. A range of floats with no stride, `[0.0, ..., 1.0]`, is an interval, which can only say what it holds.";
+    if (word == "range") return "A range of integers, characters, floats, or fools, `range[T]`, written `[0, ..., <n]` or `[0, 2, ..., 10]`, and worked out from its first element, its stride, and its end instead of stored. `r.len()` counts it, `r[i]` and `r.has(x)` read it, `repeat (i) <- r { ... }` loops over it, and `xs[a, ..., <b]` slices an array by it. A range of floats with no stride, `[0.0, ..., 1.0]`, is an interval, which can only say what it holds.";
     auto kind = lookupKeyword(word);
     if (!kind) return "";
     return *kind == TokenKind::TypeName ? typeHelp(word) : keywordHelp(word);

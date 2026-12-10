@@ -4,14 +4,14 @@ bindings
 
 # every statement form, where an expression comes first and decides between assignment, yield, and expression statement
 let x <- 5;
-let x :: int <- 5;
-let x :: mut int <- 5;
+let x :: i64 <- 5;
+let x :: mut i64 <- 5;
 let buf :: unscoped <- arr[mut T](n);
-let v :: mut arr[16, char] <- _;
+let v :: mut arr[16, ascii] <- _;
 let n0 :: wit <- node_count(g);
 let count :: mut <- list_new[i64u]();
-let ages :: Map[string, int] <- [["ada", 36], ["alan", 41]];
-let x :: int {x > 0} <- 5;
+let ages :: Map[string, i64] <- [["ada", 36], ["alan", 41]];
+let x :: i64 {x > 0} <- 5;
 let step <- (acc, x) -> { acc + x * rate -| };
 
 --------------------------------------------------------------------------------
@@ -303,7 +303,7 @@ wit and assert
 
 wit {i <= n};
 wit {T :: Ord};
-wit {int :: Ord};
+wit {i64 :: Ord};
 assert (total = 220);
 assert (q = 3 && r = 2);
 

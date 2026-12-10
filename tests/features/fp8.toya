@@ -63,7 +63,7 @@ let () -> toDouble -> () {
     assert (f64(tiny) == 0.001953125);
 }
 
-# made from an int
+# made from an integer
 @test
 let () -> fromInt -> () {
     assert (f8(7) == 7.0);

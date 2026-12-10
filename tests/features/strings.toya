@@ -16,15 +16,15 @@ let (s :: arr[mut i8u]) -> shout -> () {
     }
 }
 # matches a string by its bytes
-let (cmd :: arr[i8u]) -> code -> (r :: int) {
+let (cmd :: arr[i8u]) -> code -> (r :: i64) {
     match (cmd) {
         "go" -> { 1 -| code }
         "stop" -> { 2 -| code }
         _ -> { 0 -| code }
     }
 }
-# borrows an arr[int], which a fixed array is lent to without copying
-let (xs :: arr[int]) -> total -> (r :: int) {
+# borrows an arr[i64], which a fixed array is lent to without copying
+let (xs :: arr[i64]) -> total -> (r :: i64) {
     let sum :: mut <- 0;
     let i :: mut i64u <- 0;
     repeat (i < xs.len()) {
@@ -147,8 +147,8 @@ let () -> converted -> () {
     assert (encoded == greeting);
     let k :: mut i64u <- 2;
     let made <- arr[k, mut i8u](104);
-    let ascii <- arr[char](made);
-    assert (ascii == "hh");
+    let plain <- arr[ascii](made);
+    assert (plain == "hh");
     let bytes <- arr[i8u]("plain");
     assert (bytes.len() = 5);
 }
@@ -161,7 +161,7 @@ let () -> invalidUtf8 -> () {
 }
 
 # the trap for bytes that aren't ASCII
-@test(traps <- "'arr[char](greeting)' isn't ASCII")
+@test(traps <- "'arr[ascii](greeting)' isn't ASCII")
 let () -> notAscii -> () {
-    _ <- arr[char](greeting);
+    _ <- arr[ascii](greeting);
 }

@@ -3,10 +3,10 @@ functions
 ================================================================================
 
 # declarations can sit wherever a statement can, at the top of a file and inside bodies
-let () -> start -> (code :: int) { 0 -| }
-let (x :: int) -> inc -> (r :: int) { x + 1 -| }
-let (a :: int, b :: int <- a + 1) -> f -> () { }
-let (a :: int {a >= 0}, b :: int {b > 0}) -> divmod -> (q :: int, r :: int {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }
+let () -> start -> (code :: i64) { 0 -| }
+let (x :: i64) -> inc -> (r :: i64) { x + 1 -| }
+let (a :: i64, b :: i64 <- a + 1) -> f -> () { }
+let (a :: i64 {a >= 0}, b :: i64 {b > 0}) -> divmod -> (q :: i64, r :: i64 {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }
 let (a, b,) -> g -> (r,) { }
 
 --------------------------------------------------------------------------------
@@ -320,7 +320,7 @@ obligations, externs, and nested functions
 ================================================================================
 
 let (g :: peek mut Graph) -> grow -> () wit {node_count(g) >= node_count(old g)} { }
-let (fd :: i32, buf :: peek arr[char], n :: i64u) -> write -> (r :: i64);
+let (fd :: i32, buf :: peek arr[ascii], n :: i64u) -> write -> (r :: i64);
 let (s :: peek Shape) -> area -> (a :: f64) { let (r :: f64) -> sq -> (o :: f64) { r * r -| } 0.0 -| }
 
 --------------------------------------------------------------------------------
@@ -408,14 +408,14 @@ type definitions
 ================================================================================
 
 type NodeId <- i64u;
-type Wrapper <- Foo[int];
-type Percent <- int {p : 0 <= p <= 100};
+type Wrapper <- Foo[i64];
+type Percent <- i64 {p : 0 <= p <= 100};
 type Point <- [x :: f64, y :: f64];
 type Pos <- [x :: f64, y :: f64] {p : p.x >= 0.0};
 type Shape <- Circle[f64] | Rect[f64, f64];
 type Dir <- N | E | S | W;
 type Option[T] <- Some[T] | None;
-type Flag <- int | bool;
+type Flag <- i64 | bool;
 type Map[K :: Ord, V] <- [keys :: arr[K], vals :: arr[V]];
 
 --------------------------------------------------------------------------------
@@ -539,9 +539,9 @@ type Map[K :: Ord, V] <- [keys :: arr[K], vals :: arr[V]];
 protocols
 ================================================================================
 
-type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: int) ];
+type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
 type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T), ];
-type Spaceship[T] <- [ let (a :: peek T, b :: peek T) -> <=> -> (r :: int) wit {r = r} ];
+type Spaceship[T] <- [ let (a :: peek T, b :: peek T) -> <=> -> (r :: i64) wit {r = r} ];
 
 --------------------------------------------------------------------------------
 
@@ -698,7 +698,7 @@ export and import lists
 
 export [List, list_new, push, Result[dist, prev]];
 export [Vec2, <+>, +];
-export [int, Pair[],];
+export [i64, Pair[],];
 export [];
 import [List, push, len] <- list;
 import [Allocator] <- std.mem;

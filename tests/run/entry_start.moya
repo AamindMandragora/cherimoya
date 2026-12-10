@@ -3,9 +3,9 @@
 
 let K <- {
     # a function named start inside a top-level block isn't the entry point
-    let () -> start -> (code :: int) { 5 -| }
+    let () -> start -> (code :: i64) { 5 -| }
     4 -|
 };
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     K + 5 -|
 }

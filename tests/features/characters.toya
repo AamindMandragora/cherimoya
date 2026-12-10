@@ -1,17 +1,17 @@
 # checks char and rune
 
 # matches a char on a literal, an escape, and anything else
-let (c :: char) -> kind -> (r :: int) {
+let (c :: ascii) -> kind -> (r :: i64) {
     match (c) {
         'a' -> { 1 -| }
         '\n' -> { 2 -| }
         _ -> { 3 -| }
     } -|
 }
-# converts an int, which can be past what a char holds
-let (n :: int) -> toChar -> (c :: char) { char(n) -| }
-# converts an int, which can be a value a rune can't hold
-let (n :: int) -> toRune -> (r :: rune) { rune(n) -| }
+# converts an integer, which can be past what a char holds
+let (n :: i64) -> toChar -> (c :: ascii) { ascii(n) -| }
+# converts an integer, which can be a value a rune can't hold
+let (n :: i64) -> toRune -> (r :: rune) { rune(n) -| }
 
 @test
 let () -> matchLiteral -> () {
@@ -36,10 +36,10 @@ let () -> chainedCompare -> () {
     assert (isLower);
 }
 
-# an int converted to a char
+# an integer converted to a char
 @test
 let () -> intToChar -> () {
-    let shifted <- char(int('A') + 1);
+    let shifted <- ascii(i64('A') + 1);
     assert (shifted = 'B');
 }
 
@@ -63,8 +63,8 @@ let () -> compareRunes -> () {
 let () -> runeToInt -> () {
     let smile <- '\u{1F600}';
     let e :: rune <- 'é';
-    assert (int(smile) = 0x1F600);
-    assert (int(e) = 0xE9);
+    assert (i64(smile) = 0x1F600);
+    assert (i64(e) = 0xE9);
 }
 
 # a hex escape converted to a byte
@@ -76,11 +76,11 @@ let () -> hexEscapeToByte -> () {
 # a type annotation on an expression
 @test
 let () -> annotation -> () {
-    assert ((5 :: int) = 5);
+    assert ((5 :: i64) = 5);
 }
 
-# the trap for an int past what a char holds
-@test(traps <- "'char(n)' doesn't fit in char")
+# the trap for an integer past what a char holds
+@test(traps <- "'ascii(n)' doesn't fit in char")
 let () -> charTrap -> () {
     _ <- toChar(200);
 }

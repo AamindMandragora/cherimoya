@@ -120,7 +120,7 @@ const KEYWORDS = [
   'unscoped', 'peek', 'mut', 'ptr', 'arr', 'addr',
   'take', 'swap', 'replace',
   'wit', 'assert', 'old',
-  'true', 'false',
+  'true', 'false', 'indet',
 ];
 
 // every built-in type spelling, which lexes as a TypeName in src/lexer/keywords.hpp
@@ -131,7 +131,7 @@ const BUILTIN_TYPES = [
   'i8uw', 'i16uw', 'i32uw', 'i64uw', 'i128uw',
   'f8', 'f8e4m3', 'f8e5m2', 'f16', 'f16e8m7', 'f32', 'f64', 'f128',
   'f8e4m3n', 'f8e5m2n', 'f16n', 'f16e8m7n', 'f32n', 'f64n', 'f128n',
-  'bool', 'int', 'float', 'char', 'rune', 'boolf',
+  'bool', 'tool', 'ascii', 'rune', 'fool',
 ];
 
 // cheri's parser reads an expression differently depending on where it sits, which the grammar can only follow by keeping a copy of the expression rules for each place: go is a nested expression, where <- after a value is construction, stop is the top of a statement, a pattern, or a comprehension clause, where cheri's arrowStops makes <- end the expression and keeps ( ) -> from being a closure, lead is the start of a statement, which can't begin with a scope since a scope there is a statement of its own, and argument is a generic argument, which cheri reads as a type whenever it starts like one, unless it's a type spelling called on something, which is a conversion
@@ -576,8 +576,8 @@ module.exports = grammar({
       /u\{([0-9a-fA-F]{1,3}|0{0,2}([0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2})|0?[1-9a-fA-F][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\}/,
     ))),
 
-    // the bool literals
-    boolean: (_) => choice('true', 'false'),
+    // the bool literals, and tool's third value
+    boolean: (_) => choice('true', 'false', 'indet'),
 
     // names, where _ alone is a wildcard and not a name
     identifier: (_) => /[A-Za-z_][A-Za-z0-9_]*/,

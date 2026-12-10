@@ -30,7 +30,7 @@ extract() {
         exit 1
     fi
     if [[ "$out" == *.moya ]] && [[ "$INFO" != *whole* ]] && ! grep -q -- "-> start ->" "$out"; then
-        echo 'let () -> start -> (code :: int) { 0 -| }' >> "$out"
+        echo 'let () -> start -> (code :: i64) { 0 -| }' >> "$out"
     fi
 }
 

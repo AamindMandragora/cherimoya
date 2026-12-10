@@ -29,7 +29,7 @@ public:
     virtual ~Type() = default;
 };
 
-// a generic argument is either a type or a comptime value: the int in List[int], the 16 in arr[16, T]
+// a generic argument is either a type or a comptime value: the i64 in List[i64], the 16 in arr[16, T]
 struct GenericArg {
     std::unique_ptr<Type> type;
     std::unique_ptr<Expr> value;
@@ -72,7 +72,7 @@ public:
     ModeType(Token m, std::unique_ptr<Type> i, Span s) : Type(TypeKind::Mode, s), mode(m), inner(std::move(i)) {}
 };
 
-// tuple types hold their element types: [int, f64]
+// tuple types hold their element types: [i64, f64]
 class TupleType : public Type {
 public:
     std::vector<std::unique_ptr<Type>> elems;
@@ -94,7 +94,7 @@ public:
     RecordType(std::vector<Param> f, Span s) : Type(TypeKind::Record, s), fields(std::move(f)) {}
 };
 
-// refined types hold the base type, the binder if one is named, and the predicate: int {p : 0 <= p <= 100}, int {a >= 0}
+// refined types hold the base type, the binder if one is named, and the predicate: i64 {p : 0 <= p <= 100}, i64 {a >= 0}
 class RefinedType : public Type {
 public:
     std::unique_ptr<Type> inner;

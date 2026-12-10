@@ -96,9 +96,11 @@ inline LiteralDigits literalDigits(std::string_view literal) {
     return {radix, digits};
 }
 
+// true, false, or indet, which is only ever a tool
 class BoolLiteralExpr : public Expr {
 public:
     bool literal;
+    bool isIndet = false;
     BoolLiteralExpr(bool l, Span s) : Expr(ExprKind::BoolLiteral, s), literal(l) {}
 };
 class StringLiteralExpr : public Expr {

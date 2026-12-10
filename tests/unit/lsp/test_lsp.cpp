@@ -79,7 +79,7 @@ TEST_CASE("LSP: diagnostics", "[lsp]") {
 
 // checks that tokens come five numbers each, sorted and relative, with names colored by what they mean
 TEST_CASE("LSP: semantic tokens", "[lsp]") {
-    std::string text = "# a comment\nlet (n :: int) -> f -> (r :: int) { let x :: mut <- n; x -| }";
+    std::string text = "# a comment\nlet (n :: i64) -> f -> (r :: i64) { let x :: mut <- n; x -| }";
     Document document("file:///t.moya", text);
     auto data = semanticTokens(document);
     REQUIRE(data.size() % 5 == 0);
@@ -99,7 +99,7 @@ TEST_CASE("LSP: semantic tokens", "[lsp]") {
         return std::make_pair(int64_t(-1), int64_t(-1));
     };
     CHECK(tokenAt(offsetOf(text, "let")) == std::make_pair(int64_t(TokenType::Keyword), int64_t(0)));
-    CHECK(tokenAt(offsetOf(text, "int")) == std::make_pair(int64_t(TokenType::Type), int64_t(0)));
+    CHECK(tokenAt(offsetOf(text, "i64")) == std::make_pair(int64_t(TokenType::Type), int64_t(0)));
     CHECK(tokenAt(offsetOf(text, "f ->")) == std::make_pair(int64_t(TokenType::Function), int64_t(Declaration)));
     CHECK(tokenAt(offsetOf(text, "n ::")) == std::make_pair(int64_t(TokenType::Parameter), int64_t(Declaration | Readonly)));
     CHECK(tokenAt(offsetOf(text, "n;")) == std::make_pair(int64_t(TokenType::Parameter), int64_t(Readonly)));
@@ -115,25 +115,26 @@ TEST_CASE("LSP: semantic tokens", "[lsp]") {
 
 // checks that hover shows a name as it's declared, that definition jumps there, and that references find every use
 TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
-    std::string text = "let (a :: int, b :: int) -> add -> (r :: int) { a + b -| }\nlet () -> start -> (code :: int) { let x :: mut <- add(1, 2); x <- add(x, 3); x -| }";
+    std::string text = "let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| }\nlet () -> start -> (code :: i64) { let x :: mut <- add(1, 2); x <- add(x, 3); x -| }";
     Document document("file:///t.moya", text);
     auto shown = [&](size_t offset) { return stringOf(*hover(document, offset).getAsObject()->get("contents"), "value"); };
-    CHECK(shown(offsetOf(text, "add(1")) == "```cherimoya\nlet (a :: int, b :: int) -> add -> (r :: int)\n```");
-    CHECK(shown(offsetOf(text, "x <-")) == "```cherimoya\nlet x :: mut int\n```");
-    CHECK(shown(offsetOf(text, "a +")) == "```cherimoya\na :: int\n```");
+    CHECK(shown(offsetOf(text, "add(1")) == "```cherimoya\nlet (a :: i64, b :: i64) -> add -> (r :: i64)\n```");
+    CHECK(shown(offsetOf(text, "x <-")) == "```cherimoya\nlet x :: mut i64\n```");
+    CHECK(shown(offsetOf(text, "a +")) == "```cherimoya\na :: i64\n```");
     CHECK(hover(document, offsetOf(text, "{")).kind() == Value::Null);
     // a built-in type or keyword shows what it means
-    CHECK(shown(offsetOf(text, "int")) == "```cherimoya\nint\n```\n`int` is `i64`, a 64-bit signed integer that traps on overflow.");
-    CHECK(shown(offsetOf(text, "let")) == "```cherimoya\nlet\n```\nDeclares a binding, `let x <- 5;`, or a function, `let (n :: int) -> f -> (r :: int) { ... }`.");
+    CHECK(shown(offsetOf(text, "i64")) == "```cherimoya\ni64\n```\nA 64-bit signed integer that traps on overflow.");
+    CHECK(shown(offsetOf(text, "let")) == "```cherimoya\nlet\n```\nDeclares a binding, `let x <- 5;`, or a function, `let (n :: i64) -> f -> (r :: i64) { ... }`.");
     // range is a name, not a keyword, and hovers with what it means too
-    Document ranged("file:///r.moya", "let r :: range[int] <- [0, ..., 5];");
+    Document ranged("file:///r.moya", "let r :: range[i64] <- [0, ..., 5];");
     CHECK(stringOf(*hover(ranged, 10).getAsObject()->get("contents"), "value").rfind("```cherimoya\nrange\n```\nA range of integers", 0) == 0);
     CHECK(typeHelp("i8uw") == "An 8-bit unsigned integer that wraps on overflow, keeping the low bits like the hardware does.");
     CHECK(typeHelp("i128u") == "A 128-bit unsigned integer that traps on overflow.");
     CHECK(typeHelp("f16n") == "IEEE half precision, which can hold a NaN and orders it below every number.");
     CHECK(typeHelp("f8") == typeHelp("f8e4m3"));
-    CHECK(typeHelp("char") == "One ASCII character, 0 to 7F, held in a byte.");
-    CHECK(typeHelp("boolf").find("fuzzy boolean") != std::string::npos);
+    CHECK(typeHelp("ascii") == "One ASCII character, 0 to 7F, held in a byte.");
+    CHECK(typeHelp("tool").rfind("`true`, `false`, or `indet`", 0) == 0);
+    CHECK(typeHelp("fool").find("fuzzy boolean") != std::string::npos);
     CHECK(builtinHelp("add").empty());
     auto jump = definition(document, offsetOf(text, "add(x"));
     CHECK(jump.getAsObject()->getObject("range")->getObject("start")->getInteger("character") == 28);
@@ -141,11 +142,11 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     CHECK(references(document, offsetOf(text, "add(1"), false).size() == 2);
     CHECK(references(document, offsetOf(text, "x <-"), true).size() == 4);
     // an input that takes over what it's given says it's unscoped, and its output doesn't
-    std::string owning = "let (xs :: unscoped arr[int]) -> keep -> (r :: arr[int]) { xs -| }";
+    std::string owning = "let (xs :: unscoped arr[i64]) -> keep -> (r :: arr[i64]) { xs -| }";
     Document taken("file:///t.moya", owning);
     auto onTaken = [&](size_t offset) { return stringOf(*hover(taken, offset).getAsObject()->get("contents"), "value"); };
-    CHECK(onTaken(offsetOf(owning, "xs -|")) == "```cherimoya\nxs :: unscoped arr[int]\n```");
-    CHECK(onTaken(offsetOf(owning, "keep")) == "```cherimoya\nlet (xs :: unscoped arr[int]) -> keep -> (r :: arr[int])\n```");
+    CHECK(onTaken(offsetOf(owning, "xs -|")) == "```cherimoya\nxs :: unscoped arr[i64]\n```");
+    CHECK(onTaken(offsetOf(owning, "keep")) == "```cherimoya\nlet (xs :: unscoped arr[i64]) -> keep -> (r :: arr[i64])\n```");
 }
 
 // checks that a declaration's documentation is the comments right above it and the one at the end of its line, and that hover, completion, and signature help show it
@@ -156,23 +157,23 @@ TEST_CASE("LSP: documentation comments", "[lsp]") {
         "# adds two numbers\n"
         "#   and gives their sum\n"
         "let (\n"
-        "    a :: int,  # the first\n"
-        "    b :: int\n"
-        ") -> add -> (r :: int) { a + b -| }\n"
+        "    a :: i64,  # the first\n"
+        "    b :: i64\n"
+        ") -> add -> (r :: i64) { a + b -| }\n"
         "let limit <- 4096;  # bytes per chunk\n"
-        "let (n :: int) -> f -> (r :: int) { n -| }  # the identity\n"
+        "let (n :: i64) -> f -> (r :: i64) { n -| }  # the identity\n"
         "let plain <- 1;\n"
-        "let () -> start -> (code :: int) { add(limit, ) -| }";
+        "let () -> start -> (code :: i64) { add(limit, ) -| }";
     Document document("file:///t.moya", text);
     auto shown = [&](size_t offset) { return stringOf(*hover(document, offset).getAsObject()->get("contents"), "value"); };
-    CHECK(shown(offsetOf(text, "add ->")) == "```cherimoya\nlet (a :: int, b :: int) -> add -> (r :: int)\n```\nadds two numbers\n  and gives their sum");
-    CHECK(shown(offsetOf(text, "a ::")) == "```cherimoya\na :: int\n```\nthe first");
-    CHECK(shown(offsetOf(text, "b ::")) == "```cherimoya\nb :: int\n```");
-    CHECK(shown(offsetOf(text, "limit <-")) == "```cherimoya\nlet limit :: int\n```\nbytes per chunk");
+    CHECK(shown(offsetOf(text, "add ->")) == "```cherimoya\nlet (a :: i64, b :: i64) -> add -> (r :: i64)\n```\nadds two numbers\n  and gives their sum");
+    CHECK(shown(offsetOf(text, "a ::")) == "```cherimoya\na :: i64\n```\nthe first");
+    CHECK(shown(offsetOf(text, "b ::")) == "```cherimoya\nb :: i64\n```");
+    CHECK(shown(offsetOf(text, "limit <-")) == "```cherimoya\nlet limit :: i64\n```\nbytes per chunk");
     // the identity is f's, since n is declared before f on that line
-    CHECK(shown(offsetOf(text, "f ->")) == "```cherimoya\nlet (n :: int) -> f -> (r :: int)\n```\nthe identity");
-    CHECK(shown(offsetOf(text, "n ::")) == "```cherimoya\nn :: int\n```");
-    CHECK(shown(offsetOf(text, "plain")) == "```cherimoya\nlet plain :: int\n```");
+    CHECK(shown(offsetOf(text, "f ->")) == "```cherimoya\nlet (n :: i64) -> f -> (r :: i64)\n```\nthe identity");
+    CHECK(shown(offsetOf(text, "n ::")) == "```cherimoya\nn :: i64\n```");
+    CHECK(shown(offsetOf(text, "plain")) == "```cherimoya\nlet plain :: i64\n```");
     // completion and signature help carry the same documentation
     std::string completed;
     for (auto& item : completion(document, offsetOf(text, "limit, )"))) {
@@ -200,7 +201,7 @@ TEST_CASE("LSP: group documentation comments", "[lsp]") {
         "\n"
         "let five <- 5;\n"
         "## helpers that read numbers\n"
-        "let (n :: int) -> twice -> (r :: int) {\n"
+        "let (n :: i64) -> twice -> (r :: i64) {\n"
         "    let doubled <- n * 2;\n"
         "    doubled -|\n"
         "}\n"
@@ -253,7 +254,7 @@ TEST_CASE("LSP: quick fixes", "[lsp]") {
 
 // checks that a .toya document is checked as tests, with a Run test lens on each test's name that names its document and the test, and that a .moya one gets no lenses, since a test there is an error
 TEST_CASE("LSP: test lenses", "[lsp]") {
-    std::string text = "let (n :: int) -> double -> (r :: int) { n * 2 -| }\n@test\nlet () -> doubles -> () { assert (double(2) = 4); }\n";
+    std::string text = "let (n :: i64) -> double -> (r :: i64) { n * 2 -| }\n@test\nlet () -> doubles -> () { assert (double(2) = 4); }\n";
     Document tests("file:///t.toya", text);
     CHECK(tests.engine.errorCount() == 0);
     auto lenses = codeLenses(tests);
@@ -273,11 +274,11 @@ TEST_CASE("LSP: test lenses", "[lsp]") {
 // checks every kind of inlay hint: an inferred type with the edit that writes it in, parameter names but not for an argument that's already the parameter's name, a named argument, or a pipe's argument, the defaults a call leaves out, the type of each step of a pipe spread over lines but not its last, and labels on a long function's closing brace but not a short one's
 TEST_CASE("LSP: inlay hints", "[lsp]") {
     std::string text =
-        "let (a :: int, b :: int) -> add -> (r :: int) { a + b -| }\n"
-        "let (n :: int) -> double -> (r :: int) { n * 2 -| }\n"
-        "let () -> start -> (code :: int) {\n"
+        "let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| }\n"
+        "let (n :: i64) -> double -> (r :: i64) { n * 2 -| }\n"
+        "let () -> start -> (code :: i64) {\n"
         "    let a <- 1;\n"
-        "    let total :: int <- add(a, double(2));\n"
+        "    let total :: i64 <- add(a, double(2));\n"
         "    let piped <- total\n"
         "        |> double  # twice\n"
         "        |> double;\n"
@@ -290,13 +291,13 @@ TEST_CASE("LSP: inlay hints", "[lsp]") {
     auto hints = inlayHints(document, Span{0, text.size()});
     std::vector<std::string> labels;
     for (auto& hint : hints) labels.push_back(stringOf(hint, "label"));
-    CHECK(labels == std::vector<std::string>{":: int", "b <-", "n <-", ":: int", ":: int", ":: int", ":: int", "# start"});
+    CHECK(labels == std::vector<std::string>{":: i64", "b <-", "n <-", ":: i64", ":: i64", ":: i64", ":: i64", "# start"});
     // the first hint is a's type, right after its name, with the edit that writes it in
     auto& first = *hints[0].getAsObject();
     CHECK(first.getInteger("kind") == 1);
     CHECK(first.getObject("position")->getInteger("line") == 3);
     CHECK(first.getObject("position")->getInteger("character") == 9);
-    CHECK(stringOf((*first.getArray("textEdits"))[0], "newText") == " :: int");
+    CHECK(stringOf((*first.getArray("textEdits"))[0], "newText") == " :: i64");
     CHECK(hints[1].getAsObject()->getInteger("kind") == 2);
     // the steps are total, at the end of its line, and the first double, before its comment
     CHECK(hints[4].getAsObject()->getObject("position")->getInteger("line") == 5);
@@ -307,7 +308,7 @@ TEST_CASE("LSP: inlay hints", "[lsp]") {
     CHECK(inlayHints(document, Span{0, offsetOf(text, "let () -> start")}).empty());
     // a named argument gets no hint, only the last unnamed argument's hint writes itself in, and the defaults a call leaves out go before its ), which a pipe of a bare name doesn't have
     std::string named =
-        "let (a :: int, b :: int <- 10, c :: int <- a + b) -> f -> (r :: int) { a + b + c -| }\n"
+        "let (a :: i64, b :: i64 <- 10, c :: i64 <- a + b) -> f -> (r :: i64) { a + b + c -| }\n"
         "let x <- f(1, 2);\n"
         "let y <- f(c <- 3, a <- 1);\n"
         "let z <- 4 |> f;\n"
@@ -316,7 +317,7 @@ TEST_CASE("LSP: inlay hints", "[lsp]") {
     auto defaultHints = inlayHints(defaults, Span{0, named.size()});
     std::vector<std::string> defaultLabels;
     for (auto& hint : defaultHints) defaultLabels.push_back(stringOf(hint, "label"));
-    CHECK(defaultLabels == std::vector<std::string>{":: int", "a <-", "b <-", ", c <- a + b", ":: int", ", b <- 10", ":: int", ":: int", ", b <- 10"});
+    CHECK(defaultLabels == std::vector<std::string>{":: i64", "a <-", "b <-", ", c <- a + b", ":: i64", ", b <- 10", ":: i64", ":: i64", ", b <- 10"});
     CHECK(defaultHints[1].getAsObject()->getArray("textEdits") == nullptr);
     CHECK(stringOf((*defaultHints[2].getAsObject()->getArray("textEdits"))[0], "newText") == "b <- ");
     CHECK(defaultHints[3].getAsObject()->getObject("position")->getInteger("character") == 15);
@@ -324,13 +325,13 @@ TEST_CASE("LSP: inlay hints", "[lsp]") {
 
 // checks that rename edits every use, and refuses a non-name, a clash in one scope, and a rename that would change what a use means
 TEST_CASE("LSP: rename", "[lsp]") {
-    std::string text = "let (n :: int) -> f -> (r :: int) { let x <- n; let y <- 2; { let z <- x; } x + y -| }";
+    std::string text = "let (n :: i64) -> f -> (r :: i64) { let x <- n; let y <- 2; { let z <- x; } x + y -| }";
     Document document("file:///t.moya", text);
     std::string error;
     auto edit = rename(document, offsetOf(text, "x <-"), "total", error);
     CHECK(error.empty());
     CHECK(edit.getAsObject()->getObject("changes")->getArray("file:///t.moya")->size() == 3);
-    for (const char* bad : {"let", "int", "_", "two words", "1x"}) {
+    for (const char* bad : {"let", "i64", "_", "two words", "1x"}) {
         error.clear();
         rename(document, offsetOf(text, "x <-"), bad, error);
         CHECK_FALSE(error.empty());
@@ -366,7 +367,7 @@ TEST_CASE("LSP: outline", "[lsp]") {
 
 // checks that completion offers only what's visible, with names of the type the position wants first
 TEST_CASE("LSP: completion", "[lsp]") {
-    std::string text = "let (b :: bool, n :: int) -> f -> (r :: int) { let later <- 1; { let inner <- 2; } n -| }\nlet () -> g -> (r :: bool) { true -| }";
+    std::string text = "let (b :: bool, n :: i64) -> f -> (r :: i64) { let later <- 1; { let inner <- 2; } n -| }\nlet () -> g -> (r :: bool) { true -| }";
     Document document("file:///t.moya", text);
     // finds an item by its label, or returns null
     auto items = completion(document, offsetOf(text, "n -|"));
@@ -381,7 +382,7 @@ TEST_CASE("LSP: completion", "[lsp]") {
     CHECK(item("f"));
     CHECK(item("let"));
     CHECK(item("i8"));
-    // the yield wants f's output, an int, so n and f come before b and g
+    // the yield wants f's output, an integer, so n and f come before b and g
     CHECK(item("n")->getString("sortText")->str() == "0n");
     CHECK(item("f")->getString("sortText")->str() == "0f");
     CHECK(item("b")->getString("sortText")->str() == "1b");
@@ -392,12 +393,12 @@ TEST_CASE("LSP: completion", "[lsp]") {
 
 // checks that signature help shows the call the cursor is in and which parameter it's at
 TEST_CASE("LSP: signature help", "[lsp]") {
-    std::string text = "let (a :: int, b :: int) -> add -> (r :: int) { a + b -| }\nlet () -> start -> (code :: int) { add(1, 2) -| }";
+    std::string text = "let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| }\nlet () -> start -> (code :: i64) { add(1, 2) -| }";
     Document document("file:///t.moya", text);
     auto help = signatureHelp(document, offsetOf(text, "1,") + 1);
     REQUIRE(help.kind() == Value::Object);
     auto& signature = *(*help.getAsObject()->getArray("signatures"))[0].getAsObject();
-    CHECK(signature.getString("label")->str() == "let (a :: int, b :: int) -> add -> (r :: int)");
+    CHECK(signature.getString("label")->str() == "let (a :: i64, b :: i64) -> add -> (r :: i64)");
     auto& second = *(*signature.getArray("parameters"))[1].getAsObject()->getArray("label");
     CHECK(second[0].getAsInteger() == 15);
     CHECK(second[1].getAsInteger() == 23);
@@ -405,16 +406,16 @@ TEST_CASE("LSP: signature help", "[lsp]") {
     CHECK(signatureHelp(document, offsetOf(text, "2)")).getAsObject()->getInteger("activeParameter") == 1);
     CHECK(signatureHelp(document, offsetOf(text, "a +")).kind() == Value::Null);
     // a named argument highlights the input it names, the signature shows defaults, and between arguments it's the first input nothing before has gone to
-    std::string named = "let (a :: int, b :: int <- 10, c :: int <- a + b) -> f -> (r :: int) { a + b + c -| }\nlet x <- f(c <- 3, a <- 1);";
+    std::string named = "let (a :: i64, b :: i64 <- 10, c :: i64 <- a + b) -> f -> (r :: i64) { a + b + c -| }\nlet x <- f(c <- 3, a <- 1);";
     Document defaults("file:///t.moya", named);
     auto inNamed = signatureHelp(defaults, offsetOf(named, "3,"));
-    CHECK(stringOf((*inNamed.getAsObject()->getArray("signatures"))[0], "label") == "let (a :: int, b :: int <- 10, c :: int <- a + b) -> f -> (r :: int)");
+    CHECK(stringOf((*inNamed.getAsObject()->getArray("signatures"))[0], "label") == "let (a :: i64, b :: i64 <- 10, c :: i64 <- a + b) -> f -> (r :: i64)");
     CHECK(inNamed.getAsObject()->getInteger("activeParameter") == 2);
     CHECK(signatureHelp(defaults, offsetOf(named, " a <- 1")).getAsObject()->getInteger("activeParameter") == 0);
     CHECK(signatureHelp(defaults, offsetOf(named, "1);")).getAsObject()->getInteger("activeParameter") == 0);
     // hovering over an input shows its default
     auto onInput = hover(defaults, offsetOf(named, "b ::"));
-    CHECK(onInput.getAsObject()->getObject("contents")->getString("value")->str().find("b :: int <- 10") != std::string::npos);
+    CHECK(onInput.getAsObject()->getObject("contents")->getString("value")->str().find("b :: i64 <- 10") != std::string::npos);
 }
 
 // checks a whole session: the server says what it can do, publishes diagnostics for an opened document, applies incremental changes, answers a request, and exits cleanly after a shutdown
@@ -441,7 +442,7 @@ TEST_CASE("LSP: a session", "[lsp]") {
     CHECK(stringOf(session.sent[1], "method") == "textDocument/publishDiagnostics");
     CHECK(session.sent[1].getAsObject()->getObject("params")->getArray("diagnostics")->size() == 1);
     CHECK(session.sent[2].getAsObject()->getObject("params")->getArray("diagnostics")->size() == 0);
-    CHECK(stringOf(*session.sent[3].getAsObject()->getObject("result")->get("contents"), "value") == "```cherimoya\nlet x :: int\n```");
+    CHECK(stringOf(*session.sent[3].getAsObject()->getObject("result")->get("contents"), "value") == "```cherimoya\nlet x :: i64\n```");
     REQUIRE(session.sent[4].getAsObject()->getObject("error"));
     CHECK(session.sent[4].getAsObject()->getObject("error")->getInteger("code") == -32601);
     CHECK(session.sent[5].getAsObject()->get("result")->kind() == Value::Null);

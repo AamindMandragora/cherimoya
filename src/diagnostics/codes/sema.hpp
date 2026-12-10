@@ -158,8 +158,8 @@ inline constexpr Code testWithSignature{"N034", "12"};
 inline constexpr Code assignFunction{"S039", "3.3"};
 // only a binding declared mut can be assigned
 inline constexpr Code assignImmutable{"S040", "3.3"};
-// a number literal that's a boolf has to be from 0 to 1
-inline constexpr Code boolfLiteralRange{"S041", "5.9"};
+// a number literal that's a fool has to be from 0 to 1
+inline constexpr Code foolLiteralRange{"S041", "5.9"};
 // an integer literal that stands for a float has to be exact in it
 inline constexpr Code floatLiteralExact{"S042", "5.6"};
 // an integer literal has to fit in its type
@@ -180,9 +180,9 @@ inline constexpr Code operandsSameType{"S049", "5.5"};
 inline constexpr Code conversionUnnamed{"S050", "2.4"};
 // a conversion takes exactly one value
 inline constexpr Code conversionCount{"S051", "2.4"};
-// a boolf only becomes a bool by a cutoff
-inline constexpr Code boolfCutoff{"S052", "5.9"};
-// a conversion is only between numbers, characters and integers, or a boolf and a float or a byte
+// a fool only becomes a bool by a cutoff
+inline constexpr Code foolCutoff{"S052", "5.9"};
+// a conversion is only between numbers, characters and integers, or a fool and a float or a byte
 inline constexpr Code conversionKinds{"S053", "2.4"};
 // an array's length has to be an integer
 inline constexpr Code lengthInteger{"S054", "4.3"};
@@ -252,7 +252,7 @@ inline constexpr Code loopMove{"S085", "3.8"};
 inline constexpr Code viewedMoved{"S086", "4.7"};
 // an array's length is its method, len, never a function called on it
 inline constexpr Code lenFunction{"S087", "2.2"};
-// a range's elements are integers, characters, floats, or boolfs
+// a range's elements are integers, characters, floats, or fools
 inline constexpr Code rangeElement{"S088", "2.6"};
 // a range's elements have one type
 inline constexpr Code rangeOneType{"S089", "2.6"};
@@ -280,6 +280,8 @@ inline constexpr Code skipValue{"S099", "3.8"};
 inline constexpr Code negativeIndex{"S100", "2.9"};
 // a slice views elements another array owns, so it's never moved
 inline constexpr Code sliceMoved{"S101", "2.9"};
+// a type named the way another language names it, like int, u8, double, or string, or a name cherimoya used to have, like boolf
+inline constexpr Code typeHabit{"S102", "5.5"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
 // a pack's elements share one type until tuples come
@@ -290,4 +292,6 @@ inline constexpr Code stridedSlice{"N036", "2.9"};
 inline constexpr Code rangeSlice{"N037", "2.9"};
 // a function yielding a slice through a view output
 inline constexpr Code sliceYield{"N038", "2.9"};
+// a protocol for a kind of value, like Int or String, which come with protocols
+inline constexpr Code protocolType{"N039", "5.3"};
 }

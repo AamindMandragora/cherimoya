@@ -4,10 +4,10 @@ inferred and annotated closures
 
 # a closure is (params) -> (outputs) { body }, where the outputs are optional and the captures come in brackets in front
 x <- (acc, x) -> { acc + x * rate -| };
-x <- (a :: int, b :: int) -> (r :: int) { a * b -| };
+x <- (a :: i64, b :: i64) -> (r :: i64) { a * b -| };
 x <- () -> { };
 x <- (x) -> () { };
-x <- (x :: int {x >= 0}) -> { };
+x <- (x :: i64 {x >= 0}) -> { };
 x <- (a, b <- 1,) -> { };
 
 --------------------------------------------------------------------------------
@@ -142,7 +142,7 @@ x <- [a, b] (x) -> { };
 closures inside other expressions
 ================================================================================
 
-x <- [(x :: int) -> (r :: int) { x + 1 -| }, g];
+x <- [(x :: i64) -> (r :: i64) { x + 1 -| }, g];
 x <- ((acc, x) -> { acc + x * rate -| }, 0)[[1, 2, 3]];
 x <- (x) -> { } (1);
 

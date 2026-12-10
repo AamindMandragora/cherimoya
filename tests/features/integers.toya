@@ -1,7 +1,7 @@
 # checks integers
 
 # a loop that multiplies
-let (n :: int) -> factorial -> (r :: int) {
+let (n :: i64) -> factorial -> (r :: i64) {
     let product :: mut <- 1;
     let i :: mut <- 2;
     repeat (i <= n) {
@@ -11,7 +11,7 @@ let (n :: int) -> factorial -> (r :: int) {
     product -|
 }
 # a loop that takes remainders
-let (a :: int, b :: int) -> gcd -> (r :: int) {
+let (a :: i64, b :: i64) -> gcd -> (r :: i64) {
     let x :: mut <- a;
     let y :: mut <- b;
     repeat (y != 0) {

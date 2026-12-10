@@ -73,6 +73,14 @@ class RunePrinter:
             text = "\\u{%X}" % point
         return "%d '%s'" % (point, text)
 
+# a tool as the value it holds, since gdb would print its byte
+class ToolPrinter:
+    def __init__(self, value):
+        self.value = value
+
+    def to_string(self):
+        return {0: "false", 1: "indet", 2: "true"}.get(int(self.value), "tool %d" % int(self.value))
+
 BYTES = ("i8", "i8u", "i8w", "i8uw")
 
 # a string as cherimoya writes it, quoted with its escapes, by the kind of string its elements make: bytes as their numbers then the text
@@ -84,7 +92,7 @@ def stringText(values, name):
             text = bytes(values).decode("utf-8")
         except UnicodeDecodeError:
             return None
-    elif name == "char":
+    elif name == "ascii":
         text = "".join(chr(value) for value in values)
     elif name == "rune":
         if any(value > 0x10FFFF or 0xD800 <= value <= 0xDFFF for value in values):
@@ -96,11 +104,11 @@ def stringText(values, name):
     quoted = '"' + "".join(escapes.get(c, c if c.isprintable() else "\\u{%X}" % ord(c)) for c in text) + '"'
     if name == "rune":
         return "U" + quoted
-    if name == "char":
+    if name == "ascii":
         return quoted
     return "{" + ", ".join(str(value) for value in values) + "} " + quoted
 
-STRINGS = ("i8u", "i8uw", "char", "rune")
+STRINGS = ("i8u", "i8uw", "ascii", "rune")
 
 # a value gdb shows as one line of text, like a string's bytes and what they spell
 class TextPrinter:
@@ -184,11 +192,11 @@ class RangePrinter:
                 return floatValue(value[field], element)
             return int.from_bytes(bytes(value[field].bytes), "little", signed=element.startswith("i") and "u" not in element)
         def shown(n):
-            if element == "char":
+            if element == "ascii":
                 return "'%s'" % chr(n) if chr(n).isprintable() and chr(n) not in "'\\" else "'\\u{%X}'" % n
             if element == "rune":
                 return "'%s'" % RunePrinter(n).to_string().split("'", 1)[1][:-1]
-            if element == "boolf":
+            if element == "fool":
                 return "%g" % round(n / 255, 3)
             if isFloat:
                 return repr(n)
@@ -234,6 +242,8 @@ def lookup(value):
         return BytePrinter(value)
     if name == "rune":
         return RunePrinter(value)
+    if name == "tool":
+        return ToolPrinter(value)
     # a structure is named by its tag, the way C names it
     stripped = value.type.strip_typedefs().unqualified()
     if (stripped.tag or name or "").startswith("addr["):

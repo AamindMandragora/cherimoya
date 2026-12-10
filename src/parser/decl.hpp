@@ -52,11 +52,11 @@ public:
 // which form of type definition the right side is
 enum class TypeForm {
     Newtype,     // type NodeId <- i64u;
-    Refinement,  // type Percent <- int {p : 0 <= p <= 100};
+    Refinement,  // type Percent <- i64 {p : 0 <= p <= 100};
     Product,     // type Point <- [x :: f64, y :: f64];  optionally with an invariant
     Sum,         // type Shape <- Circle[f64] | Rect[f64, f64];
     Enum,        // type Dir <- N | E | S | W;
-    Protocol,    // type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: int) ];
+    Protocol,    // type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
 };
 
 // a sum's variant and its payload types: Rect[f64, f64]

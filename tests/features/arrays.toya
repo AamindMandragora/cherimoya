@@ -3,7 +3,7 @@
 # a global array literal
 let primes <- [2, 3, 5, 7];
 # its size comes from a constant declared after it
-let (xs :: arr[N, int]) -> total -> (r :: int) {
+let (xs :: arr[N, i64]) -> total -> (r :: i64) {
     let sum :: mut <- 0;
     let i :: mut i64u <- 0;
     repeat (i < xs.len()) {
@@ -15,14 +15,14 @@ let (xs :: arr[N, int]) -> total -> (r :: int) {
 # declared after total, which uses it for a size
 let N <- 2 + 1;
 # takes an array as a copy, writes it, and yields it
-let (xs :: arr[3, mut int]) -> bumped -> (r :: arr[3, int]) {
+let (xs :: arr[3, mut i64]) -> bumped -> (r :: arr[3, i64]) {
     xs[0] +<- 10;
     xs -|
 }
 # yields a fixed array, so a call's result can be indexed
 let () -> squares -> (r :: arr[4, i8u]) { [0, 1, 4, 9] -| }
 # indexes a local array with an index from its caller
-let (i :: i64u) -> pick -> (r :: int) {
+let (i :: i64u) -> pick -> (r :: i64) {
     let xs <- [10, 20, 30];
     xs[i] -|
 }
@@ -49,7 +49,7 @@ let () -> compoundAssignElement -> () {
 let () -> writeCopiedRow -> () {
     let grid :: mut <- [[1, 2, 3], [4, 5, 6]];
     grid[1][2] <- 60;
-    let row :: arr[3, mut int] <- grid[1];
+    let row :: arr[3, mut i64] <- grid[1];
     row[0] <- primes[3];
     assert (row = [7, 5, 60]);
     assert (grid[1] = [4, 5, 60]);
@@ -67,7 +67,7 @@ let () -> sizeFromLaterConstant -> () {
     let grid :: mut <- [[1, 2, 3], [4, 5, 6]];
     grid[1][2] <- 60;
     grid[0][0] +<- 9;
-    let row :: arr[3, mut int] <- grid[1];
+    let row :: arr[3, mut i64] <- grid[1];
     row[0] <- primes[3];
     assert (total(row) = 72);
     assert (total(grid[0]) = 15);
@@ -84,11 +84,11 @@ let () -> lenAsBackwardPipe -> () {
     assert ((.len <| primes) = 4);
 }
 
-# len called as a method, and its i64u converted to an int
+# len called as a method, and its i64u converted to an integer
 @test
 let () -> lenAsMethod -> () {
     assert (primes.len() = 4);
-    assert (int(primes.len()) = 4);
+    assert (i64(primes.len()) = 4);
 }
 
 # len called every way it can be, in one expression
@@ -149,7 +149,7 @@ let () -> returnedAsValue -> () {
 @test
 let () -> indexCallResult -> () {
     assert (squares()[3] = 9);
-    assert (int(squares()[3]) = 9);
+    assert (i64(squares()[3]) = 9);
 }
 
 # the trap for an index past the end

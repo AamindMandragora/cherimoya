@@ -6,9 +6,9 @@ let three :: mut i64u <- 3;
 let four :: mut i64u <- 4;
 
 # a global array on the heap
-let table <- arr[four, mut int](7);
+let table <- arr[four, mut i64](7);
 # reads a borrowed array
-let (xs :: arr[int]) -> total -> (r :: int) {
+let (xs :: arr[i64]) -> total -> (r :: i64) {
     let sum :: mut <- 0;
     let i :: mut i64u <- 0;
     repeat (i < xs.len()) {
@@ -18,9 +18,9 @@ let (xs :: arr[int]) -> total -> (r :: int) {
     sum -|
 }
 # takes an array over and yields a bigger one
-let (xs :: unscoped arr[mut int]) -> grow -> (r :: arr[mut int]) {
+let (xs :: unscoped arr[mut i64]) -> grow -> (r :: arr[mut i64]) {
     let given <- xs;
-    let bigger <- arr[given.len() + 1, mut int](0);
+    let bigger <- arr[given.len() + 1, mut i64](0);
     let i :: mut i64u <- 0;
     repeat (i < given.len()) {
         bigger[i] <- given[i];
@@ -29,7 +29,7 @@ let (xs :: unscoped arr[mut int]) -> grow -> (r :: arr[mut int]) {
     bigger -|
 }
 # writes a borrowed array's elements
-let (xs :: arr[mut int]) -> double -> () {
+let (xs :: arr[mut i64]) -> double -> () {
     let i :: mut i64u <- 0;
     repeat (i < xs.len()) {
         xs[i] *<- 2;
@@ -37,51 +37,51 @@ let (xs :: arr[mut int]) -> double -> () {
     }
 }
 # makes an array on the heap and yields it
-let (n :: i64u) -> zeros -> (r :: arr[int]) { arr[n, int]() -| }
+let (n :: i64u) -> zeros -> (r :: arr[i64]) { arr[n, i64]() -| }
 # whether two borrowed arrays are the same memory
-let (a :: arr[int], b :: arr[int]) -> sameArray -> (r :: bool) { addr a = addr b -| }
+let (a :: arr[i64], b :: arr[i64]) -> sameArray -> (r :: bool) { addr a = addr b -| }
 # yields the address of an input's first element
-let (xs :: arr[int]) -> head -> (r :: addr[int]) { addr xs[0] -| }
+let (xs :: arr[i64]) -> head -> (r :: addr[i64]) { addr xs[0] -| }
 # yields a pointer holding an address it was given
-let (a :: addr[int]) -> keep -> (r :: ptr[addr[int]]) { ptr[addr[int]](a) -| }
+let (a :: addr[i64]) -> keep -> (r :: ptr[addr[i64]]) { ptr[addr[i64]](a) -| }
 
 # made with defaults
 @test
 let () -> defaults -> () {
-    let xs <- arr[three, mut int]();
+    let xs <- arr[three, mut i64]();
     assert (xs.len() = 3);
     assert (total(xs) = 0);
     let flags <- arr[two, bool]();
     assert (!flags[0] && !flags[1]);
     let none :: mut i64u <- 0;
-    let empty <- arr[none, int]();
+    let empty <- arr[none, i64]();
     assert (empty.len() = 0);
 }
 
 # a length known when the program compiles makes a fixed array
 @test
 let () -> constantLengthIsFixed -> () {
-    let xs <- arr[3, int](7);
+    let xs <- arr[3, i64](7);
     assert (xs = [7, 7, 7]);
-    let ys <- arr[2, mut int](_);
+    let ys <- arr[2, mut i64](_);
     ys[0] <- 1;
     ys[1] <- 2;
     assert (ys == [1, 2]);
-    let zs <- arr[2, arr[int]](arr[int]([1]));
+    let zs <- arr[2, arr[i64]](arr[i64]([1]));
     assert (zs[0] = zs[1] && addr zs[0] != addr zs[1]);
 }
 
 # filled with one value
 @test
 let () -> filled -> () {
-    let xs <- arr[four, int](5);
+    let xs <- arr[four, i64](5);
     assert (total(xs) = 20);
 }
 
 # made from a fixed array
 @test
 let () -> fromFixed -> () {
-    let xs <- arr[int]([1, 2, 3]);
+    let xs <- arr[i64]([1, 2, 3]);
     assert (xs.len() = 3);
     assert (xs[2] = 3);
 }
@@ -89,7 +89,7 @@ let () -> fromFixed -> () {
 # left uninitialized and filled by index
 @test
 let () -> uninitializedFilledByIndex -> () {
-    let xs <- arr[three, mut int](_);
+    let xs <- arr[three, mut i64](_);
     xs[0] <- 1;
     xs[1] <- 2;
     xs[2] <- 3;
@@ -99,14 +99,14 @@ let () -> uninitializedFilledByIndex -> () {
 # made through a pipe
 @test
 let () -> madeThroughPipe -> () {
-    let xs <- [1, 2, 3] |> arr[int];
+    let xs <- [1, 2, 3] |> arr[i64];
     assert (xs.len() = 3);
 }
 
 # writing elements through a handle
 @test
 let () -> writeInPlace -> () {
-    let xs <- arr[mut int]([1, 2, 3]);
+    let xs <- arr[mut i64]([1, 2, 3]);
     double(xs);
     assert (total(xs) = 12);
 }
@@ -114,50 +114,50 @@ let () -> writeInPlace -> () {
 # dereferencing and writing through a pointer, and replacing one
 @test
 let () -> pointers -> () {
-    let p <- ptr[mut int](5);
+    let p <- ptr[mut i64](5);
     p[] +<- 1;
     assert (p[] = 6);
-    let q :: mut <- ptr[int](1);
-    q <- ptr[int](2);
+    let q :: mut <- ptr[i64](1);
+    q <- ptr[i64](2);
     assert (q[] = 2);
 }
 
 # = and == compare what handles hold, while their addresses differ
 @test
 let () -> equality -> () {
-    let a <- arr[int]([1, 2]);
-    let b <- arr[int]([1, 2]);
-    let c <- arr[int]([1, 3]);
-    let d <- arr[int]([1]);
+    let a <- arr[i64]([1, 2]);
+    let b <- arr[i64]([1, 2]);
+    let c <- arr[i64]([1, 3]);
+    let d <- arr[i64]([1]);
     assert (a = b && a == b && addr a != addr b);
     assert (a != c && a !== c && a !== d);
-    let p <- ptr[int](4);
-    let q <- ptr[int](4);
+    let p <- ptr[i64](4);
+    let q <- ptr[i64](4);
     assert (p = q && p == q && addr p != addr q);
-    let negative <- arr[float]([-0.0]);
-    let positive <- arr[float]([0.0]);
+    let negative <- arr[f64]([-0.0]);
+    let positive <- arr[f64]([0.0]);
     assert (negative == positive && negative != positive);
-    let n <- ptr[float](-0.0);
-    let m <- ptr[float](0.0);
+    let n <- ptr[f64](-0.0);
+    let m <- ptr[f64](0.0);
     assert (n == m && n != m);
 }
 
 # addresses of bindings, elements, and what pointers point at, held in arrays and pointers, and through functions
 @test
 let () -> addresses -> () {
-    let xs <- arr[int]([1, 2, 3]);
-    let p <- ptr[int](4);
-    let pp <- ptr[ptr[int]](ptr[int](5));
+    let xs <- arr[i64]([1, 2, 3]);
+    let p <- ptr[i64](4);
+    let pp <- ptr[ptr[i64]](ptr[i64](5));
     let n <- 5;
     assert (addr xs = addr xs && addr xs[0] < addr xs[1] && addr xs[1] <= addr xs[2]);
     assert (addr p = addr p[] && addr pp = addr pp[][]);
     assert (addr n = addr n && addr n != addr p);
     let both <- [addr n, addr p];
     assert (both[0] = addr n && !(both[1] < both[1]));
-    assert (sameArray(xs, xs) && !sameArray(xs, arr[int]([1, 2, 3])));
+    assert (sameArray(xs, xs) && !sameArray(xs, arr[i64]([1, 2, 3])));
     assert (head(xs) = addr xs[0]);
-    let held <- arr[two, addr[int]](addr n);
-    let pointed <- addr xs[1] |> ptr[addr[int]];
+    let held <- arr[two, addr[i64]](addr n);
+    let pointed <- addr xs[1] |> ptr[addr[i64]];
     assert (held[0] = held[1] && held[1] = addr n && pointed[] = addr xs[1]);
     assert (keep(addr n)[] = addr n);
 }
@@ -165,31 +165,31 @@ let () -> addresses -> () {
 # a fill of handles is copied deeply
 @test
 let () -> deepCopiedFill -> () {
-    let row <- arr[int]([1, 2]);
-    let grid <- arr[three, mut arr[int]](row);
+    let row <- arr[i64]([1, 2]);
+    let grid <- arr[three, mut arr[i64]](row);
     assert (grid.len() = 3);
     assert (grid[0] = grid[2] && addr grid[0] != addr grid[2]);
     assert (total(row) = 3);
-    let ps <- arr[two, ptr[int]](ptr[int](8));
+    let ps <- arr[two, ptr[i64]](ptr[i64](8));
     assert (ps[0][] + ps[1][] = 16);
 }
 
 # handles in handles
 @test
 let () -> nested -> () {
-    let q <- ptr[arr[int]](arr[int]([9, 1]));
+    let q <- ptr[arr[i64]](arr[i64]([9, 1]));
     assert (total(q[]) = 10);
-    let grid <- arr[two, mut arr[mut int]](arr[two, mut int](1));
+    let grid <- arr[two, mut arr[mut i64]](arr[two, mut i64](1));
     grid[1][0] <- 5;
     assert (total(grid[1]) = 6);
-    grid[0] <- arr[mut int]([4]);
+    grid[0] <- arr[mut i64]([4]);
     assert (total(grid[0]) = 4);
 }
 
 # moved into a function and back out
 @test
 let () -> movedThroughUnscoped -> () {
-    let xs :: mut <- arr[mut int]([1, 2, 3]);
+    let xs :: mut <- arr[mut i64]([1, 2, 3]);
     xs <- grow(xs);
     assert (xs.len() = 4);
     assert (total(xs) = 6);
@@ -206,14 +206,14 @@ let () -> returned -> () {
 @test
 let () -> temporaries -> () {
     assert (total(zeros(3)) = 0);
-    assert (arr[four, int](1).len() = 4);
-    _ <- arr[two, int]();
+    assert (arr[four, i64](1).len() = 4);
+    _ <- arr[two, i64]();
 }
 
 # moved in some arms of a match
 @test
 let () -> movedInSomeArms -> () {
-    let xs <- arr[int]([1, 2]);
+    let xs <- arr[i64]([1, 2]);
     let n <- 3;
     match (n > 2) {
         true -> { let kept <- xs; }
@@ -228,7 +228,7 @@ let () -> movedInSomeArms -> () {
 # what a binding held is freed when it's replaced in a loop
 @test
 let () -> replacedInLoop -> () {
-    let xs :: mut <- arr[mut int]([1]);
+    let xs :: mut <- arr[mut i64]([1]);
     let i :: mut <- 0;
     repeat (i < 3) {
         xs <- grow(xs);
@@ -240,10 +240,10 @@ let () -> replacedInLoop -> () {
 # freed when a loop is left early
 @test
 let () -> leavesEarly -> () {
-    let xs <- arr[int]([1, 2]);
+    let xs <- arr[i64]([1, 2]);
     let i :: mut <- 0;
     repeat {
-        let ys <- arr[two, int]();
+        let ys <- arr[two, i64]();
         i +<- 1;
         match (i = 3) {
             true -> { -| repeat }
@@ -263,14 +263,14 @@ let () -> global -> () {
 # the trap for an index past the end
 @test(traps <- "index 3 is past the end of 'xs', which holds 3")
 let () -> indexPastEnd -> () {
-    let xs <- arr[three, int]();
+    let xs <- arr[three, i64]();
     let i :: mut i64u <- 3;
     _ <- xs[i];
 }
 
 # the trap for running out of memory
-@test(traps <- "out of memory making 'arr[n, int]()'")
+@test(traps <- "out of memory making 'arr[n, i64]()'")
 let () -> outOfMemory -> () {
     let n :: mut i64u <- 2305843009213693952;
-    _ <- arr[n, int]();
+    _ <- arr[n, i64]();
 }

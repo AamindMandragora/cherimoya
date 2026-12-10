@@ -18,10 +18,10 @@
 
 let limit <- 100;
 # a breakpoint on it stops once its inputs are stored, and its default's function is clamp.lo<- so it doesn't catch clamp's breakpoints
-let (n :: int, lo :: int <- 0) -> clamp -> (r :: int) {
+let (n :: i64, lo :: i64 <- 0) -> clamp -> (r :: i64) {
     match { (n > limit) -> { limit -| clamp } }
     match { (n < lo) -> { lo -| clamp } }
     n -|
 }
 # a backtrace from clamp reaches the program's start
-let () -> start -> (code :: int) { clamp(150) - 100 -| }
+let () -> start -> (code :: i64) { clamp(150) - 100 -| }

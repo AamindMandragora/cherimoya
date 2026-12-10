@@ -6,4 +6,4 @@ let () -> tick -> () { }
 let () -> stop -> () { -| }
 # yields a void call
 let () -> run -> () { tick() -| }
-let () -> start -> (code :: int) { tick(); stop(); run(); 9 -| }
+let () -> start -> (code :: i64) { tick(); stop(); run(); 9 -| }

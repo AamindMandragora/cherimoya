@@ -26,11 +26,12 @@ public:
     virtual std::string toString() const = 0;
 };
 
-// a boolf is a fuzzy boolean, a truth value from 0 to 1, a char is one ASCII character, a rune is one Unicode scalar value, and never is the type of a yield, since control doesn't continue past one
+// a fool is a fuzzy boolean, a truth value from 0 to 1, a tool is true, false, or indet, an ascii is one ASCII character, a rune is one Unicode scalar value, and never is the type of a yield, since control doesn't continue past one
 enum class PrimitiveKind {
     Bool,
-    Boolf,
-    Char,
+    Fool,
+    Tool,
+    Ascii,
     Rune,
     Void,
     Never
@@ -44,10 +45,12 @@ public:
         switch (primitive) {
         case PrimitiveKind::Bool:
             return "bool";
-        case PrimitiveKind::Boolf:
-            return "boolf";
-        case PrimitiveKind::Char:
-            return "char";
+        case PrimitiveKind::Fool:
+            return "fool";
+        case PrimitiveKind::Tool:
+            return "tool";
+        case PrimitiveKind::Ascii:
+            return "ascii";
         case PrimitiveKind::Rune:
             return "rune";
         case PrimitiveKind::Void:
@@ -65,7 +68,7 @@ public:
     unsigned bits;
     bool isSigned;
     bool isWrapping;
-    // the name the type is written with, where i64 prints as int, the alias it's usually written as
+    // the name the type is written with, where i64 prints as i64, the alias it's usually written as
     std::string name;
     IntSemaType(unsigned b, bool s, bool w, std::string n) : SemaType(SemaTypeKind::Int), bits(b), isSigned(s), isWrapping(w), name(std::move(n)) {}
     std::string toString() const override {
@@ -102,19 +105,24 @@ inline FloatSemaType* asFloat(SemaType* type) {
     return type != nullptr && type->kind == SemaTypeKind::Float ? static_cast<FloatSemaType*>(type) : nullptr;
 }
 
-// checks whether a sema type is one of the character types, char or rune
+// checks whether a sema type is one of the character types, ascii or rune
 inline bool isCharacter(SemaType* type) {
     if (type == nullptr || type->kind != SemaTypeKind::Primitive) return false;
     auto primitive = static_cast<PrimitiveSemaType*>(type)->primitive;
-    return primitive == PrimitiveKind::Char || primitive == PrimitiveKind::Rune;
+    return primitive == PrimitiveKind::Ascii || primitive == PrimitiveKind::Rune;
 }
 
-// checks whether a sema type is boolf, the fuzzy boolean
-inline bool isBoolf(SemaType* type) {
-    return type != nullptr && type->kind == SemaTypeKind::Primitive && static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Boolf;
+// checks whether a sema type is fool, the fuzzy boolean
+inline bool isFool(SemaType* type) {
+    return type != nullptr && type->kind == SemaTypeKind::Primitive && static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Fool;
 }
 
-// a fixed array type is its element type and how many it holds, held inline like any value, so arr[3, int] is three ints side by side, where whether its elements can be written is the binding's business, not the type's
+// checks whether a sema type is tool, the three-valued boolean
+inline bool isTool(SemaType* type) {
+    return type != nullptr && type->kind == SemaTypeKind::Primitive && static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Tool;
+}
+
+// a fixed array type is its element type and how many it holds, held inline like any value, so arr[3, i64] is three ints side by side, where whether its elements can be written is the binding's business, not the type's
 class ArraySemaType : public SemaType {
 public:
     SemaType* element;
@@ -130,7 +138,7 @@ inline ArraySemaType* asArray(SemaType* type) {
     return type != nullptr && type->kind == SemaTypeKind::Array ? static_cast<ArraySemaType*>(type) : nullptr;
 }
 
-// a handle owns memory on the heap: an array's elements, as many as it was made with, or a pointer's one value, so arr[int] is the elements' address and how many there are, and ptr[int] is one int's address, where like a fixed array's, whether what it holds can be written is the binding's business
+// a handle owns memory on the heap: an array's elements, as many as it was made with, or a pointer's one value, so arr[i64] is the elements' address and how many there are, and ptr[i64] is one i64's address, where like a fixed array's, whether what it holds can be written is the binding's business
 enum class HandleKind { Array, Pointer };
 class HandleSemaType : public SemaType {
 public:
@@ -202,7 +210,7 @@ inline AddressSemaType* asAddress(SemaType* type) {
     return type != nullptr && type->kind == SemaTypeKind::Address ? static_cast<AddressSemaType*>(type) : nullptr;
 }
 
-// a range is a sequence worked out from its ends and its stride rather than stored, so it owns nothing and copies like an int, and like an array on the heap, its length is decided at run time, where its elements are integers, characters, floats, or boolfs
+// a range is a sequence worked out from its ends and its stride rather than stored, so it owns nothing and copies like an integer, and like an array on the heap, its length is decided at run time, where its elements are integers, characters, floats, or fools
 class RangeSemaType : public SemaType {
 public:
     SemaType* element;

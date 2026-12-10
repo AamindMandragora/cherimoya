@@ -7,7 +7,7 @@ let five :: mut <- 5;
 let ten :: mut <- 10;
 
 # a range of floats passed in, which sema can't tell has no stride
-let (r :: range[float]) -> count -> (n :: i64u) { r.len() -| }
+let (r :: range[f64]) -> count -> (n :: i64u) { r.len() -| }
 
 @test
 let () -> counting -> () {
@@ -136,7 +136,7 @@ let () -> intervals -> () {
     assert ([1.0, ..., 0.0].has(0.25));
     # an endless interval of floats runs to infinity
     assert ([0.0, ...].has(100000000000000000000.0));
-    assert (!([0.0, ...] :: range[float]).has(-1.0));
+    assert (!([0.0, ...] :: range[f64]).has(-1.0));
 }
 
 @test
@@ -174,8 +174,8 @@ let () -> tooLong -> () {
 }
 
 @test(traps <- "the range holds more elements than 'i8u' can count")
-let () -> boolfTooLong -> () {
-    let steps :: range[boolf] <- [0, ..., 1];
+let () -> foolTooLong -> () {
+    let steps :: range[fool] <- [0, ..., 1];
     _ <- steps.len();
 }
 

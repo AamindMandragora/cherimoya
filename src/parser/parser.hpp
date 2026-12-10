@@ -525,14 +525,14 @@ class Parser {
         if (nameOnly) {
             auto next = peekAt(1).kind;
             nameOnly = next == TokenKind::Comma || next == TokenKind::RBracket || next == TokenKind::LBracket || next == TokenKind::Dot;
-            // a dotted path called on something is a call or a method call, a value, like the xs.len() in arr[xs.len() + 1, int](0), since a type is never called there
+            // a dotted path called on something is a call or a method call, a value, like the xs.len() in arr[xs.len() + 1, i64](0), since a type is never called there
             if (next == TokenKind::Dot) {
                 size_t at = 1;
                 while (peekAt(at).kind == TokenKind::Dot && peekAt(at + 1).kind == TokenKind::Identifier) at += 2;
                 if (peekAt(at).kind == TokenKind::LParen) nameOnly = false;
             }
         }
-        // a type spelling called on something is a conversion, a value, like the i64u(n) in arr[i64u(n), int](0)
+        // a type spelling called on something is a conversion, a value, like the i64u(n) in arr[i64u(n), i64](0)
         bool isConversion = peek().kind == TokenKind::TypeName && peekAt(1).kind == TokenKind::LParen;
         if (nameOnly || (startsType(peek()) && peek().kind != TokenKind::Identifier && !isConversion)) {
             return {parseType(), nullptr};
@@ -1316,12 +1316,12 @@ public:
                 break;
             }
 
-            // handles take what they hold in brackets, like any generic, after a size or an allocator when there is one, arr[3, int] or arr[int], where a mut in front of what they hold applies to the elements
+            // handles take what they hold in brackets, like any generic, after a size or an allocator when there is one, arr[3, i64] or arr[i64], where a mut in front of what they hold applies to the elements
             case TokenKind::KwPtr:
             case TokenKind::KwArr:
             case TokenKind::KwAddr: {
                 auto handle = advance();
-                // an address takes only what it names, addr[int]
+                // an address takes only what it names, addr[i64]
                 bool isAddress = handle.kind == TokenKind::KwAddr;
                 std::string shape = handle.kind == TokenKind::KwArr ? "'arr[T]' or 'arr[size, T]'" : "'" + std::string(handle.text) + "[T]'";
                 expect(codes::handleShape, TokenKind::LBracket, "'[' after '" + std::string(handle.text) + "' in " + shape);
@@ -1512,6 +1512,12 @@ public:
             case TokenKind::KwFalse:
                 left = std::make_unique<BoolLiteralExpr>(false, tokSpan(tok));
                 break;
+            case TokenKind::KwIndet: {
+                auto indet = std::make_unique<BoolLiteralExpr>(false, tokSpan(tok));
+                indet->isIndet = true;
+                left = std::move(indet);
+                break;
+            }
             case TokenKind::StringLiteral:
                 left = std::make_unique<StringLiteralExpr>(tok.text, tokSpan(tok));
                 break;

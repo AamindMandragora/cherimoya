@@ -1,7 +1,7 @@
-# checks boolf
+# checks fool
 
-# matches a boolf on 0, 1, and anything else
-let (x :: boolf) -> level -> (r :: int) {
+# matches a fool on 0, 1, and anything else
+let (x :: fool) -> level -> (r :: i64) {
     match (x) {
         0 -> { 0 -| }
         1 -> { 2 -| }
@@ -9,17 +9,17 @@ let (x :: boolf) -> level -> (r :: int) {
     } -|
 }
 # divides by n, so it traps when it's called with 0
-let (n :: int) -> bad -> (x :: boolf) { boolf(f64(1 / n)) -| }
-# converts a NaN-carrying float, which can hold a NaN a boolf can't
-let (t :: f64n) -> toBoolfNan -> (x :: boolf) { boolf(t) -| }
+let (n :: i64) -> bad -> (x :: fool) { fool(f64(1 / n)) -| }
+# converts a NaN-carrying float, which can hold a NaN a fool can't
+let (t :: f64n) -> toFoolNan -> (x :: fool) { fool(t) -| }
 # converts a float, which can be outside 0 to 1
-let (t :: float) -> toBoolf -> (x :: boolf) { boolf(t) -| }
+let (t :: f64) -> toFool -> (x :: fool) { fool(t) -| }
 
 # && takes the smaller side
 @test
 let () -> andIsSmaller -> () {
-    let warm :: boolf <- 0.8;
-    let humid :: boolf <- 0.4;
+    let warm :: fool <- 0.8;
+    let humid :: fool <- 0.4;
     let both <- warm && humid;
     assert (both = humid);
 }
@@ -27,8 +27,8 @@ let () -> andIsSmaller -> () {
 # || takes the larger side
 @test
 let () -> orIsLarger -> () {
-    let warm :: boolf <- 0.8;
-    let humid :: boolf <- 0.4;
+    let warm :: fool <- 0.8;
+    let humid :: fool <- 0.4;
     let either <- warm || humid;
     assert (either = warm);
 }
@@ -36,7 +36,7 @@ let () -> orIsLarger -> () {
 # ! takes the complement, read here as a byte
 @test
 let () -> notComplements -> () {
-    let warm :: boolf <- 0.8;
+    let warm :: fool <- 0.8;
     let neither <- !warm;
     assert (i8u(neither) = 51);
 }
@@ -44,17 +44,17 @@ let () -> notComplements -> () {
 # * multiplies the two
 @test
 let () -> product -> () {
-    let warm :: boolf <- 0.8;
-    let humid :: boolf <- 0.4;
+    let warm :: fool <- 0.8;
+    let humid :: fool <- 0.4;
     let product <- warm * humid;
-    assert (int(i8u(product)) = 82);
+    assert (i64(i8u(product)) = 82);
 }
 
-# ^^ on boolfs, read here as a byte
+# ^^ on fools, read here as a byte
 @test
 let () -> exactlyOne -> () {
-    let warm :: boolf <- 0.8;
-    let humid :: boolf <- 0.4;
+    let warm :: fool <- 0.8;
+    let humid :: fool <- 0.4;
     let exactly <- warm ^^ humid;
     assert (i8u(exactly) = 153);
 }
@@ -62,22 +62,22 @@ let () -> exactlyOne -> () {
 # made from an f32
 @test
 let () -> fromSingle -> () {
-    let back <- boolf(f32(0.25));
+    let back <- fool(f32(0.25));
     assert (i8u(back) = 64);
 }
 
 # made from a bool and converted to an f64
 @test
 let () -> fromBoolToDouble -> () {
-    let whole <- f64(boolf(true));
+    let whole <- f64(fool(true));
     assert (whole = 1.0);
 }
 
 # compared with a float literal
 @test
 let () -> compare -> () {
-    let warm :: boolf <- 0.8;
-    let humid :: boolf <- 0.4;
+    let warm :: fool <- 0.8;
+    let humid :: fool <- 0.4;
     assert (warm > 0.5);
     assert (!(humid > 0.5));
 }
@@ -85,8 +85,8 @@ let () -> compare -> () {
 # the right sides would trap, so they can't run
 @test
 let () -> shortCircuit -> () {
-    let never :: boolf <- 0;
-    let always :: boolf <- 1;
+    let never :: fool <- 0;
+    let always :: fool <- 1;
     assert ((never && bad(0)) = 0);
     assert ((always || bad(0)) = 1);
 }
@@ -110,13 +110,13 @@ let () -> matchFallback -> () {
 }
 
 # the trap for a NaN
-@test(traps <- "'boolf(t)' doesn't fit in boolf")
+@test(traps <- "'fool(t)' doesn't fit in fool")
 let () -> nanTrap -> () {
-    _ <- toBoolfNan(0.0 / 0.0);
+    _ <- toFoolNan(0.0 / 0.0);
 }
 
 # the trap for a value outside 0 to 1
-@test(traps <- "'boolf(t)' doesn't fit in boolf")
+@test(traps <- "'fool(t)' doesn't fit in fool")
 let () -> outOfRangeTrap -> () {
-    _ <- toBoolf(1.5);
+    _ <- toFool(1.5);
 }

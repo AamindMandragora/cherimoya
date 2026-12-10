@@ -1,6 +1,6 @@
 # dwarf: DW_TAG_lexical_block
 # dwarf: DW_ATE_unsigned_fixed
-# dwarf: "const int"
+# dwarf: "const i64"
 # gdb: break variables.moya:60
 # gdb: run
 # gdb: info locals
@@ -23,14 +23,14 @@
 # expect: quad = 6.125
 # expect: counter = 7
 # expect: $1 = 200
-# expect: type = int
-# expect: type = const char
+# expect: type = i64
+# expect: type = const ascii
 # expect: $2 = 7
 # checks that every kind of value prints right in gdb
 
 # a top-level binding prints like a local one
 let limit :: i8u <- 200;
-let (n :: int) -> show -> (r :: int) {
+let (n :: i64) -> show -> (r :: i64) {
     # a 1-byte integer prints as a number, not a C char
     let small :: i8 <- -5;
     # a bool prints as true or false
@@ -39,8 +39,8 @@ let (n :: int) -> show -> (r :: int) {
     let letter <- 'q';
     # a rune prints as its number and itself too
     let symbol :: rune <- '\u{3BB}';
-    # a boolf prints as its fraction
-    let fuzzy :: boolf <- 0.7;
+    # a fool prints as its fraction
+    let fuzzy :: fool <- 0.7;
 
     ## floats gdb decodes itself
     let half :: f16 <- 1.5;
@@ -61,4 +61,4 @@ let (n :: int) -> show -> (r :: int) {
         found -> { found + counter -| show }
     }
 }
-let () -> start -> (code :: int) { show(7) - 14 -| }
+let () -> start -> (code :: i64) { show(7) - 14 -| }

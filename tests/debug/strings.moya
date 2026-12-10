@@ -13,12 +13,12 @@
 # expect: $4 = {255, 1}
 # expect: $5 = {104, 105}
 # expect: $6 = U"héllo"
-# expect: $7 = arr[char] of 2 = "go"
+# expect: $7 = arr[ascii] of 2 = "go"
 # checks that each kind of string shows in gdb the way cherimoya writes it
 
 # bytes show as their numbers then the text they spell, with cherimoya's escapes
 let greeting <- "hé\n";
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     # chars show as their text
     let word <- "abc";
     let k :: mut i64u <- 2;
@@ -32,6 +32,6 @@ let () -> start -> (code :: int) {
     # runes show as their text after a U
     let runes :: arr[5, rune] <- "héllo";
     # chars on the heap show as their text too
-    let chars <- arr[char](made);
-    int(word.len() + made.len() + runes.len() + chars.len()) + int(bytes[0]) + int(offsets[0]) -|
+    let chars <- arr[ascii](made);
+    i64(word.len() + made.len() + runes.len() + chars.len()) + i64(bytes[0]) + i64(offsets[0]) -|
 }

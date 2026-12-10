@@ -3,10 +3,10 @@ named types
 ================================================================================
 
 # types: modes and qualifiers in front, then a handle, a tuple or record, or a named type, then an optional refinement
-let a :: int <- _;
+let a :: i64 <- _;
 let a :: Node <- _;
 let a :: std.mem.Allocator <- _;
-let a :: List[int] <- _;
+let a :: List[i64] <- _;
 let a :: Map[K, V] <- _;
 let a :: Option[unscoped ptr[Expr]] <- _;
 let a :: Fn[F, [S, T], S] <- _;
@@ -89,7 +89,7 @@ every built-in type spelling
 
 let a :: [i8, i16, i32, i64, i128, i8u, i16u, i32u, i64u, i128u, i8w, i16w, i32w, i64w, i128w, i8uw, i16uw, i32uw, i64uw, i128uw] <- _;
 let a :: [f8, f8e4m3, f8e5m2, f16, f16e8m7, f32, f64, f128, f8e4m3n, f8e5m2n, f16n, f16e8m7n, f32n, f64n, f128n] <- _;
-let a :: [bool, int, float, char, rune, boolf] <- _;
+let a :: [bool, i64, f64, ascii, rune, fool] <- _;
 
 --------------------------------------------------------------------------------
 
@@ -199,7 +199,7 @@ let a :: arr[16, T] <- _;
 let a :: arr[A, T] <- _;
 let a :: arr[Chunk, mut T] <- _;
 let a :: arr[N * 2, T] <- _;
-let a :: arr[A, [int, int]] <- _;
+let a :: arr[A, [i64, i64]] <- _;
 
 --------------------------------------------------------------------------------
 
@@ -265,9 +265,9 @@ let a :: arr[A, [int, int]] <- _;
 tuples and records
 ================================================================================
 
-let a :: [int, f64] <- _;
+let a :: [i64, f64] <- _;
 let a :: [] <- _;
-let a :: [int,] <- _;
+let a :: [i64,] <- _;
 let a :: [x :: f64, y :: f64] <- _;
 let a :: [data :: arr[A, mut T], count :: i64u] <- _;
 
@@ -325,12 +325,12 @@ let a :: [data :: arr[A, mut T], count :: i64u] <- _;
 where mut sits decides what it applies to, and the modes
 ================================================================================
 
-let a :: mut int <- _;
+let a :: mut i64 <- _;
 let a :: mut arr[T] <- _;
 let a :: arr[mut T] <- _;
 let a :: mut arr[mut T] <- _;
 let a :: mut ptr[T] <- _;
-let a :: peek arr[char] <- _;
+let a :: peek arr[ascii] <- _;
 let a :: peek mut S <- _;
 let a :: peek arr[mut i64u] <- _;
 let a :: unscoped ptr[Expr] <- _;
@@ -422,9 +422,9 @@ let a :: wit <- _;
 refinements with and without a binder
 ================================================================================
 
-let a :: int {p : 0 <= p <= 100} <- _;
-let a :: int {a >= 0} <- _;
-let a :: int {0 <= r < b && a = q * b + r} <- _;
+let a :: i64 {p : 0 <= p <= 100} <- _;
+let a :: i64 {a >= 0} <- _;
+let a :: i64 {0 <= r < b && a = q * b + r} <- _;
 let a :: [x :: f64, y :: f64] {p : p.x >= 0.0} <- _;
 let a :: Graph {node_count(g) = node_count(old g)} <- _;
 let a :: peek T {p} <- _;
@@ -518,7 +518,7 @@ let a :: peek T {p} <- _;
 generic arguments are types when they start like one
 ================================================================================
 
-let a :: Map[int {x > 0}, K.y {z}, K[x] {y}] <- _;
+let a :: Map[i64 {x > 0}, K.y {z}, K[x] {y}] <- _;
 let a :: arr[n, T] <- _;
 let a :: arr[n + 1, T] <- _;
 let a :: arr[f(x), T] <- _;
@@ -736,8 +736,8 @@ x <- mut;
 a conversion in a handle's brackets is a value
 ================================================================================
 
-x <- arr[i64u(n) + 1, mut int](0);
-y <- arr[int, T];
+x <- arr[i64u(n) + 1, mut i64](0);
+y <- arr[i64, T];
 
 --------------------------------------------------------------------------------
 
@@ -773,7 +773,7 @@ y <- arr[int, T];
 a called path in a handle's brackets is a value, and a plain path is a type
 ================================================================================
 
-x <- arr[xs.len() + 1, int](0);
+x <- arr[xs.len() + 1, i64](0);
 y <- arr[std.mem.A, T];
 
 --------------------------------------------------------------------------------
@@ -810,8 +810,8 @@ y <- arr[std.mem.A, T];
 address types
 ================================================================================
 
-let a :: addr[int] <- b;
-let c :: addr[arr[int]] <- d;
+let a :: addr[i64] <- b;
+let c :: addr[arr[i64]] <- d;
 
 --------------------------------------------------------------------------------
 

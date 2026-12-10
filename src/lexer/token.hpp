@@ -24,8 +24,8 @@ enum class TokenKind {
     KwTake, KwSwap, KwReplace,
     // verification keywords
     KwWit, KwAssert, KwOld,
-    // the bool literals
-    KwTrue, KwFalse,
+    // the bool literals, and tool's third value
+    KwTrue, KwFalse, KwIndet,
     // flow: <- -> -|
     LArrow, RArrow, Yield,
     // pipes: |> <|

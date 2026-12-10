@@ -6,7 +6,7 @@
 # checks that debug info survives optimization
 
 # a function the optimizer keeps can still be broken on by name
-let (n :: int) -> collatz -> (steps :: int) {
+let (n :: i64) -> collatz -> (steps :: i64) {
     let x :: mut <- n;
     let count :: mut <- 0;
     repeat (x != 1) {
@@ -18,4 +18,4 @@ let (n :: int) -> collatz -> (steps :: int) {
     }
     count -|
 }
-let () -> start -> (code :: int) { collatz(27) - 111 -| }
+let () -> start -> (code :: i64) { collatz(27) - 111 -| }

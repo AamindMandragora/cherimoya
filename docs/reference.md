@@ -27,7 +27,7 @@ No operator token contains a bracket. The language keeps keywords to a minimum.
 | Toolchain binary | `cheri` |
 | Source files | `.moya` (modules and programs), `.toya` (tests) |
 | Comments | `#` to the end of the line |
-| Entry point | `let () -> start -> (code :: int) { ... }` |
+| Entry point | `let () -> start -> (code :: i64) { ... }` |
 | Formatter | `cheri fmt`, canonical, with no configuration (gofmt-style) |
 | Verification | Z3 through its C API |
 | Standard library | stdcheri, with modules under `std` |
@@ -79,7 +79,7 @@ No operator token contains a bracket. The language keeps keywords to a minimum.
 - **Floats:** a fractional part in any base (`3.14`, `0x1.8`, `0b10.1`). The `.` is consumed only when a digit of the base follows it, so `1.foo` is a member access and `1...` is an integer before `...`. Leading-dot floats like `.5` are not supported.
 - **Characters:** `'a'`, exactly one character (5.7).
 - **Strings:** `"..."` (5.8).
-- **Booleans:** `true` and `false`, keywords at the token level and literals in the AST.
+- **Booleans:** `true`, `false`, and `indet`, keywords at the token level and literals in the AST, where `indet` is only ever a `tool`.
 
 Every number, character, and boolean literal is untyped and adapts to the type its context expects (5.5–5.9).
 
@@ -105,7 +105,7 @@ Anything else after a `\` is an error that lists the escapes. A `\u{...}` naming
 | Modes, qualifiers, handles, addresses | `unscoped` `peek` `mut` `ptr` `arr` `addr` |
 | Place intrinsics | `take` `swap` `replace` |
 | Verification | `wit` `assert` `old` |
-| Literals | `true` `false` |
+| Literals | `true` `false` `indet` |
 
 There is no `if` and no `Self`. `if` lexes as an identifier, and `if (` gets a dedicated diagnostic pointing at `match`. `and`, `or`, and `not` are ordinary names. A keyword where a name is expected is named as a keyword: `cherimoya expected a function name (an identifier or an overloadable operator) in '...', got the keyword 'wit' instead`.
 
@@ -119,10 +119,10 @@ There is no `if` and no `Self`. `if` lexes as an identifier, and `if (` gets a d
 | Unsigned wrapping | `i8uw` `i16uw` `i32uw` `i64uw` `i128uw` |
 | Floats, NaN-free | `f8` (= `f8e4m3`) `f8e5m2` `f16` `f16e8m7` `f32` `f64` `f128` |
 | Floats, NaN-carrying | `f8e4m3n` `f8e5m2n` `f16n` `f16e8m7n` `f32n` `f64n` `f128n` |
-| Aliases | `int` = `i64`, `float` = `f64` |
-| Other | `bool`, `char` (ASCII), `rune` (Unicode scalar), `boolf` (fuzzy boolean) |
+| Aliases | `f8` = `f8e4m3` |
+| Other | `bool`, `tool` (true, false, or indet), `ascii` (ASCII), `rune` (Unicode scalar), `fool` (fuzzy boolean) |
 
-Misspellings such as `u64`, `i64wu`, or `f8n` lex as identifiers and are caught at name resolution.
+Misspellings such as `i64wu` or `f8n` lex as identifiers and are caught at name resolution. Names other languages use, like `int`, `float`, `char`, `u64`, `double`, and `string`, are identifiers too, and get `cherimoya uses 'i64' for a 64-bit signed integer instead of 'int' as follows: 'let n :: i64 <- 5;'`, with a fix. `Int`, `Float`, `Char`, `String`, `Signed`, and `Unsigned` will be protocols (5.3).
 
 ---
 
@@ -204,21 +204,21 @@ In an expression, an infix `<-` is only ever construction, so it must be followe
 
 **Calling a type** converts or makes a value:
 
-- `i32(x)`, `f16(n)`, `char(r)`, `boolf(t)`: a conversion between numbers, characters, and fuzzy booleans, with the rules in 5.5–5.9. Widening is free, and anything that can lose a value traps unless it's proven safe, or wraps or saturates into a wrapping type.
+- `i32(x)`, `f16(n)`, `ascii(r)`, `fool(t)`: a conversion between numbers, characters, and fuzzy booleans, with the rules in 5.5–5.9. Widening is free, and anything that can lose a value traps unless it's proven safe, or wraps or saturates into a wrapping type.
 - `NodeId(3)` and `i64u(id)`: a newtype conversion, both ways.
 - `arr[n, mut T]()`, `arr[n, mut T](fill)`, `arr[n, mut T](_)`, `arr[T](seq)`, and `ptr[T](v)` make arrays and handles (4.3).
 - A conversion takes one unnamed value, and `x |> i8` converts too.
 
 **Implicit conversions** happen only where there's an expected type, an input, an output, an index, a yield to a typed scope, a binding's declared type, or an annotation, that isn't the value's type and that the value's type can convert to without losing anything. Inference never converts, so `let y <- x` gives `y` the type of `x`, and an exact match always wins over one that converts:
 
-- **`Some[T]` is a `T` known to be there.** It's the same value as the `T` with nothing added, so it does everything a `T` does, ordering included, and it's the variant of `Maybe[T]` that isn't `None`. A `T` converts to `Some[T]` and to `Maybe[T]`, `let m :: Maybe[int] <- 5;`, a `Some[T]` converts to `T` and to `Maybe[T]`, and a `Maybe[T]` never converts to `T` or to `Some[T]`, since it could be `None`. A `Some[x]` arm's binding is a `Some[T]`.
-- **Nesting never collapses.** `None` and `Some[None]` never convert into each other. A `Maybe[T]` converts to `Maybe[Maybe[T]]` as a `Some`, so a `None` held in a `Maybe[int]` becomes `Some[None]`, while a bare `None` where a `Maybe[Maybe[T]]` is expected is the outer one. Wrapping a handle moves it, as passing it would.
+- **`Some[T]` is a `T` known to be there.** It's the same value as the `T` with nothing added, so it does everything a `T` does, ordering included, and it's the variant of `Maybe[T]` that isn't `None`. A `T` converts to `Some[T]` and to `Maybe[T]`, `let m :: Maybe[i64] <- 5;`, a `Some[T]` converts to `T` and to `Maybe[T]`, and a `Maybe[T]` never converts to `T` or to `Some[T]`, since it could be `None`. A `Some[x]` arm's binding is a `Some[T]`.
+- **Nesting never collapses.** `None` and `Some[None]` never convert into each other. A `Maybe[T]` converts to `Maybe[Maybe[T]]` as a `Some`, so a `None` held in a `Maybe[i64]` becomes `Some[None]`, while a bare `None` where a `Maybe[Maybe[T]]` is expected is the outer one. Wrapping a handle moves it, as passing it would.
 - **Widening** an integer or a float to a type that holds every value of its own, `i32` to `i64`, or `i8u` to `i16`, always converts.
-- **Narrowing** an integer, including signed to unsigned, `int` to `i64u`, converts only where Z3 proves the value fits (10), and otherwise is an error with a fix that writes the conversion, `i64u(i)`, and points at the fact the proof needed. Z3 runs with a resource limit rather than a time limit, so a proof succeeds or fails the same way on every machine, and each proof is given only the facts it needs, and cached, so only an edit that changes one of them can change the result.
-- **Never implicit:** to or from a wrapping type, since it changes what overflow does, and between integers and floats, characters, or `boolf`s.
-- **Comparison:** `=` and `==` work on `Maybe[T]`, `m = None` and `m = 5`, where `5` converts to `Maybe[int]`, while only a `Some[T]` orders, like the `T` it is.
+- **Narrowing** an integer, including signed to unsigned, `i64` to `i64u`, converts only where Z3 proves the value fits (10), and otherwise is an error with a fix that writes the conversion, `i64u(i)`, and points at the fact the proof needed. Z3 runs with a resource limit rather than a time limit, so a proof succeeds or fails the same way on every machine, and each proof is given only the facts it needs, and cached, so only an edit that changes one of them can change the result.
+- **Never implicit:** to or from a wrapping type, since it changes what overflow does, and between integers and floats, characters, or `fool`s.
+- **Comparison:** `=` and `==` work on `Maybe[T]`, `m = None` and `m = 5`, where `5` converts to `Maybe[i64]`, while only a `Some[T]` orders, like the `T` it is.
 
-**Annotation.** `(value :: T)` checks the value with `T` as its expected type, so it converts the way any expected type does: a literal takes `T`'s type, `(5 :: i8)` is an `i8` and `(300 :: i8)` doesn't fit, `(x :: i64)` widens an `i32`, `(x :: i8)` on an `int` needs a proof that it fits, and `(5 :: Maybe[int])` is a `Some`. It is the way to type a literal where nothing else would, as in `(1 :: i8u) < 2`. Annotating with a protocol is ascription (2.2).
+**Annotation.** `(value :: T)` checks the value with `T` as its expected type, so it converts the way any expected type does: a literal takes `T`'s type, `(5 :: i8)` is an `i8` and `(300 :: i8)` doesn't fit, `(x :: i64)` widens an `i32`, `(x :: i8)` on an `i64` needs a proof that it fits, and `(5 :: Maybe[i64])` is a `Some`. It is the way to type a literal where nothing else would, as in `(1 :: i8u) < 2`. Annotating with a protocol is ascription (2.2).
 
 **Bit reinterpretation** is a stdlib intrinsic in the unsafe tier. **Size** is `size[T]()`, an intrinsic written as a function.
 
@@ -235,7 +235,7 @@ In an expression, an infix `<-` is only ever construction, so it must be followe
 
 ### 2.6 Ranges
 
-Ranges are lazy values of type `range[T]`, written as packs containing `...`, whose elements are integers, characters, floats, or `boolf`s of one type, worked out from the first element, the stride, and the end rather than stored. A range is copied like an `int` and owns nothing, and its ends are evaluated once, when it's made:
+Ranges are lazy values of type `range[T]`, written as packs containing `...`, whose elements are integers, characters, floats, or `fool`s of one type, worked out from the first element, the stride, and the end rather than stored. A range is copied like an `i64` and owns nothing, and its ends are evaluated once, when it's made:
 
 - `[0, ..., n]` is inclusive, and `[0, ..., <n]` stops below `n`.
 - `[>0, ..., n]` starts above 0, and `[>0, ..., <n]` excludes both ends.
@@ -245,7 +245,7 @@ An **exclusivity marker** is a comparison on the bound, not a fixed start or end
 **Strides** come from the first two elements: `[0, 2, ..., <n]` steps by 2, and `[n, n - 1, ..., >0]` counts down.
 
 - A stride is stored as a direction bit plus an unsigned magnitude of the endpoint type's width. The direction bit shares a flags byte with the endpoint inclusivity bits. Comptime strides are stored for now, and won't be once comptime arrives.
-- Without a second element, the stride is one step, the next code point for a character and the next of 256 steps for a `boolf`, and the range counts the way its markers say, or whichever way its ends lie when it's made, so `[5, ..., 0]` counts down. A range with nothing in it, `[0, ..., <0]`, is empty, not an error.
+- Without a second element, the stride is one step, the next code point for a character and the next of 256 steps for a `fool`, and the range counts the way its markers say, or whichever way its ends lie when it's made, so `[5, ..., 0]` counts down. A range with nothing in it, `[0, ..., <0]`, is empty, not an error.
 - The magnitude is `second - first` ascending or `first - second` descending, so descending unsigned ranges never compute a negative value.
 - Equal first and second elements are an error.
 - **Iteration never overflows:** it stops by comparing the remaining distance to the end against the magnitude, never by adding the stride first. `[0, 2^63 + 1, ..., 2^64 - 1]` in `i64u` yields exactly two elements, and `[255, 128, ..., 0]` in `i8u` yields 255, 128, 1.
@@ -253,9 +253,9 @@ An **exclusivity marker** is a comparison on the bound, not a fixed start or end
 **Other forms:**
 
 - **One-sided ranges.** `[0, ...]` ends at the type's largest value, and `[..., b]` starts at its smallest, so every range has a length and indices. `[..., <0]` and `[>100, ...]` are also valid as patterns.
-- **Character and `boolf` ranges** work too: `['a', ..., 'z']`, `[0.5, ..., 1]`. A range of runes skips the surrogates, D800 to DFFF.
+- **Character and `fool` ranges** work too: `['a', ..., 'z']`, `[0.5, ..., 1]`. A range of runes skips the surrogates, D800 to DFFF.
 - **Float ranges** compute their `i`th element as `first + i * stride`, so they don't drift. Without a stride, `[0.0, ..., 1.0]` is an interval: `has` is `0.0 <= x <= 1.0` and it compares, but it needs a stride to be counted, indexed, or looped over. `[0.0, ...]` ends at infinity, or at 448 for E4M3, which has none.
-- **Methods.** `r.len()` is the unsigned integer as wide as the elements, `i8u` for `range[i8]` or `range[char]`, `i32u` for runes, and traps when the count is one more than that type holds. `r[i]` is the `i`th element, checked like an array's index, and `r.has(x)` is exact membership. `=` compares two ranges' elements bit for bit and `==` by value, and every empty range equals every other.
+- **Methods.** `r.len()` is the unsigned integer as wide as the elements, `i8u` for `range[i8]` or `range[ascii]`, `i32u` for runes, and traps when the count is one more than that type holds. `r[i]` is the `i`th element, checked like an array's index, and `r.has(x)` is exact membership. `=` compares two ranges' elements bit for bit and `==` by value, and every empty range equals every other.
 - **No stored elements.** `r[i] <- v` is `cherimoya requires an array to assign to an element, since an array is a collection that stores its elements while a range is one that lazily calculates them from how it was made, please make an array from the range`. Counting is a range, so `range(n)` is fixed to `[0, ..., <n]`.
 - **Enums are iterable over their variants**, so `[N, ..., W]` works. Cycling uses the prelude's `succ` and `pred`, which wrap modulo the number of variants.
 - **Parsing:** `...` is a pack element, not an operator. A range has exactly one `...`, at most two values before it, and one after.
@@ -355,9 +355,9 @@ let variance <- m[2] / m[0] - mean * mean;
 ### 2.10 Packs, tuples, and records
 
 - **A pack is `[a, b, c]`.** A homogeneous pack is an `arr[N, T]` and a tuple `[T, T, ...]` at once, with identical layout. A heterogeneous pack like `[1, 2.0]` is a tuple only.
-- **Element types** of a homogeneous pack are picked the way an operator picks its operands': the element type the context expects, else the first element that isn't a literal, else a float literal's type. `let xs :: arr[3, i8] <- [1, 2, 3];` makes three `i8`s, `[1, x]` takes `x`'s type, and `[1, 2.5]` is floats. An empty pack takes its type from where it goes: `([] :: arr[0, int])`.
+- **Element types** of a homogeneous pack are picked the way an operator picks its operands': the element type the context expects, else the first element that isn't a literal, else a float literal's type. `let xs :: arr[3, i8] <- [1, 2, 3];` makes three `i8`s, `[1, x]` takes `x`'s type, and `[1, 2.5]` is floats. An empty pack takes its type from where it goes: `([] :: arr[0, i64])`.
 - **Element access** is `t[i]`. For a heterogeneous tuple the index must be comptime, so the element type is known.
-- **Tuple types** are written `[int, f64]`.
+- **Tuple types** are written `[i64, f64]`.
 - **A named pack** `[x <- 1.0, y <- 2.0]` is an anonymous record, typed structurally, with type `[x :: f64, y :: f64]`. `::` only ever introduces a type, so record values always use `<-`. Fields are accessed with `.x` and by position with `[0]`. Inside a pack, `name <- value` is always a named element, even when the value is a pack which is a construction when `name` is a type.
 - **Record fields** can have defaults, the way inputs do.
 - **A pack containing views** (such as `[peek A, peek B]`) is peek-like (4.7).
@@ -368,7 +368,7 @@ let variance <- m[2] / m[0] - mean * mean;
 A dictionary literal is a pack of pairs, converted through the expected type:
 
 ```
-let ages :: Map[string, int] <- [["ada", 36], ["alan", 41]];
+let ages :: Map[string, i64] <- [["ada", 36], ["alan", 41]];
 ```
 
 `->` is never a key/value separator. Writing one inside a pack gets a uses-form diagnostic pointing at the pair form.
@@ -379,11 +379,11 @@ let ages :: Map[string, int] <- [["ada", 36], ["alan", 41]];
 
 ```
 let step <- (acc, x) -> { acc + x * rate -| };                  # types inferred from context
-let f    <- (a :: int, b :: int) -> (r :: int) { a * b -| };    # fully annotated
+let f    <- (a :: i64, b :: i64) -> (r :: i64) { a * b -| };    # fully annotated
 let r    <- f(6, 7);
 ```
 
-Closures need no parentheses inside packs or as fold reducers: `[(x :: int) -> (r :: int) { x + 1 -| }, g]`. Inside a pattern, `( ... ) ->` is a parenthesized pattern before its arm, never a closure.
+Closures need no parentheses inside packs or as fold reducers: `[(x :: i64) -> (r :: i64) { x + 1 -| }, g]`. Inside a pattern, `( ... ) ->` is a parenthesized pattern before its arm, never a closure.
 
 **Implicit captures are views.** A closure that mentions a local captures it as a `peek`. Such a closure is peek-like: it can be passed down into calls but can't escape the scope. It costs nothing and allocates nothing.
 
@@ -419,7 +419,7 @@ The extra operators (section 1) have no built-in meaning. Programs give them mea
 - **Generic code** bounds on extra operators through ordinary protocols:
 
   ```
-  type Spaceship[T] <- [let (a :: peek T, b :: peek T) -> <=> -> (r :: int)];
+  type Spaceship[T] <- [let (a :: peek T, b :: peek T) -> <=> -> (r :: i64)];
   ```
 
 ---
@@ -437,10 +437,10 @@ The extra operators (section 1) have no built-in meaning. Programs give them mea
 
 ```
 let x <- 5;                                  # type inferred
-let x :: int <- 5;                           # annotated
-let x :: mut int <- 5;                       # mutable binding
+let x :: i64 <- 5;                           # annotated
+let x :: mut i64 <- 5;                       # mutable binding
 let x :: mut <- 5;                           # qualifier only, type inferred
-let v :: arr[16, mut int] <- _;               # uninitialized (4.8)
+let v :: arr[16, mut i64] <- _;               # uninitialized (4.8)
 let [q, r] <- divmod(17, 5);                 # destructuring a pack
 ```
 
@@ -519,7 +519,7 @@ A function's label is its name. After `-|`, an identifier, `repeat`, or `match` 
 | some | no | their type |
 | some | yes | an error unless their type is `void` |
 
-The last row is the every-path rule: `cherimoya requires every path through this block to yield 'int', please end it with a yield`. A non-void function that can fall off its end is the same error.
+The last row is the every-path rule: `cherimoya requires every path through this block to yield 'i64', please end it with a yield`. A non-void function that can fall off its end is the same error.
 
 **Unreachable statements** after one that never continues get a warning on the first of the run, with a fix that removes them (keeping functions, which are hoisted).
 
@@ -567,7 +567,7 @@ match {
 
 - `match` is an expression whose value is what its arms yield. The subject is evaluated once.
 - **Arms** are `pattern -> { body }`, with nothing between them. They're tried in order, and the first that matches runs.
-- **Guards** must be `bool`. A `boolf` is never a condition: `cherimoya requires a guard to be a bool, please compare the boolf with a cutoff, like 'x > 0.5'`, with a fix that writes the cutoff.
+- **Guards** must be `bool`. A `fool` is never a condition: `cherimoya requires a guard to be a bool, please compare the fool with a cutoff, like 'x > 0.5'`, with a fix that writes the cutoff.
 - **The equality slot:** patterns compare with deep equality by default. `match (=, x)` compares shallowly, and `match (==, x)` spells the default. For floats, deep equality lets a `0.0` arm catch `-0.0`, and shallow compares bits. For strings and handles, both compare contents, deep with `==` on each element and shallow with `=`.
 
 **Patterns** (every one is written like an expression):
@@ -580,11 +580,11 @@ match {
 - inclusive, exclusive, and one-sided ranges
 - set-builder predicates such as `[x : x % 2 = 0]`, which subsume guard clauses
 
-Integers, floats, characters, runes, and `boolf`s are all valid subjects, with literal patterns that adapt to the subject's type. An array of bytes is too, with string patterns, which match an array of the same length and bytes, whatever the subject's length, and need a catch-all like a number does. A string that can never match a fixed subject, since their lengths differ, is a warning.
+Integers, floats, characters, runes, and `fool`s are all valid subjects, with literal patterns that adapt to the subject's type. An array of bytes is too, with string patterns, which match an array of the same length and bytes, whatever the subject's length, and need a catch-all like a number does. A string that can never match a fixed subject, since their lengths differ, is a warning.
 
-**Exhaustiveness.** An incomplete match is an error (a case goes unhandled), with a fix that adds `_ -> { }`: `cherimoya requires a match on 'int' to cover every value, please add a '_ -> { ... }' arm`.
+**Exhaustiveness.** An incomplete match is an error (a case goes unhandled), with a fix that adds `_ -> { }`: `cherimoya requires a match on 'i64' to cover every value, please add a '_ -> { ... }' arm`.
 
-- **When it applies:** a match must be complete whenever a missing case would matter: a match on a number, character, or `boolf` always needs a catch-all (`_` or a binder) or ranges that cover its domain, and any match whose value is used must be complete. A subjectless match whose value is void, like the guard form, needs no `_`.
+- **When it applies:** a match must be complete whenever a missing case would matter: a match on a number, character, or `fool` always needs a catch-all (`_` or a binder) or ranges that cover its domain, and any match whose value is used must be complete. A subjectless match whose value is void, like the guard form, needs no `_`.
 - **Sums and booleans:** variant coverage, including across packs. `true` and `false` together cover a `bool`.
 - **Ranges:** interval arithmetic over the subject's domain. Refinements narrow the domain, so a `Percent` only needs 0 through 100 covered.
 - **Set-builder patterns:** need Z3, and until Z3 can decide them they need `_`.
@@ -737,7 +737,7 @@ For arrays and handles, the position of `mut` decides what it applies to:
 | `ptr[mut T]` | the pointee can be written |
 | `mut T` on a value type | a mutable binding |
 
-Both positions can apply at once. Nested arrays take one per level, so `arr[2, mut arr[3, int]]` can replace its rows but not their elements. A bare `mut` on a type left to inference, `let m :: mut <- [[1, 2], [3, 4]];`, allows everything at every level. The type is the same wherever `mut` sits, since `mut` says what a binding can do, not what the value is. A binding left to inference can write what the call that made its handle says, so `let b <- arr[n, mut int](0);` can write `b[0]`.
+Both positions can apply at once. Nested arrays take one per level, so `arr[2, mut arr[3, i64]]` can replace its rows but not their elements. A bare `mut` on a type left to inference, `let m :: mut <- [[1, 2], [3, 4]];`, allows everything at every level. The type is the same wherever `mut` sits, since `mut` says what a binding can do, not what the value is. A binding left to inference can write what the call that made its handle says, so `let b <- arr[n, mut i64](0);` can write `b[0]`.
 
 **Fields** carry no `mut` of their own. Their mutability comes from the container: through a `peek mut S`, every field is writable.
 
@@ -752,7 +752,7 @@ Both positions can apply at once. Nested arrays take one per level, so `arr[2, m
 | `Maybe[ptr[T]]` | a nullable pointer, `None` stored as null, with the size and ABI of a C pointer. There is no `nullptr` |
 | `Raw[T]` (`std.unsafe`) | a non-owning raw pointer, no drop glue, unsafe tier |
 
-Arrays and handles nest, `arr[arr[int]]`, and a fixed array can hold handles, `arr[3, ptr[int]]`.
+Arrays and handles nest, `arr[arr[i64]]`, and a fixed array can hold handles, `arr[3, ptr[i64]]`.
 
 **`arr[A]` versus `arr[N]`:** the argument's kind decides. A type argument is an allocator, and a comptime integer is a size: an integer literal or an immutable binding that folds to one, as in `let N <- 2 + 1;`. Anything else, including a size below zero, is `cherimoya requires an array's size to be known when the program compiles, please use an integer literal or an immutable binding of one`.
 
@@ -766,15 +766,15 @@ Arrays and handles nest, `arr[arr[int]]`, and a fixed array can hold handles, `a
 |---|---|
 | `[1, 2, 3]` | a fixed array. Bound immutably, it lives in read-only data, and bound as `mut`, it's copied into the scope |
 | `arr[n, mut T]()` | `n` elements of `T`'s default (`Default`): `0`, `0.0`, `false`, `'\0'`, and an empty array for an array element |
-| `arr[n, mut T](fill)` | `n` deep copies of `fill`, which is borrowed, so `p` still holds its value after `arr[n, mut ptr[int]](p)` |
+| `arr[n, mut T](fill)` | `n` deep copies of `fill`, which is borrowed, so `p` still holds its value after `arr[n, mut ptr[i64]](p)` |
 | `arr[n, mut T](_)` | `n` uninitialized elements (4.8) |
 | `arr[T](seq)` | the elements of a fixed array, range, or comprehension, materialized |
 | `ptr[T](v)` | `v`, in its own allocation |
 
-An array's length goes in brackets, where a fixed array's size does, and the size alone decides what's made: a length known when the program compiles makes a fixed array, `arr[3, int](0)` is `[0, 0, 0]`, and a run-time length makes an `arr[T]` on the heap, which is any unsigned integer: `cherimoya requires an array's length to be unsigned, please convert it, like 'i64u(n)'`. A type never holds a run-time length. Brackets read a value the way they read a size, so `arr[xs.len() + 1, int](0)` works, since a type is never called there. `arr[T](xs)` and `ptr[T](v)` move what they're given when it owns anything. Allocation failure, or a length whose size overflows, traps:
+An array's length goes in brackets, where a fixed array's size does, and the size alone decides what's made: a length known when the program compiles makes a fixed array, `arr[3, i64](0)` is `[0, 0, 0]`, and a run-time length makes an `arr[T]` on the heap, which is any unsigned integer: `cherimoya requires an array's length to be unsigned, please convert it, like 'i64u(n)'`. A type never holds a run-time length. Brackets read a value the way they read a size, so `arr[xs.len() + 1, i64](0)` works, since a type is never called there. `arr[T](xs)` and `ptr[T](v)` move what they're given when it owns anything. Allocation failure, or a length whose size overflows, traps:
 
 ```
-trap at line 4: out of memory making 'arr[n, mut int]()'
+trap at line 4: out of memory making 'arr[n, mut i64]()'
 ```
 
 **Length** is `xs.len()`, an `i64u`, from the `Sized` protocol, which every array implements.
@@ -817,7 +817,7 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 ```
 
 - Assigning to a moved binding makes it hold a value again, and assigning to one that still holds a value frees that value first.
-- A handle made and never bound, like `arr[n, int]().len()` or the argument in `total(arr[n, int]())`, is freed at the end of its statement.
+- A handle made and never bound, like `arr[n, i64]().len()` or the argument in `total(arr[n, i64]())`, is freed at the end of its statement.
 - **Elements:** moving out of an element, `let p <- ps[0];`, is an error, since it would leave a hole the array frees. `take(ps[0])` does it (3.11).
 - **Top-level bindings** can't be moved, since any function can use them at any time: `cherimoya requires 'table' to be owned by a function to move it, please use it in place, since every function can use it`.
 - **Binders** borrow the subject they match, like an input, so moving one is `cherimoya requires 'b' to be owned to move it, please move what it matched instead`.
@@ -828,7 +828,7 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 
 **An input borrows.** `total(xs)` lends `xs` for the call, so the caller still owns and frees it, and the callee works on it in place: it can read it, write its elements when they're `mut`, and pass it on to another call. It can't keep it, so moving, rebinding, or yielding it is an error: `cherimoya requires 'xs' to be owned to move it, please declare it 'unscoped' to take it over`. A borrowed input follows the peek rules (4.7).
 
-**An `unscoped` input takes ownership.** `(xs :: unscoped arr[mut int])` owns what it's given, so a call moves the caller's argument in, without saying so, the way a binding moves, and the caller can't use it until it's assigned again. The callee must discharge it (4.1), and binding it is one way, so `let given <- xs;` makes the callee's own binding the owner, which frees it at the end of its scope. One moved in only some arms of a match is an error on the others, since freeing it there would be letting it go. That is how a function hands an array back changed: `xs <- grow(xs);`.
+**An `unscoped` input takes ownership.** `(xs :: unscoped arr[mut i64])` owns what it's given, so a call moves the caller's argument in, without saying so, the way a binding moves, and the caller can't use it until it's assigned again. The callee must discharge it (4.1), and binding it is one way, so `let given <- xs;` makes the callee's own binding the owner, which frees it at the end of its scope. One moved in only some arms of a match is an error on the others, since freeing it there would be letting it go. That is how a function hands an array back changed: `xs <- grow(xs);`.
 
 **Outputs move out.** A function can yield a handle it owns, one it made or took over, and the caller owns it from then on.
 
@@ -838,7 +838,7 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 - **Paths.** A view remembers exactly what it views: the binding at its base and every index and pointer after it, `grid[2][0]` or `p[]`. Two paths overlap when one runs into the other, an index known when the program compiles tells elements apart, and one known only at run time might be any element, until Z3 can prove two indices differ.
 - **Only memory going away matters.** Any number of views can read and write the same place, so aliasing writes are allowed. While a view is live, from where it's made to its last use, nothing it points into can be freed or moved: its root can't be moved, nothing its path runs through can be replaced, and nothing past where it points can be written over where what's written owns memory, including by an input that could do any of those. A view of a place itself survives that place being replaced, since it points at the place, which holds the new value. Each conflict is an error where it happens: `cherimoya requires 'grid' to stay where it is while 'e' views it, please use 'e' for the last time before this`.
 - **Return elision:** a function may yield a view, alone or inside a type such as `Maybe[peek T]` or `[peek A, peek B]`, when every view in it is of one of its inputs that are views. There are no lifetime annotations. At the call site, the result views every argument passed to an input that's a view, and a view of a value that isn't a place, which is gone once its statement ends, is an error.
-- **Inputs.** An input of an owning type is a view without saying so, and `peek` makes any input one, so `(n :: peek mut int)` writes its caller's `int`.
+- **Inputs.** An input of an owning type is a view without saying so, and `peek` makes any input one, so `(n :: peek mut i64)` writes its caller's `i64`.
 - **Peek-like types:** a type with a peek field is itself peek-like, and so are packs containing views or addresses and closures with implicit captures. Values of peek-like types follow the same rules, so a record holding a view lives in bindings and inputs, is yielded only when its views are of the function's inputs, and is never put on the heap or inside a type that isn't peek-like.
 - **Views are second-class.** Nothing but a peek-like type holds a view, so a view never needs a name for how long it lives, and cherimoya never has lifetime annotations. Data that points at other data, like a graph, holds indices into what owns it.
 - **Only in functions.** A top-level binding lives as long as the program, while any function can free what it would view, so a view or an address is only made in a function: `cherimoya requires 'v' to be in a function to be a view, please view it where it's used, since a top-level binding lives as long as the program`.
@@ -897,25 +897,25 @@ Every type definition has the form `type Name[generics] <- RHS;`:
 | Form | Example | Meaning |
 |---|---|---|
 | newtype | `type NodeId <- i64u;` | a distinct type, explicit conversion both ways, not inheriting the underlying type's protocol implementations |
-| refinement | `type Percent <- int {p : 0 <= p <= 100};` | a subtype that substitutes into its base. Values flow in when the predicate is proven, or are checked per tier. Inherits protocol implementations |
+| refinement | `type Percent <- i64 {p : 0 <= p <= 100};` | a subtype that substitutes into its base. Values flow in when the predicate is proven, or are checked per tier. Inherits protocol implementations |
 | product | `type Point <- [x :: f64, y :: f64];` | a newtype over a record, optionally with an invariant `[...] {p : ...};` |
 | sum | `type Shape <- Circle[f64] \| Rect[f64, f64];` | tagged, two or more alternatives |
 | enum | `type Dir <- N \| E \| S \| W;` | a payload-free sum, iterable over its variants |
-| protocol | `type Ord[T] <- [let (a :: peek T, b :: peek T) -> cmp -> (r :: int)];` | a pack of signatures, separated by commas, recognized by the leading `let` |
+| protocol | `type Ord[T] <- [let (a :: peek T, b :: peek T) -> cmp -> (r :: i64)];` | a pack of signatures, separated by commas, recognized by the leading `let` |
 | generic | `type Maybe[T] <- Some[T] \| None;` | |
 
-A single alternative is never a sum, so `type Wrapper <- Foo[int];` is a newtype of `Foo[int]`. Type aliases and unsafe unions don't exist.
+A single alternative is never a sum, so `type Wrapper <- Foo[i64];` is a newtype of `Foo[i64]`. Type aliases and unsafe unions don't exist.
 
 ### 5.2 Refinements
 
 - **In type definitions,** the binder is named explicitly: `{p : 0 <= p <= 100}`.
-- **On inputs, outputs, and bindings,** the predicate uses the binding's own name: `a :: int {a >= 0}`.
+- **On inputs, outputs, and bindings,** the predicate uses the binding's own name: `a :: i64 {a >= 0}`.
 - **Input refinements are preconditions,** and output refinements are postconditions. Outputs may mention inputs, sibling outputs, and `old p`:
 
   ```
-  let (a :: int {a >= 0}, b :: int {b > 0})
+  let (a :: i64 {a >= 0}, b :: i64 {b > 0})
       -> divmod
-      -> (q :: int, r :: int {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }
+      -> (q :: i64, r :: i64 {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }
   ```
 - **Entry values:** inside an output refinement, `old p` means input `p` as it was on entry: `{nodeCount(g) = nodeCount(old g)}`.
 - **Pure functions only.** Functions called inside refinements must be pure and terminating. Purity is inferred.
@@ -928,7 +928,7 @@ A single alternative is never a sum, so `type Wrapper <- Foo[int];` is a newtype
 
 A protocol is a set of operations that any number of types can each provide.
 
-- **Implementer parameter:** a protocol's first type parameter is the implementer. A bound fills it in implicitly: `T :: Ord` means `Ord[T]`, and `L :: Iterable[peek int]` means `Iterable[L, peek int]`.
+- **Implementer parameter:** a protocol's first type parameter is the implementer. A bound fills it in implicitly: `T :: Ord` means `Ord[T]`, and `L :: Iterable[peek i64]` means `Iterable[L, peek i64]`.
 - **Satisfaction is structural:** `T` follows `P` if functions matching every signature in `P` are visible. There's no declaration and no `impl` block.
 - **Methods:** each signature whose first input is the implementer is a method of every type that follows the protocol, called as `x.m()` or `m(x)` (2.2).
 - **Small protocols:** each protocol is one capability. A call on a known type dispatches statically, so many small protocols cost nothing.
@@ -941,12 +941,12 @@ A protocol is a set of operations that any number of types can each provide.
 
 - **Which bounds count:** only bounds declared on a type itself. `type Map[K :: Ord, V]` records a witness for `Ord[K]`, and `type List[T]` records none. Function-level bounds never split types.
 - **Resolution:** the witness is resolved where the type is instantiated, against the implementations visible there.
-- **Identity:** the instantiation key is the head, the arguments, and the witness for each type-level bound. `Map[Key, int]` built with module A's `cmp` and with module B's `cmp` are different types with different mangled names.
+- **Identity:** the instantiation key is the head, the arguments, and the witness for each type-level bound. `Map[Key, i64]` built with module A's `cmp` and with module B's `cmp` are different types with different mangled names.
 - **Witnesses flow from arguments into bounds.** A generic function receiving a `Map[K, V]` satisfies its own `K :: Ord` with the witness that argument carries. A bound is resolved fresh only when no argument carries a witness for it, and two arguments carrying different witnesses for the same bound are an error.
 - **Diagnostics** show witnesses only when they are the difference, with notes at both implementations and both instantiation sites:
 
   ```
-  cherimoya expected Map[Key, int] with Ord[Key] from module desc, got Map[Key, int] with Ord[Key] from module asc instead
+  cherimoya expected Map[Key, i64] with Ord[Key] from module desc, got Map[Key, i64] with Ord[Key] from module asc instead
   ```
 
 **Operator overloading:** the operator goes in the name slot of a definition, and arity tells unary from binary:
@@ -989,12 +989,12 @@ type List[T, A :: Allocator <- Global] <- [...];
 - **Bounds** use `::`. Intersection bounds use `&` and are compile-time only.
 - **Defaults** use `<-`.
 - **Parameters** may be types or comptime values. A lone name in a generic argument is a type when it names one. A literal or an expression like `N * 2` is a value.
-- **Explicit instantiation:** `alloc[T](...)`, `List[int]`.
+- **Explicit instantiation:** `alloc[T](...)`, `List[i64]`.
 - **Monomorphization:** every concrete use generates its own copy, one per combination of arguments and type-level witnesses.
 
 ### 5.5 Integers
 
-An integer type is three facts, spelled in its name: width (8 to 128), signed or unsigned (`u`), and trapping or wrapping (`w`). `int` is `i64` and prints as `int`.
+An integer type is three facts, spelled in its name: width (8 to 128), signed or unsigned (`u`), and trapping or wrapping (`w`). An integer literal nothing decides is an `i64`. `Int`, `Signed`, and `Unsigned` will be the protocols any integer, signed one, or unsigned one satisfies, so `(n :: Int)` takes every width, compiled once for each it's called with (5.3).
 
 - **Integers of different types never mix.** `x + y` with an `i8` and an `i16` is `cherimoya requires both sides of '+' to have the same type, please convert one of them`, with notes on each side's type. Conversions are explicit.
 - **Operators:** arithmetic and comparisons take any number, and bitwise operators take any integer. Prefix `-` takes a signed or wrapping integer. Negating a trapping unsigned value is a compile error that suggests the signed or wrapping type.
@@ -1005,7 +1005,7 @@ An integer type is three facts, spelled in its name: width (8 to 128), signed or
 
   > Open: whether a trapping left shift traps when it shifts set bits out of the top.
 
-**Literals** take the type their context expects, and are `int` otherwise. The expected type flows from a binding's annotation, an assignment's place, an input, a function's output, the other side of an operator (whichever side the literal is on, with a chain taking its first typed operand's), a match's subject, and an annotation. A literal that doesn't fit is a compile error, for wrapping types too: `cherimoya requires 300 to fit in 'i8', please use a wider type or convert it explicitly`. A negated literal is checked whole, so `-128` fits in an `i8`. Literals are read with 128 bits of headroom.
+**Literals** take the type their context expects, and are `i64` otherwise. The expected type flows from a binding's annotation, an assignment's place, an input, a function's output, the other side of an operator (whichever side the literal is on, with a chain taking its first typed operand's), a match's subject, and an annotation. A literal that doesn't fit is a compile error, for wrapping types too: `cherimoya requires 300 to fit in 'i8', please use a wider type or convert it explicitly`. A negated literal is checked whole, so `-128` fits in an `i8`. Literals are read with 128 bits of headroom.
 
 > Open: whether a literal takes its type from a scope it's yielded to, as in `let x :: i8 <- { 5 -| };`.
 
@@ -1013,7 +1013,7 @@ An integer type is three facts, spelled in its name: width (8 to 128), signed or
 
 ### 5.6 Floats
 
-A float type is an encoding and whether it's NaN-free. The plain name is NaN-free and an `n` makes it NaN-carrying. `float` is `f64` and prints as `float`.
+A float type is an encoding and whether it's NaN-free. The plain name is NaN-free and an `n` makes it NaN-carrying. `f64` is `f64` and prints as `f64`.
 
 | Types | Encoding | Notes |
 |---|---|---|
@@ -1026,11 +1026,11 @@ A float type is an encoding and whether it's NaN-free. The plain name is NaN-fre
 `f8e4m3n` is never shortened to `f8n`, which would hide its encoding. AMD's FNUZ FP8 variants are not supported. Saturating FP8 conversion is a stdlib intrinsic.
 
 - **Floats of different types never mix,** and a NaN-free float and its NaN-carrying twin are different types. Arithmetic and comparisons take any float, and bitwise operators take none.
-- **NaN-free floats** trap on any operation that would make a NaN (0/0, inf - inf, 0 * inf, square root of a negative): `trap at line 2: 'x / x' made a NaN, which float can't hold`. Infinities are numbers, so `1.0 / 0.0` is +inf. The check is one `fcmp uno` plus a never-taken branch, elided where Z3 proves it can't fire and absent in the unsafe tier. NaN-free floats get no fast-math flags, so the checks survive optimization. Negation flips the sign bit and isn't checked.
+- **NaN-free floats** trap on any operation that would make a NaN (0/0, inf - inf, 0 * inf, square root of a negative): `trap at line 2: 'x / x' made a NaN, which f64 can't hold`. Infinities are numbers, so `1.0 / 0.0` is +inf. The check is one `fcmp uno` plus a never-taken branch, elided where Z3 proves it can't fire and absent in the unsafe tier. NaN-free floats get no fast-math flags, so the checks survive optimization. Negation flips the sign bit and isn't checked.
 - **NaN-carrying floats** use IEEE arithmetic, and their deep equality and orderings use the total order: every NaN sits below every number (including -inf), all NaNs are equal, and `-0.0 == +0.0`. `a < b` is "a is NaN and b isn't, or a is less", `a <= b` is "a is NaN, or b isn't and a is at most b", and `a == b` is "both are NaN, or they're equal". Where Z3 proves an operand non-NaN, the comparison is a plain `fcmp`.
 - **Shallow equality** compares bits for every float.
 
-**Literals** take the expected float type, and are `float` otherwise. A value past the type's largest finite value is an error: `cherimoya requires 65536.0 to fit in 'f16', please use a wider type`. An integer literal stands for a float when the float holds it exactly: `cherimoya requires 2049 to be exact in 'f16', please write it as a float literal or use a wider type`. When the two sides of an operator are literals of different kinds, the float side decides, so `1 + 2.5` is a `float`. Constants are built in their type's own encoding, rounding to nearest even.
+**Literals** take the expected float type, and are `f64` otherwise. A value past the type's largest finite value is an error: `cherimoya requires 65536.0 to fit in 'f16', please use a wider type`. An integer literal stands for a float when the float holds it exactly: `cherimoya requires 2049 to be exact in 'f16', please write it as a float literal or use a wider type`. When the two sides of an operator are literals of different kinds, the float side decides, so `1 + 2.5` is an `f64`. Constants are built in their type's own encoding, rounding to nearest even.
 
 **Conversions:**
 
@@ -1038,7 +1038,7 @@ A float type is an encoding and whether it's NaN-free. The plain name is NaN-fre
 |---|---|
 | integer → float | round to nearest even, past the range to infinity. Never fails |
 | float → integer | truncate toward zero. A trapping target traps on NaN or out of range, and a wrapping target saturates, with NaN becoming 0, so `i8w(1000.0)` is 127 |
-| float → float | round to nearest even. NaN-carrying into NaN-free traps on NaN: `'f64(x / x)' is a NaN, which float can't hold`. NaN-free into NaN-carrying is free |
+| float → float | round to nearest even. NaN-carrying into NaN-free traps on NaN: `'f64(x / x)' is a NaN, which f64 can't hold`. NaN-free into NaN-carrying is free |
 
 **FP8** values are stored as bytes, widened to `f32` for arithmetic and comparison, and narrowed back with round-to-nearest-even, which rounds exactly as FP8 arithmetic would. Narrowing takes a double, so a conversion from `f64` rounds once. Shallow equality compares the bytes, and negation flips the top bit.
 
@@ -1046,29 +1046,29 @@ A float type is an encoding and whether it's NaN-free. The plain name is NaN-fre
 
 | Type | Holds | Size |
 |---|---|---|
-| `char` | one ASCII character, 0 to 7F | 1 byte |
+| `ascii` | one ASCII character, 0 to 7F | 1 byte |
 | `rune` | one Unicode scalar value: 0 to 10FFFF, minus the surrogates D800 to DFFF | 4 bytes |
 
-A `char` is always a whole character: a byte above 7F is part of a longer UTF-8 sequence, so it's never a `char`. A `char` and a `rune` never mix without a conversion.
+An `ascii` is always a whole character: a byte above 7F is part of a longer UTF-8 sequence, so it's never an `ascii`. An `ascii` and a `rune` never mix without a conversion.
 
-- **Literals** adapt: a rune where a rune is expected, a char where a char is expected, and with no context a char unless the value isn't ASCII, then a rune. So `'a'` is a char and `'é'` a rune. A non-ASCII literal in a char context is `cherimoya requires 'é' to fit in 'char', which is ASCII, please use a 'rune'`. A literal holds exactly one character, so `''` and `'ab'` are errors.
+- **Literals** adapt: a rune where a rune is expected, an `ascii` where an `ascii` is expected, and with no context an `ascii` unless the value isn't ASCII, then a rune. So `'a'` is an `ascii` and `'é'` a rune. A non-ASCII literal where an `ascii` is expected is `cherimoya requires 'é' to fit in 'ascii', which is ASCII, please use a 'rune'`. A literal holds exactly one character, so `''` and `'ab'` are errors.
 - **Comparisons:** `= != < <= > >=`, by code point, and `==` and `!==` agree with `=` and `!=`.
-- **No arithmetic.** Stepping is a conversion: `char(int('a') + 1)`.
-- **Conversions:** to and from any integer, and between `char` and `rune`, never to or from a float or a bool. A character converts as the unsigned integer holding its code point (`i8u` for a char, `i32u` for a rune), and a conversion into a character always checks, even from a wrapping integer: a char traps above 7F, and a rune traps above 10FFFF or on a surrogate: `trap at line 4: 'char(n)' doesn't fit in char`.
+- **No arithmetic.** Stepping is a conversion: `ascii(i64('a') + 1)`.
+- **Conversions:** to and from any integer, and between `ascii` and `rune`, never to or from a float or a bool. A character converts as the unsigned integer holding its code point (`i8u` for an `ascii`, `i32u` for a rune), and a conversion into a character always checks, even from a wrapping integer: an `ascii` traps above 7F, and a rune traps above 10FFFF or on a surrogate: `trap at line 4: 'ascii(n)' doesn't fit in ascii`.
 
 ### 5.8 Strings
 
-A string is an array of characters, of one of three kinds: `arr[char]`, ASCII, a byte each, `arr[i8u]`, UTF-8 bytes, which files, terminals, and C use, and `arr[rune]`, a whole character each. A literal is the kind its context wants, and otherwise chars when it's all ASCII and UTF-8 bytes when it isn't, and like any constant fixed array, an immutable one lives in read-only data. A string of chars widens into a string of bytes wherever bytes are wanted, without being written, since it already is one, except into something that could write bytes that aren't ASCII. Every other change of kind makes a new array, so it's written: `arr[rune](s)` decodes, trapping on bytes that aren't valid UTF-8, `arr[i8u](s)` encodes, and `arr[char](s)` traps on a character past ASCII. String literals hold the same escapes as character literals and are checked the same way, so `\xHH` is at most `7F` and every literal is valid UTF-8. A string matches a literal pattern of the same bytes, whatever its length (3.6). The stdlib provides `string` (text with string functions) and `cstring` (null-terminated, for C interop).
+A string is an array of characters, of one of three kinds: `arr[ascii]`, ASCII, a byte each, `arr[i8u]`, UTF-8 bytes, which files, terminals, and C use, and `arr[rune]`, a whole character each. A literal is the kind its context wants, and otherwise chars when it's all ASCII and UTF-8 bytes when it isn't, and like any constant fixed array, an immutable one lives in read-only data. A string of chars widens into a string of bytes wherever bytes are wanted, without being written, since it already is one, except into something that could write bytes that aren't ASCII. Every other change of kind makes a new array, so it's written: `arr[rune](s)` decodes, trapping on bytes that aren't valid UTF-8, `arr[i8u](s)` encodes, and `arr[ascii](s)` traps on a character past ASCII. String literals hold the same escapes as character literals and are checked the same way, so `\xHH` is at most `7F` and every literal is valid UTF-8. A string matches a literal pattern of the same bytes, whatever its length (3.6). The stdlib provides `string` (text with string functions) and `cstring` (null-terminated, for C interop).
 
 > Open: how `string` and `cstring` are defined.
 
 > Open: how strings concatenate. `+` on arrays is elementwise in stdcheri (8), which would make `"Fizz" + "Buzz"` elementwise addition rather than concatenation, and the concatenation operator's spelling is chosen with array math.
 
-### 5.9 `boolf`
+### 5.9 `fool` and `tool`
 
-A `boolf` is a fuzzy truth value from 0 to 1 in 256 even steps, held in one byte, where the byte k stands for k / 255.
+A `fool` is a fuzzy truth value from 0 to 1 in 256 even steps, held in one byte, where the byte k stands for k / 255.
 
-- **Literals:** a number literal from 0 to 1, and `true` and `false` (1 and 0), become a `boolf` where one is expected, rounding to the nearest step, halves going up, so `0.7` is 179/255. Anything outside 0 to 1 is `cherimoya requires 1.5 to be from 0 to 1 to be a 'boolf', please use a value in that range`. Logical operators pass their expected type into their operands, so `let x :: boolf <- 0.2 && 0.9;` makes both literals `boolf`s.
+- **Literals:** a number literal from 0 to 1, and `true` and `false` (1 and 0), become a `fool` where one is expected, rounding to the nearest step, halves going up, so `0.7` is 179/255. Anything outside 0 to 1 is `cherimoya requires 1.5 to be from 0 to 1 to be a 'fool', please use a value in that range`. Logical operators pass their expected type into their operands, so `let x :: fool <- 0.2 && 0.9;` makes both literals `fool`s.
 
 | Operator | Means |
 |---|---|
@@ -1078,15 +1078,23 @@ A `boolf` is a fuzzy truth value from 0 to 1 in 256 even steps, held in one byte
 | `a ^^ b` | `max(min(a, !b), min(!a, b))`, how much exactly one side holds |
 | `a * b` | the product, rounded to the nearest step, `(a·b + 127) / 255` |
 
-- `&&` and `||` short-circuit at 0 and 1, the way they do on bools. `*` is the only arithmetic a `boolf` takes, since `+` and `-` can leave 0 to 1.
+- `&&` and `||` short-circuit at 0 and 1, the way they do on bools. `*` is the only arithmetic a `fool` takes, since `+` and `-` can leave 0 to 1.
 - **Comparisons** work like numbers' and give a `bool`.
-- **Compounds:** `&&<-`, `||<-`, and `^^<-`, on bools and `boolf`s alike.
-- **Conversions:** to and from any float (`boolf(t)` rounds to the nearest step and traps on a value outside 0 to 1 or NaN: `trap at line 4: 'boolf(t)' doesn't fit in boolf`), to and from the raw byte with `i8u` and `i8uw` (never trapping), and from a `bool` with `boolf(b)`.
-- **The cutoff.** A `boolf` never becomes a `bool` by a conversion and is never a condition. Turning 0.7 into a yes or a no is a choice, so the program writes it: `x > 0.5`, or whatever cutoff it means. A `boolf` can still be a match subject, with literal patterns and a required catch-all.
+- **Compounds:** `&&<-`, `||<-`, and `^^<-`, on bools and `fool`s alike.
+- **Conversions:** to and from any float (`fool(t)` rounds to the nearest step and traps on a value outside 0 to 1 or NaN: `trap at line 4: 'fool(t)' doesn't fit in fool`), to and from the raw byte with `i8u` and `i8uw` (never trapping), and from a `bool` with `fool(b)`.
+- **The cutoff.** A `fool` never becomes a `bool` by a conversion and is never a condition. Turning 0.7 into a yes or a no is a choice, so the program writes it: `x > 0.5`, or whatever cutoff it means. A `fool` can still be a match subject, with literal patterns and a required catch-all.
+
+A `tool` is `true`, `false`, or `indet`, a truth value that can say a question isn't decided, like a solver that ran out of time, held in one byte and ordered `false < indet < true`.
+
+- **Literals:** `true` and `false` become a `tool` where one is expected, and `indet` is always one.
+- **Operators** are Kleene's: `&&` is the minimum and `||` the maximum, so `indet && false` is `false` and `indet && true` is `indet`, `!` swaps `true` and `false` and keeps `indet`, and `^^` is `indet` when either side is. `&&` and `||` short-circuit at `false` and `true`.
+- **Comparisons** use the order and give a `bool`.
+- **Conversions:** `tool(b)` from a `bool`, `tool(f)` from a `fool`, which is `false` at 0, `true` at 1, and `indet` anywhere between, `fool(t)`, where `indet` is 128/255, and `bool(t)`, which traps on `indet`: `trap at line 4: 't' is indet, which a bool can't hold`.
+- **Never a condition.** A condition takes a `bool`, so a `tool` is matched, which makes the program decide what `indet` does: `cherimoya requires a condition to be a bool, please match the tool to decide what 'indet' does`. A match on a `tool` covers it with all three values.
 
 ### 5.10 Units
 
-Units are distinct subtypes of number types: `ms` of `float`, `radian` of `float`. Values of different units don't mix by accident, and stdcheri carries the ISO and SI conversions, so the compiler converts between units, and to SI, automatically.
+Units are distinct subtypes of number types: `ms` of `f64`, `radian` of `f64`. Values of different units don't mix by accident, and stdcheri carries the ISO and SI conversions, so the compiler converts between units, and to SI, automatically.
 
 > Open: how a unit is declared (a refinement, a newtype, or a new form) and how its conversions are stated in stdcheri.
 
@@ -1101,7 +1109,7 @@ let [generics] (inputs) -> name -> (outputs) wit {obligations} { body }
 ```
 
 - **Inputs** are `(name :: Type {refinement} <- default, ...)`, or `()` for none. Every input has a type.
-- **Outputs** are named, `(name :: Type {refinement}, ...)`, or `()` for void. The names exist for contracts and documentation, and values are produced by yields. One output gives the function that output's type. A function's type is written `(int, int) : bool`.
+- **Outputs** are named, `(name :: Type {refinement}, ...)`, or `()` for void. The names exist for contracts and documentation, and values are produced by yields. One output gives the function that output's type. A function's type is written `(i64, i64) : bool`.
 - **Multiple outputs** are yielded as a pack: `[q, r] -|`.
 - **Qualifiers on output types** decide placement for what flows into them: `(e :: Maybe[unscoped ptr[Expr]])`.
 - **The name slot** holds an identifier or any overloadable operator (5.3).
@@ -1109,13 +1117,13 @@ let [generics] (inputs) -> name -> (outputs) wit {obligations} { body }
 - **The body** is the function's own scope. Its final yield is the result, and early exits are `-| name`.
 - **Protocol members** have neither a body nor `;`, and **externs** have `;` instead of a body.
 
-**Defaults.** An input's default comes after its type, `(lo :: int <- 0)`, and an input with one can be left out of a call wherever it is in the signature. Leaving out one that isn't last means naming the ones after it: with `(lo :: int <- 0, x :: int)`, `f(x <- 5)` uses `lo`'s default. A default runs when the call leaves its input out, sees the inputs before it (`(a :: int, b :: int <- a * 2)`), and sees nothing a yield could target. It compiles to a function of its own, so a default that calls its own function is ordinary recursion. A default on an output is `cherimoya requires defaults to be on a function's inputs, please remove '<- 1'`.
+**Defaults.** An input's default comes after its type, `(lo :: i64 <- 0)`, and an input with one can be left out of a call wherever it is in the signature. Leaving out one that isn't last means naming the ones after it: with `(lo :: i64 <- 0, x :: i64)`, `f(x <- 5)` uses `lo`'s default. A default runs when the call leaves its input out, sees the inputs before it (`(a :: i64, b :: i64 <- a * 2)`), and sees nothing a yield could target. It compiles to a function of its own, so a default that calls its own function is ordinary recursion. A default on an output is `cherimoya requires defaults to be on a function's inputs, please remove '<- 1'`.
 
 ### 6.2 Inputs and the body
 
 - Inputs are declared in the function's own scope, each refinement checked right after its input. Outputs get an inner scope that only output refinements and `wit` obligations see.
 - Ownership of inputs and outputs is in 4.6.
-- A `mut` input can be assigned in the body: `n :: mut int`.
+- A `mut` input can be assigned in the body: `n :: mut i64`.
 
 ### 6.3 Order and nesting
 
@@ -1133,10 +1141,10 @@ Functions defined inside bodies follow the same passes within their block and ca
 A `.moya` file is checked as a module, or as a program when it's built. A program defines its entry at the top of the file:
 
 ```
-let () -> start -> (code :: int) { 0 -| }
+let () -> start -> (code :: i64) { 0 -| }
 ```
 
-Its result is the exit code. It's called `start` so it never shares a name with the C `main` the runtime defines. A program without one is `cherimoya requires a program to have a 'start' function, please add 'let () -> start -> (code :: int) { 0 -| }'`, with a fix. A `start` nested in a body or block doesn't count.
+Its result is the exit code. It's called `start` so it never shares a name with the C `main` the runtime defines. A program without one is `cherimoya requires a program to have a 'start' function, please add 'let () -> start -> (code :: i64) { 0 -| }'`, with a fix. A `start` nested in a body or block doesn't count.
 
 Bindings at the top of a file are globals. Everything at the top that isn't a function runs once, in order, before `start`, and top-level handles are freed after it. An immutable top-level binding whose initializer folds to a constant needs no code at run time.
 
@@ -1250,7 +1258,7 @@ Tests go in `.toya` files, so they never ship in a program. A `.toya` file holds
 A test is a function marked `@test`:
 
 ```
-@test(traps <- "overflowed int", timeout <- 5)
+@test(traps <- "overflowed i64", timeout <- 5)
 let () -> overflows -> () {
     _ <- square(4294967296);
 }
@@ -1309,7 +1317,7 @@ cherimoya requires both sides of '+' to have the same type, please convert one o
 note at line 1:
 let x <- 1 + 2.5;
          ^
-this side is 'int'
+this side is 'i64'
 ```
 
 **Recovery.** Every stage keeps going after an error, so one run reports every independent mistake, and one mistake is one diagnostic: the error type poisons silently, recovery never consumes `;`, `)`, `]`, or `}`, and a failed binding is still declared.
@@ -1345,7 +1353,7 @@ this side is 'int'
 | `-g` | every function by its source name, the line of every instruction, every binding and input with its type, and every scope |
 | `-gline-tables-only` | function names and lines, for breakpoints and backtraces |
 
-Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `boolf` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[int] of 3 = {1, 2, 3}`, and show ranges the way they're written, with their real last element, `range[int] = [0, 2, ..., 8]`.
+Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `fool` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[i64] of 3 = {1, 2, 3}`, and show ranges the way they're written, with their real last element, `range[i64] = [0, 2, ..., 8]`.
 
 ### 14.3 Editors
 
@@ -1356,14 +1364,14 @@ The language server gives diagnostics with notes and quick fixes, semantic highl
 ## 15. Reference examples
 
 ```
-type Percent <- int {p : 0 <= p <= 100};
+type Percent <- i64 {p : 0 <= p <= 100};
 type Shape   <- Circle[f64] | Rect[f64, f64];
 type Vec2    <- [x :: f64, y :: f64];
 
 let (a :: Vec2, b :: Vec2) -> + -> (r :: Vec2) { [a.x + b.x, a.y + b.y] -| }
 let (a :: Vec2, b :: Vec2) -> <+> -> (r :: Vec2) { a + b -| }
 
-let (n :: int) -> clamp -> (p :: Percent) {
+let (n :: i64) -> clamp -> (p :: Percent) {
     match (n) {
         [..., <0]     -> { 0 -| }
         [0, ..., 100] -> { n -| }        # Z3 proves 0 <= n <= 100: no cast needed
@@ -1378,14 +1386,14 @@ let (s :: Shape) -> area -> (a :: f64) {
     } -|
 }
 
-let (a :: int {a >= 0}, b :: int {b > 0})
+let (a :: i64 {a >= 0}, b :: i64 {b > 0})
     -> divmod
-    -> (q :: int, r :: int {0 <= r < b && a = q * b + r}) {
+    -> (q :: i64, r :: i64 {0 <= r < b && a = q * b + r}) {
     [a / b, a % b] -|
 }
 
 # counts the pairs of non-negative elements that add up to target, stopping at 1000
-let (xs :: arr[int], target :: int) -> countPairs -> (c :: i64u) {
+let (xs :: arr[i64], target :: i64) -> countPairs -> (c :: i64u) {
     let count :: mut i64u <- 0;
     let n <- xs.len();
     repeat outer (i) <- [0, ..., <n] {
@@ -1399,7 +1407,7 @@ let (xs :: arr[int], target :: int) -> countPairs -> (c :: i64u) {
     count -|
 }
 
-let (x :: bool, y :: bool) -> describe -> (code :: int) {
+let (x :: bool, y :: bool) -> describe -> (code :: i64) {
     match ([x, y]) {
         [true,  true ] -> { 3 -| }
         [true,  false] -> { 2 -| }
@@ -1408,7 +1416,7 @@ let (x :: bool, y :: bool) -> describe -> (code :: int) {
 }
 
 # 1 for multiples of 3, plus 2 for multiples of 5
-let (n :: int) -> fizzBuzzCode -> (c :: int) {
+let (n :: i64) -> fizzBuzzCode -> (c :: i64) {
     match (+) {
         (n % 3 = 0) -> { 1 -| }
         (n % 5 = 0) -> { 2 -| }
@@ -1417,24 +1425,24 @@ let (n :: int) -> fizzBuzzCode -> (c :: int) {
 }
 
 # takes the array over and hands it back with every element doubled
-let (xs :: unscoped arr[mut int]) -> doubled -> (r :: arr[mut int]) {
+let (xs :: unscoped arr[mut i64]) -> doubled -> (r :: arr[mut i64]) {
     repeat (i) <- [0, ..., <xs.len()] { xs[i] *<- 2; }
     xs -|
 }
 
-let (x :: int) -> inc -> (r :: int) { x + 1 -| }
-let (x :: int) -> double -> (r :: int) { x * 2 -| }
-let (x :: int, lo :: int <- 0, hi :: int <- 100) -> bound -> (r :: int) {
+let (x :: i64) -> inc -> (r :: i64) { x + 1 -| }
+let (x :: i64) -> double -> (r :: i64) { x * 2 -| }
+let (x :: i64, lo :: i64 <- 0, hi :: i64 <- 100) -> bound -> (r :: i64) {
     match { (x < lo) -> { lo -| bound } (x > hi) -> { hi -| bound } }
     x -|
 }
 
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     let rate    <- 2;
     let xs      <- [1, 2, 3, 4];
     let ys      <- [10, 20, 30];
     let total   <- (+, 0)[x * x : x <- [1, ..., 10] && x % 2 = 0];
-    let pairs   <- countPairs(arr[int]([3, -1, 4, 1, 5]), 5);
+    let pairs   <- countPairs(arr[i64]([3, -1, 4, 1, 5]), 5);
     let [q, r]  <- divmod(17, 5);
     let v       <- Vec2 <- [x <- 1.0, y <- 2.0] <+> Vec2 <- [3.0, 4.0];
     let folded  <- ((acc, x) -> { acc + x * rate -| }, 0)[[1, 2, 3]];
@@ -1444,7 +1452,7 @@ let () -> start -> (code :: int) {
     let piped   <- 3 |> inc |> double;
     let back    <- double <| inc <| 2 + 3;
     let capped  <- 250 |> bound(hi <- 200);
-    let heap    :: mut <- arr[mut int](3, 7);
+    let heap    :: mut <- arr[mut i64](3, 7);
     heap <- doubled(heap);
     assert (total = 220);
     assert (q = 3 && r = 2);

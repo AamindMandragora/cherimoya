@@ -1,14 +1,14 @@
 # checks calls
 
 # its defaults read the inputs before them
-let (a :: int, b :: int <- a * 2, c :: int <- a + b) -> sum -> (r :: int) { a + b + c -| }
+let (a :: i64, b :: i64 <- a * 2, c :: i64 <- a + b) -> sum -> (r :: i64) { a + b + c -| }
 # its default calls the function itself
-let (n :: int, m :: int <- inc(n, 1)) -> inc -> (r :: int) { n + m -| }
+let (n :: i64, m :: i64 <- inc(n, 1)) -> inc -> (r :: i64) { n + m -| }
 # yields only b, but both its arguments still run
-let (a :: i8, b :: int) -> pick -> (r :: int) { b -| }
+let (a :: i8, b :: i64) -> pick -> (r :: i64) { b -| }
 ## used in calls given as arguments
-let (a :: int, b :: int) -> add -> (r :: int) { a + b -| }
-let (n :: int) -> double -> (r :: int) { n * 2 -| }
+let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| }
+let (n :: i64) -> double -> (r :: i64) { n * 2 -| }
 
 # every default used
 @test

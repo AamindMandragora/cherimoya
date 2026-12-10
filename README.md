@@ -6,7 +6,7 @@ Cherimoya is a compiled systems language for the gap between C++ and Rust, built
 
 ```
 # counts the steps the Collatz sequence takes to reach 1
-let (n :: int {n > 0}) -> steps -> (count :: int) {
+let (n :: i64 {n > 0}) -> steps -> (count :: i64) {
     let x :: mut <- n;
     let taken :: mut <- 0;
     repeat (x != 1) {
@@ -19,7 +19,7 @@ let (n :: int {n > 0}) -> steps -> (count :: int) {
     taken -|
 }
 
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     27 |> steps -|
 }
 ```
@@ -33,7 +33,7 @@ $ cheri run collatz.moya; echo $?
 
 The syntax follows the way data moves:
 
-- **`<-`** flows values backward into whatever receives them: bindings, assignments, construction, a named argument, `f(b <- 2)`, and an input's default, `(b :: int <- 1)`.
+- **`<-`** flows values backward into whatever receives them: bindings, assignments, construction, a named argument, `f(b <- 2)`, and an input's default, `(b :: i64 <- 1)`.
 - **`->`** flows definitions forward: from a function's inputs to its name to its outputs, and from a match pattern to its arm.
 - **`-|`** yields a value out of a scope or a function, where a scope is a block, a `match` or one of its arms, a loop, or a `chunk`. There's no `return`, `break`, or `continue`. A bare `-|` leaves the innermost scope, and `-| name` leaves the scope or function with that name, so every early exit is visible.
 - **`|>` and `<|`** pipe a value into a function, or into a call that gives the rest of the arguments: `x |> clamp(hi <- 10)` is `clamp(x, hi <- 10)`.
@@ -41,7 +41,7 @@ The syntax follows the way data moves:
 Brackets have fixed jobs: `{ }` makes scopes, `[ ]` packs data together, and `( )` is for calls, math, and conditions. There's no `if`: every conditional is a `match`, with a subject or with guards.
 
 ```
-let (n :: int) -> clamp -> (r :: int) {
+let (n :: i64) -> clamp -> (r :: i64) {
     match { (n > 100) -> { 100 -| clamp } }
     match { (n < 0) -> { 0 -| clamp } }
     n -|
@@ -56,15 +56,16 @@ Cherimoya is early. What works today:
 
 - **The whole front end:** the lexer, the parser for the whole grammar, and diagnostics that say what was expected, what the language does instead, or which rule was broken and how to fix it.
 - **Name resolution and type checking**: functions (nested, and in any order), bindings, operators, calls and pipes with named arguments and defaults, blocks, `match`, loops, yields and their labels, mutability, discards, and the entry point, `start`, which a program defines the way C's runtime calls `main`.
-- **Characters**: `char`, one ASCII character, and `rune`, one Unicode scalar value, with escapes like `'\n'`, `'\x41'`, and `'\u{1F600}'`, comparisons, `match`, and conversions to and from integers, plus annotations, `(5 :: i8)`, which give a value a type without converting it.
+- **Characters**: `ascii`, one ASCII character, and `rune`, one Unicode scalar value, with escapes like `'\n'`, `'\x41'`, and `'\u{1F600}'`, comparisons, `match`, and conversions to and from integers, plus annotations, `(5 :: i8)`, which give a value a type without converting it.
 - **Fixed arrays**: `arr[N, T]`, held inline, written as `[1, 2, 3]`, with sizes known when the program compiles, from a literal or a constant like `let N <- 4;`, indexing by unsigned integers that traps past the end, `xs.len()`, the method arrays have as `Sized`, which a pipe reaches as `xs |> .len` or `.len <| xs`, `=` and `==` on whole arrays, and `mut` on the elements, `arr[N, mut T]`, or in front, to replace the whole array.
 - **Arrays on the heap and pointers**: `arr[T]` and `ptr[T]`, made with `arr[n, mut T]()`, `arr[n, mut T](fill)`, `arr[n, mut T](_)`, `arr[T](xs)`, and `ptr[T](v)`, where a length known when the program compiles makes a fixed array instead, indexed and dereferenced, `p[]`, with checks at run time, and owned: each is freed exactly once at the end of its owner's scope, moving one hands it on, using one after it moved is an error, inputs borrow, an `unscoped` input takes it over, and outputs move out, which the test suite checks under valgrind.
 - **Views and modes**: `peek` views any place, a binding, an element, or a pointer's value, reading and writing through it with nothing copied, as a binding, an input, or a function's output, and nothing a live view points into can be freed or moved, checked by dataflow over each function's control-flow graph. `unscoped` bindings and outputs own heap memory that has to be moved on.
 - **Addresses**: `addr x`, an `addr[T]`, which says whether two places are the same memory and orders them, where `=` and `==` on handles compare what they hold, and an address is checked like a view, so it never outlives what it names.
-- **Strings** of three kinds, `arr[char]` (ASCII), `arr[i8u]` (UTF-8 bytes), and `arr[rune]`, where a literal is the kind its context wants, chars widen into bytes without a cast, and `arr[rune](s)`, `arr[i8u](s)`, and `arr[char](s)` convert, trapping on what they can't hold. A fixed array is lent without copying to any input that borrows an `arr[T]`, compared with an array of any length by `=` and `==`, and strings are matched against string patterns.
-- **Fuzzy booleans**: `boolf`, a truth value from 0 to 1 held in a byte, where `&&` is the minimum, `||` the maximum, `*` the product, and `!x` is 1 - x, with conversions to and from floats, its raw byte, and `bool`, and a cutoff like `x > 0.5` to turn one back into a `bool`.
+- **Strings** of three kinds, `arr[ascii]` (ASCII), `arr[i8u]` (UTF-8 bytes), and `arr[rune]`, where a literal is the kind its context wants, ASCII widens into bytes without a cast, and `arr[rune](s)`, `arr[i8u](s)`, and `arr[ascii](s)` convert, trapping on what they can't hold. A fixed array is lent without copying to any input that borrows an `arr[T]`, compared with an array of any length by `=` and `==`, and strings are matched against string patterns.
+- **Fuzzy booleans**: `fool`, a truth value from 0 to 1 held in a byte, where `&&` is the minimum, `||` the maximum, `*` the product, and `!x` is 1 - x, with conversions to and from floats, its raw byte, and `bool`, and a cutoff like `x > 0.5` to turn one back into a `bool`.
+- **Three-valued booleans**: `tool`, `true`, `false`, or `indet`, with Kleene's `&&`, `||`, and `!`, so a program can say a question isn't decided, and has to match one to decide what `indet` does before it's a condition
 - **The numeric model**: every integer from 8 to 128 bits, signed or unsigned, trapping or wrapping, and every float from `f16` to `f128`, including bfloat16, NaN-free or NaN-carrying, and both FP8 encodings, stored as bytes and computed in f32. Literals take the type their context wants, and conversions go between any two numbers.
-- **Code generation through LLVM** for all of that, with optimization, native object files, cross-compilation, and linking with a small runtime. Overflow, division by zero, out-of-range shifts, a NaN made in or converted into a NaN-free float, an `f8` that overflows, a conversion into a trapping integer, a character, or a boolf that doesn't hold the value, and a failed `assert` trap with their line.
+- **Code generation through LLVM** for all of that, with optimization, native object files, cross-compilation, and linking with a small runtime. Overflow, division by zero, out-of-range shifts, a NaN made in or converted into a NaN-free float, an `f8` that overflows, a conversion into a trapping integer, a character, or a fool that doesn't hold the value, and a failed `assert` trap with their line.
 - **Tests** in `.toya` files, run by `cheri test`, each in a process of its own, with tests that expect a trap and timeouts.
 - **Debug info** with `-g`: DWARF, or CodeView on Windows, for gdb and lldb, with source names, every variable and its type, and printers that gdb loads from the binary for the values C's rules would print wrong, like FP8 and `rune`.
 
@@ -124,14 +125,14 @@ Every error and warning has a code, like `error[S001]`, and `cheri guide S001` e
 Tests go in `.toya` files, which hold functions marked `@test`, along with any helpers they share, and `cheri test` runs them: `cheri test math.toya` runs one file's, `cheri test tests/` every `.toya` file's under a directory, and `cheri test math.toya overflow` only the tests whose names hold `overflow`, or with `--exact`, the one named exactly that.
 
 ```
-let (n :: int) -> square -> (r :: int) { n * n -| }
+let (n :: i64) -> square -> (r :: i64) { n * n -| }
 
 @test
 let () -> squares -> () {
     assert (square(-3) = 9);
 }
 
-@test(traps <- "overflowed int", timeout <- 5)
+@test(traps <- "overflowed i64", timeout <- 5)
 let () -> overflows -> () {
     _ <- square(4294967296);
 }
@@ -151,7 +152,7 @@ A `.toya` file stands alone until modules can import, so it holds the code it te
 
 ## Debugging
 
-`cheri build prog.moya -g -O0` builds a program a debugger can see all of: every function by its source name, every binding and input with its type, a nested function as `outer.inner`, and an input's default as `clamp.lo<-`. Immutable bindings show as `const`, a `boolf` prints as its fraction, and the program starts at `start`, which the runtime's C `main` calls. `-g` works at any `-O`, where the optimizer can inline functions and leave some variables `<optimized out>`.
+`cheri build prog.moya -g -O0` builds a program a debugger can see all of: every function by its source name, every binding and input with its type, a nested function as `outer.inner`, and an input's default as `clamp.lo<-`. Immutable bindings show as `const`, a `fool` prints as its fraction, and the program starts at `start`, which the runtime's C `main` calls. `-g` works at any `-O`, where the optimizer can inline functions and leave some variables `<optimized out>`.
 
 ```
 $ gdb ./prog
@@ -237,7 +238,7 @@ The programs in `tests/run/` check what only a whole program can: `start` and it
 # exit: 134
 # trap: trap at line 5: assert (n % 2 = 0);
 # checks that a false assertion traps with its line, which aborts the program
-let (n :: int) -> half -> (r :: int) { ... }
+let (n :: i64) -> half -> (r :: i64) { ... }
 ```
 
 Debug info is tested the same way, through programs in `tests/debug/`, each built with `-g -O0` unless a `# flags:` line says otherwise. Every `# dwarf:` line has to appear in what llvm-dwarfdump shows of the debug info, and the `# gdb:` lines run as one gdb session whose output has to contain every `# expect:` line, which is skipped when gdb isn't installed.
@@ -247,7 +248,7 @@ Debug info is tested the same way, through programs in `tests/debug/`, each buil
 # gdb: run
 # expect: clamp (n=150, lo=0) at
 # checks that a breakpoint on a function stops once its inputs are stored
-let (n :: int, lo :: int <- 0) -> clamp -> (r :: int) { ... }
+let (n :: i64, lo :: i64 <- 0) -> clamp -> (r :: i64) { ... }
 ```
 
 `cheri test` itself is tested on `tests/test/`, whose `.toya` files have every outcome a test can have, and whose run has to print exactly what `expected.out` holds.

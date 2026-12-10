@@ -10660,6 +10660,10 @@
         {
           "type": "STRING",
           "value": "false"
+        },
+        {
+          "type": "STRING",
+          "value": "indet"
         }
       ]
     },
@@ -10837,15 +10841,11 @@
         },
         {
           "type": "STRING",
-          "value": "int"
+          "value": "tool"
         },
         {
           "type": "STRING",
-          "value": "float"
-        },
-        {
-          "type": "STRING",
-          "value": "char"
+          "value": "ascii"
         },
         {
           "type": "STRING",
@@ -10853,7 +10853,7 @@
         },
         {
           "type": "STRING",
-          "value": "boolf"
+          "value": "fool"
         }
       ]
     },
@@ -15031,6 +15031,10 @@
       },
       {
         "type": "STRING",
+        "value": "indet"
+      },
+      {
+        "type": "STRING",
         "value": "i8"
       },
       {
@@ -15175,15 +15179,11 @@
       },
       {
         "type": "STRING",
-        "value": "int"
+        "value": "tool"
       },
       {
         "type": "STRING",
-        "value": "float"
-      },
-      {
-        "type": "STRING",
-        "value": "char"
+        "value": "ascii"
       },
       {
         "type": "STRING",
@@ -15191,7 +15191,7 @@
       },
       {
         "type": "STRING",
-        "value": "boolf"
+        "value": "fool"
       },
       {
         "type": "STRING",

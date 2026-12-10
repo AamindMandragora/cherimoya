@@ -10782,19 +10782,15 @@
     "named": false
   },
   {
+    "type": "ascii",
+    "named": false
+  },
+  {
     "type": "assert",
     "named": false
   },
   {
     "type": "bool",
-    "named": false
-  },
-  {
-    "type": "boolf",
-    "named": false
-  },
-  {
-    "type": "char",
     "named": false
   },
   {
@@ -10885,11 +10881,11 @@
   },
   {
     "type": "float",
-    "named": false
+    "named": true
   },
   {
-    "type": "float",
-    "named": true
+    "type": "fool",
+    "named": false
   },
   {
     "type": "i128",
@@ -10980,7 +10976,7 @@
     "named": false
   },
   {
-    "type": "int",
+    "type": "indet",
     "named": false
   },
   {
@@ -11033,6 +11029,10 @@
   },
   {
     "type": "take",
+    "named": false
+  },
+  {
+    "type": "tool",
     "named": false
   },
   {

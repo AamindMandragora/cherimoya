@@ -47,7 +47,7 @@ class DebugInfo {
         return {static_cast<unsigned>(line + 1), static_cast<unsigned>(offset - lineStarts[line] + 1)};
     }
 
-    // a value's debug type: integers by their sign, fixed arrays as their elements, a range as its fields, handles as pointers, an array on the heap as its address and length, bool and characters as themselves, a boolf as fixed-point with a scale of 1/255, so gdb prints 179 as 0.702, the floats a debugger decodes as floats, and FP8, bfloat16, and f128, which gdb would decode wrong, as their raw bits, which the embedded printers decode, where void and never have none
+    // a value's debug type: integers by their sign, fixed arrays as their elements, a range as its fields, handles as pointers, an array on the heap as its address and length, bool and characters as themselves, a fool as fixed-point with a scale of 1/255, so gdb prints 179 as 0.702, the floats a debugger decodes as floats, and FP8, bfloat16, and f128, which gdb would decode wrong, as their raw bits, which the embedded printers decode, where void and never have none
     llvm::DIType* typeOf(SemaType* type) {
         auto found = types.find(type);
         if (found != types.end()) return found->second;
@@ -118,14 +118,18 @@ class DebugInfo {
                 case PrimitiveKind::Bool:
                     made = builder.createBasicType(name, 8, llvm::dwarf::DW_ATE_boolean);
                     break;
-                case PrimitiveKind::Char:
+                case PrimitiveKind::Ascii:
                     made = builder.createBasicType(name, 8, llvm::dwarf::DW_ATE_unsigned_char);
                     break;
                 case PrimitiveKind::Rune:
                     made = builder.createBasicType(name, 32, llvm::dwarf::DW_ATE_UTF);
                     break;
-                // CodeView has no fixed-point types, so there a boolf is its byte
-                case PrimitiveKind::Boolf:
+                // CodeView has no fixed-point types, so there a fool is its byte
+                // a tool is its byte, which the embedded printers show as false, indet, or true
+                case PrimitiveKind::Tool:
+                    made = builder.createBasicType(name, 8, llvm::dwarf::DW_ATE_unsigned);
+                    break;
+                case PrimitiveKind::Fool:
                     if (options.isCodeView) {
                         made = builder.createBasicType(name, 8, llvm::dwarf::DW_ATE_unsigned);
                     } else {

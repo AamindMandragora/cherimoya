@@ -137,7 +137,7 @@ class Lexer {
             at += decoded.length;
         }
         if (!isString && isValid && count != 1) {
-            engine.printError(codes::charLiteralLength, "cherimoya expected one character in a char literal, got " + (count == 0 ? std::string("none") : std::to_string(count)) + " instead", {start, pos});
+            engine.printError(codes::charLiteralLength, "cherimoya expected one character in a character literal, got " + (count == 0 ? std::string("none") : std::to_string(count)) + " instead", {start, pos});
             isValid = false;
         }
         auto kind = !isValid ? TokenKind::Error : isString ? TokenKind::StringLiteral : TokenKind::CharLiteral;

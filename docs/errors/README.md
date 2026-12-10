@@ -13,11 +13,11 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | Code | Rule |
 |---|---|
 | [L001](L001.md) | A number's digits have to be digits of its base |
-| [L002](L002.md) | A string or char literal has to be closed |
+| [L002](L002.md) | A string or character literal has to be closed |
 | [L003](L003.md) | An escape has to be one of the escapes a literal holds |
 | [L004](L004.md) | A \u{...} escape has to name a Unicode scalar value |
 | [L005](L005.md) | A literal's characters have to be UTF-8 |
-| [L006](L006.md) | A char literal holds exactly one character |
+| [L006](L006.md) | A character literal holds exactly one character |
 | [L007](L007.md) | Every character outside a literal has to start a token |
 | [L008](L008.md) | Touching operators need whitespace when one is a flow token, a pipe, a compound, or an extra operator |
 | [P001](P001.md) | An argument list is written 'f(a, b)' |
@@ -122,18 +122,18 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S038](S038.md) | Only mutable elements can be assigned |
 | [S039](S039.md) | Only a binding can be assigned |
 | [S040](S040.md) | Only a binding declared mut can be assigned |
-| [S041](S041.md) | A boolf literal has to be from 0 to 1 |
+| [S041](S041.md) | A fool literal has to be from 0 to 1 |
 | [S042](S042.md) | An integer literal has to be exact in the float it stands for |
 | [S043](S043.md) | An integer literal has to fit in its type |
 | [S044](S044.md) | A float literal has to fit in its type |
-| [S045](S045.md) | A char literal has to be ASCII |
+| [S045](S045.md) | A character literal has to be ASCII |
 | [S046](S046.md) | A string of chars has to be ASCII |
 | [S047](S047.md) | An operator only takes the types it works on |
 | [S048](S048.md) | Only a signed or wrapping integer can be negated |
 | [S049](S049.md) | Both sides of an operator have the same type |
 | [S050](S050.md) | A conversion's value is unnamed |
 | [S051](S051.md) | A conversion takes one value |
-| [S052](S052.md) | A boolf becomes a bool only by a cutoff |
+| [S052](S052.md) | A fool becomes a bool only by a cutoff |
 | [S053](S053.md) | A conversion is between kinds of values that convert |
 | [S054](S054.md) | An array's length is an integer |
 | [S055](S055.md) | A run-time array length is unsigned |
@@ -169,7 +169,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S085](S085.md) | A handle moved in a loop is assigned again before the iteration ends |
 | [S086](S086.md) | Nothing a live view points into is freed or moved |
 | [S087](S087.md) | An array's length is a method, not a function |
-| [S088](S088.md) | A range's elements are integers, characters, floats, or boolfs |
+| [S088](S088.md) | A range's elements are integers, characters, floats, or fools |
 | [S089](S089.md) | A range's elements have one type |
 | [S090](S090.md) | A range's first two elements differ |
 | [S091](S091.md) | An exclusivity marker agrees with the way a range counts |
@@ -183,6 +183,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S099](S099.md) | A yield that goes on to a loop's next pass has no value |
 | [S100](S100.md) | The last element is xs[xs.len() - 1] |
 | [S101](S101.md) | A slice is never moved |
+| [S102](S102.md) | A type named the way another language names it |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm after ones that match every value never runs |
@@ -225,3 +226,4 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N036](N036.md) | Strided slices aren't supported yet |
 | [N037](N037.md) | Slicing a range isn't supported yet |
 | [N038](N038.md) | Yielding a slice out of a function isn't supported yet |
+| [N039](N039.md) | A protocol for a kind of value isn't supported yet |

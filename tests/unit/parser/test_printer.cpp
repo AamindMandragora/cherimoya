@@ -208,7 +208,7 @@ public:
             case ExprKind::FloatLiteral:
                 return std::string(static_cast<const FloatLiteralExpr&>(e).literal);
             case ExprKind::BoolLiteral:
-                return static_cast<const BoolLiteralExpr&>(e).literal ? "true" : "false";
+                return static_cast<const BoolLiteralExpr&>(e).isIndet ? "indet" : static_cast<const BoolLiteralExpr&>(e).literal ? "true" : "false";
             case ExprKind::StringLiteral:
                 return std::string(static_cast<const StringLiteralExpr&>(e).literal);
             case ExprKind::CharLiteral:
@@ -647,7 +647,7 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
         "{\n"
         "    let count :: mut i64u <- 0;\n"
         "    let [q, r] <- divmod(17, 5);\n"
-        "    let v :: mut arr[16, char] <- _;\n"
+        "    let v :: mut arr[16, ascii] <- _;\n"
         "    let buf :: unscoped <- arr[mut T](n, _);\n"
         "    xs[i] *<- 2;\n"
         "    _ <- write(1, s, s.len());\n"
@@ -693,9 +693,9 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
 // checks closures, folds, comprehensions, and types in value position
 TEST_CASE("Printer: closures, folds, and comprehensions", "[printer]") {
     canonical("let step <- (acc, x) -> { acc + x * rate -| };\n");
-    canonical("let f <- (a :: int, b :: int) -> (r :: int) { a * b -| };\n");
+    canonical("let f <- (a :: i64, b :: i64) -> (r :: i64) { a * b -| };\n");
     canonical("let scale <- [factor] (x) -> { x * factor -| };\n");
-    canonical("let fs <- [(x :: int) -> (r :: int) { x + 1 -| }, g];\n");
+    canonical("let fs <- [(x :: i64) -> (r :: i64) { x + 1 -| }, g];\n");
     canonical("let doubled <- ((acc, x) -> { acc + x * rate -| }, 0)[[1, 2, 3]];\n");
     canonical("let total <- (+, 0)[x * x : x <- [1, ..., 10] && x % 2 = 0];\n");
     canonical(
@@ -713,12 +713,12 @@ TEST_CASE("Printer: closures, folds, and comprehensions", "[printer]") {
 // checks declarations
 TEST_CASE("Printer: declarations", "[printer]") {
     canonical("type NodeId <- i64u;\n");
-    canonical("type Percent <- int {p : 0 <= p <= 100};\n");
+    canonical("type Percent <- i64 {p : 0 <= p <= 100};\n");
     canonical("type Point <- [x :: f64, y :: f64];\n");
     canonical("type Shape <- Circle[f64] | Rect[f64, f64];\n");
     canonical("type Dir <- N | E | S | W;\n");
     canonical("type Maybe[T] <- Some[T] | None;\n");
-    canonical("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: int) ];\n");
+    canonical("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];\n");
     canonical("type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T) ];\n");
     canonical("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= l.data.len() && written(l.data) == [0, ..., <l.count]};\n");
     canonical("type Map[K :: Ord, V] <- [keys :: arr[K], vals :: mut arr[mut V]];\n");
@@ -726,15 +726,15 @@ TEST_CASE("Printer: declarations", "[printer]") {
     canonical("import [Allocator] <- std.mem;\n");
     canonical("@tier(strict);\n");
     canonical("@tier(strict) { x <- 1; }\n");
-    canonical("@extern(\"c\") let (fd :: i32, buf :: peek arr[char], n :: i64u) -> write -> (r :: i64);\n");
+    canonical("@extern(\"c\") let (fd :: i32, buf :: peek arr[ascii], n :: i64u) -> write -> (r :: i64);\n");
     canonical("@global_allocator let heap <- Bump();\n");
-    canonical("let (x :: int) -> inc -> (r :: int) { x + 1 -| }\n");
+    canonical("let (x :: i64) -> inc -> (r :: i64) { x + 1 -| }\n");
     canonical("let [T :: Ord] (a :: T, b :: T) -> max -> (m :: T) { }\n");
     canonical("let [T, A :: Allocator & Default <- Global] () -> list_new -> (l :: List[T, A]) { }\n");
     canonical("let (a :: Vec2) -> - -> (r :: Vec2) { [-a.x, -a.y] -| }\n");
     canonical("let (g :: peek mut Graph) -> grow -> () wit {node_count(g) >= node_count(old g)} { }\n");
     canonical(
-        "let (a :: int {a >= 0}, b :: int {b > 0}) -> divmod -> (q :: int, r :: int {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }\n");
+        "let (a :: i64 {a >= 0}, b :: i64 {b > 0}) -> divmod -> (q :: i64, r :: i64 {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }\n");
     canonical(
         "let (s :: peek Shape) -> area -> (a :: f64) {\n"
         "    let (r :: f64) -> sq -> (o :: f64) { r * r -| }\n"
@@ -748,16 +748,16 @@ TEST_CASE("Printer: declarations", "[printer]") {
 // checks that a reference program survives a round trip, with comments and alignment normalized away
 TEST_CASE("Printer: a reference program round trip", "[printer]") {
     const char* src =
-        "type Percent <- int {p : 0 <= p <= 100};\n"
+        "type Percent <- i64 {p : 0 <= p <= 100};\n"
         "type Shape   <- Circle[f64] | Rect[f64, f64];\n"
-        "let (n :: int) -> clamp -> (p :: Percent) {\n"
+        "let (n :: i64) -> clamp -> (p :: Percent) {\n"
         "    match (n) {\n"
         "        [..., <0]     -> { 0 -| }\n"
         "        [0, ..., 100] -> { n -| }        # Z3 proves 0 <= n <= 100: no cast needed\n"
         "        [>100, ...]   -> { 100 -| }\n"
         "    } -|\n"
         "}\n"
-        "let (xs :: peek arr[int], target :: int) -> count_pairs -> (c :: i64u) {\n"
+        "let (xs :: peek arr[i64], target :: i64) -> count_pairs -> (c :: i64u) {\n"
         "    let count :: mut i64u <- 0;\n"
         "    let n <- xs.len();\n"
         "    repeat outer (i) <- [0, ..., <n] {\n"
@@ -770,7 +770,7 @@ TEST_CASE("Printer: a reference program round trip", "[printer]") {
         "    }\n"
         "    count -|\n"
         "}\n"
-        "let () -> start -> (code :: int) {\n"
+        "let () -> start -> (code :: i64) {\n"
         "    let rate    <- 2;\n"
         "    let v       <- Vec2 <- [x <- 1.0, y <- 2.0] <+> Vec2 <- [3.0, 4.0];\n"
         "    let doubled <- ((acc, x) -> { acc + x * rate -| }, 0)[[1, 2, 3]];\n"

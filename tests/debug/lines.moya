@@ -10,6 +10,6 @@
 # checks what gdb can do with only a line table
 
 # a breakpoint by name still works, though there are no variables
-let (n :: int) -> twice -> (r :: int) { n * 2 -| }
+let (n :: i64) -> twice -> (r :: i64) { n * 2 -| }
 # a backtrace from twice reaches here with its lines
-let () -> start -> (code :: int) { twice(21) - 42 -| }
+let () -> start -> (code :: i64) { twice(21) - 42 -| }

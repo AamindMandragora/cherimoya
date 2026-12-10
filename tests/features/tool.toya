@@ -1,0 +1,82 @@
+# checks tool
+
+# traps when it runs, so a test can tell whether a side was evaluated
+let () -> never -> (t :: tool) { assert (false); indet -| }
+# says what a tool is, by matching every value
+let (t :: tool) -> name -> (r :: i64) {
+    match (t) {
+        false -> { 0 -| }
+        indet -> { 1 -| }
+        true -> { 2 -| }
+    } -|
+}
+# converts a tool to a bool, which traps on indet
+let (t :: tool) -> decide -> (b :: bool) { bool(t) -| }
+
+# && is false when either side is, and indet when neither is but one side is indet
+@test
+let () -> andTable -> () {
+    let u <- indet;
+    assert ((true && u) = indet && (false && u) = false && (u && u) = indet && (u && false) = false);
+}
+
+# || is true when either side is, and indet when neither is but one side is indet
+@test
+let () -> orTable -> () {
+    let u <- indet;
+    assert ((true || u) = true && (false || u) = indet && (u || u) = indet && (u || true) = true);
+}
+
+# ! swaps true and false, and keeps indet
+@test
+let () -> notKeepsIndet -> () {
+    let u <- indet;
+    let t :: tool <- true;
+    assert (!u = indet && !t = false && !!t = true);
+}
+
+# ^^ is indet when either side is
+@test
+let () -> xorTable -> () {
+    let u <- indet;
+    let t :: tool <- true;
+    let f :: tool <- false;
+    assert ((t ^^ f) = true && (t ^^ t) = false && (u ^^ t) = indet && (f ^^ u) = indet);
+}
+
+# && and || skip the right side once the left decides, the way a bool's do
+@test
+let () -> shortCircuits -> () {
+    let f :: tool <- false;
+    let t :: tool <- true;
+    assert ((f && never()) = false && (t || never()) = true);
+}
+
+# false < indet < true
+@test
+let () -> ordered -> () {
+    let u <- indet;
+    assert (false < u && u < true && u <= u && !(u > true));
+}
+
+# a match covers a tool with its three values
+@test
+let () -> matched -> () {
+    assert (name(false) = 0 && name(indet) = 1 && name(true) = 2);
+}
+
+# a bool becomes false or true, a fool's ends become false and true and anything between indet, and indet becomes the step nearest a half
+@test
+let () -> conversions -> () {
+    let a :: fool <- 0.0;
+    let b :: fool <- 0.7;
+    let c :: fool <- 1.0;
+    assert (tool(1 < 2) = true && tool(a) = false && tool(b) = indet && tool(c) = true);
+    assert (i8u(fool(indet)) = 128 && fool(true) = 1.0 && bool(tool(1 < 2)));
+}
+
+# a bool can't hold indet
+@test(traps <- "is indet, which a bool can't hold")
+let () -> indetToBool -> () {
+    _ <- decide(indet);
+}

@@ -5,7 +5,7 @@ let zero :: mut <- 0;
 let ten :: mut <- 10;
 
 # a range of floats passed in, which sema can't tell has no stride
-let (r :: range[float]) -> sum -> (s :: float) {
+let (r :: range[f64]) -> sum -> (s :: f64) {
     let total :: mut <- 0.0;
     repeat (x) <- r { total +<- x; }
     total -|
@@ -63,13 +63,13 @@ let () -> arrays -> () {
     # a mut binder writes the element it views
     repeat (x :: mut) <- xs { x *<- 10; }
     assert (xs = [10, 20, 30, 40]);
-    let heap <- arr[3, mut int](7);
+    let heap <- arr[3, mut i64](7);
     let h :: mut <- 0;
     repeat (x) <- heap { h +<- x; }
     assert (h = 21);
     repeat (x :: mut) <- heap { x <- 1; }
     assert (heap[2] = 1);
-    let empty <- arr[0, int](0);
+    let empty <- arr[0, i64](0);
     let e :: mut <- 0;
     repeat (x) <- empty { e +<- 1; }
     assert (e = 0);
@@ -120,7 +120,7 @@ let () -> leavingAndSkipping -> () {
 let () -> freesEachPass -> () {
     let total :: mut i64u <- 0;
     repeat (i) <- [zero, ..., <ten] {
-        let made <- arr[4, int](i);
+        let made <- arr[4, i64](i);
         match { (i % 3 = 0) -> { -| i } }
         match { (i = 8) -> { -| repeat } }
         total +<- made.len();

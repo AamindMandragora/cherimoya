@@ -120,6 +120,10 @@ class Sema {
     std::unordered_set<const Symbol*> elementBinders;
     // set while a slice's ends are checked, so a signed one is pointed at i64u like an index is
     bool isSliceEnds = false;
+    // how deep resolveType is, the outermost type it's resolving, and what a habit's message rewrites around it, a binding, an input, or a call, when there is one
+    size_t typeDepth = 0;
+    Span outerType{};
+    std::optional<Span> habitSpan;
     // every view of a slice, whose handle lives in the function that made it
     std::unordered_set<const Symbol*> sliceViews;
     // the places each for-each around what's being checked goes over, innermost last, which stay the same until it ends
@@ -137,6 +141,72 @@ class Sema {
     std::unordered_set<const Symbol*> unstridedBindings;
 
     // reports something sema doesn't check yet, and poisons the result
+    // what cherimoya calls a type another language names, what it is, and the protocol that will take any of its kind, if one will
+    struct TypeHabit {
+        std::string fixed;
+        std::string what;
+        std::string protocol;
+    };
+
+    // a type name from another language, or one cherimoya used to have, like int, u8, double, string, or boolf, or nothing for any other name
+    std::optional<TypeHabit> typeHabit(std::string_view name) {
+        const std::string integers = "'Int', for any integer,";
+        const std::string floats = "'Float', for any float,";
+        // an integer by its width and sign, named the way cherimoya names it
+        auto integer = [&](unsigned bits, bool isSigned) {
+            std::string width = std::to_string(bits);
+            return TypeHabit{"i" + width + (isSigned ? "" : "u"), (bits == 8 ? "an " : "a ") + width + "-bit " + (isSigned ? "signed" : "unsigned") + " integer", integers};
+        };
+        if (name == "int" || name == "long" || name == "isize") return integer(64, true);
+        if (name == "short") return integer(16, true);
+        if (name == "byte") return integer(8, false);
+        if (name == "unsigned") return integer(32, false);
+        if (name == "usize" || name == "size_t") return integer(64, false);
+        // Rust's u8 through u128, and C's int8_t through uint64_t
+        for (unsigned bits : {8u, 16u, 32u, 64u, 128u}) {
+            std::string width = std::to_string(bits);
+            if (name == "u" + width || name == "uint" + width + "_t") return integer(bits, false);
+            if (name == "int" + width + "_t") return integer(bits, true);
+        }
+        if (name == "float" || name == "double") return TypeHabit{"f64", "a 64-bit float", floats};
+        if (name == "char") return TypeHabit{"ascii", "an ASCII character", "'Char', for 'ascii' or 'rune',"};
+        if (name == "boolf") return TypeHabit{"fool", "a fuzzy boolean", ""};
+        if (name == "boolean") return TypeHabit{"bool", "a boolean", ""};
+        if (name == "string" || name == "str") return TypeHabit{"arr[i8u]", "a string of UTF-8 bytes", "'arr[ascii]' and 'arr[rune]' are the other kinds, and 'String', for any of them,"};
+        return std::nullopt;
+    }
+
+    // what a protocol for a kind of value will take, and what to write until it does, or nothing for any other name
+    std::optional<std::pair<std::string, std::string>> protocolTakes(std::string_view name) {
+        if (name == "Int") return std::pair<std::string, std::string>{"any integer", "use a type like 'i64'"};
+        if (name == "Float") return std::pair<std::string, std::string>{"any float", "use a type like 'f64'"};
+        if (name == "Char") return std::pair<std::string, std::string>{"'ascii' or 'rune'", "use one of them"};
+        if (name == "String") return std::pair<std::string, std::string>{"any kind of string", "use 'arr[i8u]', 'arr[ascii]', or 'arr[rune]'"};
+        if (name == "Signed") return std::pair<std::string, std::string>{"any signed integer", "use a type like 'i64'"};
+        if (name == "Unsigned") return std::pair<std::string, std::string>{"any unsigned integer", "use a type like 'i64u'"};
+        return std::nullopt;
+    }
+
+    // reports a type named the way another language names it, showing the binding, input, call, or type around it rewritten, with a fix, and gives the type it meant, so nothing after it cascades
+    SemaType* habitType(std::string_view name, const TypeHabit& habit, Span span) {
+        Span around = habitSpan ? *habitSpan : outerType;
+        std::string text = textOf(around);
+        // a long or multi-line binding would bury the name, so the message shows only the name then
+        if (span.start < around.start || span.end > around.end || text.size() > 80 || text.find('\n') != std::string::npos) around = span;
+        std::string shown(textOf(around));
+        shown.replace(span.start - around.start, span.end - span.start, habit.fixed);
+        std::vector<Note> notes;
+        if (!habit.protocol.empty()) notes.push_back({habit.protocol + " comes with protocols (N039)", span});
+        engine.printError(codes::typeHabit, "cherimoya uses '" + habit.fixed + "' for " + habit.what + " instead of '" + std::string(name) + "' as follows: '" + shown + "'", span, notes,
+            {{"Write '" + habit.fixed + "'", {{span, habit.fixed}}}});
+        if (IntSemaType* integer = context.intType(habit.fixed)) return integer;
+        if (FloatSemaType* floating = context.floatType(habit.fixed)) return floating;
+        if (habit.fixed == "ascii") return context.semaAscii;
+        if (habit.fixed == "fool") return context.semaFool;
+        if (habit.fixed == "bool") return context.semaBool;
+        return context.handleType(HandleKind::Array, context.intType("i8u"));
+    }
+
     SemaType* unsupported(Code code, std::string_view what, Span span) {
         engine.printError(code, "cherimoya doesn't support " + std::string(what) + " yet", span);
         return context.semaError;
@@ -239,14 +309,14 @@ class Sema {
     }
 
 
-    // checks whether a type is mutable as a whole value: mut int, mut arr[3, int], which can be replaced, or mut with the type left to inference
+    // checks whether a type is mutable as a whole value: mut i64, mut arr[3, i64], which can be replaced, or mut with the type left to inference
     bool isMut(const Type& t) {
         if (t.kind == TypeKind::Refined) return isMut(*static_cast<const RefinedType&>(t).inner);
         if (t.kind != TypeKind::Qualified) return false;
         return static_cast<const QualifiedType&>(t).position != QualPosition::Elements;
     }
 
-    // what a binding of a type can write, the binding itself first and then each level in, an array's elements or a pointer's value, outermost first, from where mut sits: mut arr[2, arr[3, int]] replaces the whole, arr[2, mut arr[3, int]] writes the outer level, ptr[mut int] writes the value, and a bare mut on a type left to inference writes everything, where an input's unscoped comes before all of it
+    // what a binding of a type can write, the binding itself first and then each level in, an array's elements or a pointer's value, outermost first, from where mut sits: mut arr[2, arr[3, i64]] replaces the whole, arr[2, mut arr[3, i64]] writes the outer level, ptr[mut i64] writes the value, and a bare mut on a type left to inference writes everything, where an input's unscoped comes before all of it
     std::vector<bool> mutabilityOf(const Type* t, SemaType* type) {
         size_t depth = 0;
         for (auto inner = elementOf(type); inner; inner = elementOf(inner)) depth++;
@@ -328,6 +398,9 @@ class Sema {
 
     // turns a parsed type into a sema type, or null when the type is left to inference (let x :: mut <- 5), where refinements resolve to their base type and their predicates are checked once the subject is in scope
     SemaType* resolveType(const Type& t) {
+        // the outermost type is what a habit's message rewrites, when nothing around it, like a binding, says more
+        if (typeDepth == 0 && !habitSpan) outerType = t.span;
+        struct Depth { size_t& depth; ~Depth() { depth--; } } depth{++typeDepth};
         // only an input's, a binding's, or an output's own type can have a mode, not anything inside it
         bool isInput = isResolvingInput;
         std::string_view holder = isInput ? "input" : modeOwner;
@@ -341,9 +414,15 @@ class Sema {
                     if (IntSemaType* integer = context.intType(name)) return integer;
                     if (FloatSemaType* floating = context.floatType(name)) return floating;
                     if (name == "bool") return context.semaBool;
-                    if (name == "boolf") return context.semaBoolf;
-                    if (name == "char") return context.semaChar;
+                    if (name == "fool") return context.semaFool;
+                    if (name == "tool") return context.semaTool;
+                    if (name == "ascii") return context.semaAscii;
                     if (name == "rune") return context.semaRune;
+                    if (auto habit = typeHabit(name)) return habitType(name, *habit, t.span);
+                    if (auto takes = protocolTakes(name)) {
+                        engine.printError(codes::protocolType, "cherimoya doesn't support the '" + std::string(name) + "' protocol yet, which will take " + takes->first + ", please " + takes->second, t.span);
+                        return context.semaError;
+                    }
                 }
                 if (named.path.size() == 1 && named.path[0].text == "range") return resolveRange(named);
                 std::string text;
@@ -395,7 +474,7 @@ class Sema {
         }
     }
 
-    // resolves a range type, range[T], whose elements are integers, characters, floats, or boolfs
+    // resolves a range type, range[T], whose elements are integers, characters, floats, or fools
     SemaType* resolveRange(const NamedType& named) {
         if (named.args.size() != 1) {
             engine.printError(codes::rangeTypeArgs, "cherimoya expected 1 type in 'range[T]', got " + std::to_string(named.args.size()) + " instead", named.span);
@@ -403,24 +482,24 @@ class Sema {
         }
         auto& arg = named.args[0];
         if (!arg.type) {
-            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or boolfs, got '" + textOf(arg.value->span) + "' instead", arg.value->span);
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or fools, got '" + textOf(arg.value->span) + "' instead", arg.value->span);
             return context.semaError;
         }
         SemaType* element = resolveType(*arg.type);
         if (element == nullptr || isPoisoned(element)) return context.semaError;
         if (!isRangeElement(element)) {
-            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or boolfs, got '" + element->toString() + "' instead", arg.type->span);
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or fools, got '" + element->toString() + "' instead", arg.type->span);
             return context.semaError;
         }
         return context.rangeType(element);
     }
 
-    // checks whether a type can be a range's elements: an integer, a character, a float, or a boolf
+    // checks whether a type can be a range's elements: an integer, a character, a float, or a fool
     bool isRangeElement(SemaType* type) {
-        return asInt(type) || isCharacter(type) || asFloat(type) || isBoolf(type);
+        return asInt(type) || isCharacter(type) || asFloat(type) || isFool(type);
     }
 
-    // the type a range's length is, the unsigned integer as wide as its elements, so a range of i8 is counted by an i8u, where a char and a boolf take a byte, a rune 32 bits, and a float its encoding's width
+    // the type a range's length is, the unsigned integer as wide as its elements, so a range of i8 is counted by an i8u, where a char and a fool take a byte, a rune 32 bits, and a float its encoding's width
     IntSemaType* lengthType(const RangeSemaType& range) {
         unsigned bits = 8;
         if (IntSemaType* integer = asInt(range.element)) bits = integer->bits;
@@ -508,7 +587,7 @@ class Sema {
         }
         if (isPoisoned(element)) return element;
         if (!isRangeElement(element)) {
-            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or boolfs, got '" + element->toString() + "' instead", range.span);
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or fools, got '" + element->toString() + "' instead", range.span);
             return context.semaError;
         }
         // the way it counts, when the program knows it when it compiles: by its stride, or else by a marker, where > on its start and < on its end count up
@@ -575,7 +654,7 @@ class Sema {
         return std::string(engine.getManager().text().substr(span.start, span.length()));
     }
 
-    // turns a boolf into a bool with the usual cutoff, where anything but a name, a call, or a literal goes in parentheses, since > binds tighter than && and ||
+    // turns a fool into a bool with the usual cutoff, where anything but a name, a call, or a literal goes in parentheses, since > binds tighter than && and ||
     Fix cutoff(const Expr& e, Span replaced) {
         bool isAtom = e.kind == ExprKind::Identifier || e.kind == ExprKind::Call || isLiteral(e);
         std::string value = isAtom ? textOf(e.span) : "(" + textOf(e.span) + ")";
@@ -617,9 +696,14 @@ class Sema {
     void expectBool(Expr& e, std::string_view what) {
         auto type = checkExpr(e);
         if (type == context.semaBool || type == context.semaError) return;
-        // a boolf is never a condition, since a match or a loop has to go one way, so it gets its own fix, the cutoff
-        if (type == context.semaBoolf) {
-            engine.printError(codes::conditionBool, "cherimoya requires " + std::string(what) + " to be a bool, please compare the boolf with a cutoff, like 'x > 0.5'", e.span, {}, {cutoff(e, e.span)});
+        // a fool is never a condition, since a match or a loop has to go one way, so it gets its own fix, the cutoff
+        if (type == context.semaFool) {
+            engine.printError(codes::conditionBool, "cherimoya requires " + std::string(what) + " to be a bool, please compare the fool with a cutoff, like 'x > 0.5'", e.span, {}, {cutoff(e, e.span)});
+            return;
+        }
+        // a tool has to say what indet does, which a match makes it
+        if (type == context.semaTool) {
+            engine.printError(codes::conditionBool, "cherimoya requires " + std::string(what) + " to be a bool, please match the tool to decide what 'indet' does", e.span);
             return;
         }
         engine.printError(codes::conditionBool, "cherimoya requires " + std::string(what) + " to be a bool, please compare it to something", e.span);
@@ -631,11 +715,13 @@ class Sema {
         if (fn.outputs.size() > 1) return unsupported(codes::multipleOutputs, "multiple outputs", fn.span);
         auto& output = fn.outputs[0];
         if (!output.type) {
-            engine.printError(codes::signatureTyped, "cherimoya requires every output to have a type, please write '" + std::string(output.name.text) + " :: int'", tokSpan(output.name));
+            engine.printError(codes::signatureTyped, "cherimoya requires every output to have a type, please write '" + std::string(output.name.text) + " :: i64'", tokSpan(output.name));
             return context.semaError;
         }
         modeOwner = "output";
+        habitSpan = Span{output.name.loc, output.type->span.end};
         auto type = resolveType(*output.type);
+        habitSpan.reset();
         if (!type) return context.semaError;
         // a view is yielded as the address of what it views
         if (!isPoisoned(type) && modeOf(output.type.get()) == TokenKind::KwPeek) return context.viewType(type);
@@ -666,13 +752,15 @@ class Sema {
             std::vector<SemaType*> signature;
             for (auto& p : fn.inputs) {
                 isResolvingInput = true;
+                if (p.type) habitSpan = Span{p.name.loc, p.type->span.end};
                 auto type = p.type ? resolveType(*p.type) : nullptr;
+                habitSpan.reset();
                 isResolvingInput = false;
                 // a view is passed as the address of what it views, which its signature says, and so is an input of an owning type, which borrows it, since it's a view without saying so
                 bool isBorrowed = type && !isPoisoned(type) && owns(type) && modeOf(p.type.get()) != TokenKind::KwUnscoped;
                 if (type && !isPoisoned(type) && (modeOf(p.type.get()) == TokenKind::KwPeek || isBorrowed)) type = context.viewType(type);
                 if (type == nullptr) {
-                    engine.printError(codes::signatureTyped, "cherimoya requires every parameter to have a type, please write '" + std::string(p.name.text) + " :: int'", tokSpan(p.name));
+                    engine.printError(codes::signatureTyped, "cherimoya requires every parameter to have a type, please write '" + std::string(p.name.text) + " :: i64'", tokSpan(p.name));
                     type = context.semaError;
                 }
                 signature.push_back(type);
@@ -844,7 +932,9 @@ class Sema {
     void checkLet(LetStmt& let) {
         TokenKind mode = modeOf(let.type.get());
         modeOwner = "binding";
+        habitSpan = let.span;
         SemaType* declared = let.type ? resolveType(*let.type) : nullptr;
+        habitSpan.reset();
         modeOwner = "";
         SemaType* type = declared;
         bool isView = mode == TokenKind::KwPeek;
@@ -853,7 +943,7 @@ class Sema {
                 engine.printError(codes::viewOfPlace, "cherimoya requires a view to be of a place, please bind the value first and view the binding", let.span);
                 type = context.semaError;
             } else if (declared == nullptr) {
-                engine.printError(codes::uninitializedBindingTyped, "cherimoya requires an uninitialized binding to have a type, please write 'let x :: mut int <- _;'", let.span);
+                engine.printError(codes::uninitializedBindingTyped, "cherimoya requires an uninitialized binding to have a type, please write 'let x :: mut i64 <- _;'", let.span);
                 type = context.semaError;
             } else if (owns(declared)) {
                 // nothing can prove an uninitialized handle is written before it's freed until contracts arrive
@@ -862,7 +952,7 @@ class Sema {
                 // an array whose elements can be written can start out uninitialized too, since that's how it gets its values
                 auto levels = mutabilityOf(let.type.get(), declared);
                 bool isWritable = levels[0] || (levels.size() > 1 && levels[1]);
-                if (!isWritable) engine.printError(codes::uninitializedBindingMutable, "cherimoya requires an uninitialized binding to be mutable, please write 'let x :: mut int <- _;'", let.span);
+                if (!isWritable) engine.printError(codes::uninitializedBindingMutable, "cherimoya requires an uninitialized binding to be mutable, please write 'let x :: mut i64 <- _;'", let.span);
             }
         } else {
             auto init = checkExpr(*let.init, declared);
@@ -945,7 +1035,7 @@ class Sema {
                 facts.mustMove.insert(symbol);
             }
         }
-        // a binding left to inference can write what the handle it's made from says it can, so the mut in let b <- arr[n, mut int](0) means something
+        // a binding left to inference can write what the handle it's made from says it can, so the mut in let b <- arr[n, mut i64](0) means something
         if (!let.type) {
             if (const Type* made = madeAs(*let.init)) {
                 auto levels = mutabilityOf(made, type);
@@ -1116,7 +1206,7 @@ class Sema {
     // checks whether a value of type actual already is one of type expected, bit for bit, which a string of chars is of a string of bytes, since ASCII is valid UTF-8, all the way through arrays and pointers of them, so nothing has to convert it
     bool isWidening(SemaType* expected, SemaType* actual) {
         if (expected == actual) return true;
-        if (expected == context.intType("i8u") && actual == context.semaChar) return true;
+        if (expected == context.intType("i8u") && actual == context.semaAscii) return true;
         if (asArray(expected) && asArray(actual)) return asArray(expected)->size == asArray(actual)->size && isWidening(asArray(expected)->element, asArray(actual)->element);
         if (asHandle(expected) && asHandle(actual)) return asHandle(expected)->handle == asHandle(actual)->handle && isWidening(asHandle(expected)->element, asHandle(actual)->element);
         return false;
@@ -1351,6 +1441,7 @@ class Sema {
         if (m.name) labels.push_back({m.span, m.name->text});
         bool covered = false;
         bool seenTrue = false;
+        bool seenIndet = false;
         bool seenFalse = false;
         const MatchArm* catchAll = nullptr;
         bool warned = false;
@@ -1371,9 +1462,12 @@ class Sema {
                 if (all && !covered) catchAll = &arm;
                 if (arm.pattern->kind == PatternKind::Literal) {
                     auto& literal = *static_cast<LiteralPattern&>(*arm.pattern).literal;
-                    if (literal.kind == ExprKind::BoolLiteral) (static_cast<BoolLiteralExpr&>(literal).literal ? seenTrue : seenFalse) = true;
+                    if (literal.kind == ExprKind::BoolLiteral) {
+                        auto& value = static_cast<BoolLiteralExpr&>(literal);
+                        (value.isIndet ? seenIndet : value.literal ? seenTrue : seenFalse) = true;
+                    }
                 }
-                covered = covered || all || (subject == context.semaBool && seenTrue && seenFalse);
+                covered = covered || all || (subject == context.semaBool && seenTrue && seenFalse) || (subject == context.semaTool && seenTrue && seenFalse && seenIndet);
                 type = checkBlock(*arm.body, TargetKind::Arm);
             });
             contribute(targets.back(), type, arm.body->span);
@@ -1384,7 +1478,7 @@ class Sema {
         targets.pop_back();
         if (covered || (subject && isPoisoned(subject))) return finish(target, false, "this match");
         bool yieldsValue = target.yielded != nullptr && target.yielded != context.semaVoid && !isPoisoned(target.yielded);
-        if (isNumeric(subject) || isCharacter(subject) || subject == context.semaBoolf || asArray(subject) || asHeapArray(subject) || yieldsValue) {
+        if (isNumeric(subject) || isCharacter(subject) || subject == context.semaFool || asArray(subject) || asHeapArray(subject) || yieldsValue) {
             std::string what = subject ? "a match on '" + subject->toString() + "'" : "a match that yields a value";
             engine.printError(codes::matchCovers, "cherimoya requires " + what + " to cover every value, please add a '_ -> { ... }' arm", Span{m.span.start, m.span.start + 5}, {}, catchAllArm(m));
             return context.semaError;
@@ -1548,7 +1642,7 @@ class Sema {
         return symbol->type;
     }
 
-    // the type a level of what a type holds has to be written as so it can be written: arr[2, arr[3, int]] at level 1 is arr[2, arr[3, mut int]], and ptr[int] at level 0 is ptr[mut int]
+    // the type a level of what a type holds has to be written as so it can be written: arr[2, arr[3, i64]] at level 1 is arr[2, arr[3, mut i64]], and ptr[i64] at level 0 is ptr[mut i64]
     std::string writableAt(SemaType* type, size_t level) {
         SemaType* element = elementOf(type);
         if (!element) return type->toString();
@@ -1730,7 +1824,7 @@ class Sema {
         return asInt(type) || asFloat(type);
     }
 
-    // checks whether a type is an unsigned byte, i8u or i8uw, which holds a boolf's raw bits
+    // checks whether a type is an unsigned byte, i8u or i8uw, which holds a fool's raw bits
     bool isByte(SemaType* type) {
         IntSemaType* integer = asInt(type);
         return integer && integer->bits == 8 && !integer->isSigned;
@@ -1793,19 +1887,19 @@ class Sema {
         return negated ? value <= maxNegative : value <= maxPositive;
     }
 
-    // types an integer literal, adapting to the expected type when that's an integer and defaulting to int otherwise, and checks that its value fits there
+    // types an integer literal, adapting to the expected type when that's an integer and defaulting to i64 otherwise, and checks that its value fits there
     SemaType* intLiteral(IntLiteralExpr& literal, SemaType* expected, bool negated, Span span) {
         auto value = intLiteralValue(literal.literal);
         std::string text = (negated ? "-" : "") + std::string(literal.literal);
-        // a boolf literal is a truth value, so the only whole numbers it takes are 0 and 1
-        if (expected == context.semaBoolf) {
+        // a fool literal is a truth value, so the only whole numbers it takes are 0 and 1
+        if (expected == context.semaFool) {
             if (!value || *value > 1 || (negated && *value != 0)) {
-                engine.printError(codes::boolfLiteralRange, "cherimoya requires " + text + " to be from 0 to 1 to be a 'boolf', please use a value in that range", span);
+                engine.printError(codes::foolLiteralRange, "cherimoya requires " + text + " to be from 0 to 1 to be a 'fool', please use a value in that range", span);
                 literal.type = context.semaError;
                 return context.semaError;
             }
-            literal.type = context.semaBoolf;
-            return context.semaBoolf;
+            literal.type = context.semaFool;
+            return context.semaFool;
         }
         // a whole number can stand for a float when the float holds it exactly, so x * 2 works on a float x
         if (FloatSemaType* floating = asFloat(expected)) {
@@ -1817,7 +1911,7 @@ class Sema {
             literal.type = floating;
             return floating;
         }
-        IntSemaType* integer = asInt(expected) ? asInt(expected) : context.semaInt;
+        IntSemaType* integer = asInt(expected) ? asInt(expected) : context.semaI64;
         if (!value || !isInRange(*value, negated, *integer)) {
             engine.printError(codes::intLiteralRange, "cherimoya requires " + text + " to fit in '" + integer->toString() + "', please use a wider type or convert it explicitly", span);
             literal.type = context.semaError;
@@ -1829,19 +1923,19 @@ class Sema {
 
     // types a float literal, adapting to the expected type when that's a float and defaulting to float otherwise, and checks that it's at most the type's largest value, so a literal never quietly rounds to the largest value or to infinity
     SemaType* floatLiteral(FloatLiteralExpr& literal, SemaType* expected, bool negated, Span span) {
-        // a boolf literal is a truth value from 0 to 1, which rounds to the nearest of its 256 steps
-        if (expected == context.semaBoolf) {
+        // a fool literal is a truth value from 0 to 1, which rounds to the nearest of its 256 steps
+        if (expected == context.semaFool) {
             long double value = floatLiteralValue(literal.literal);
             if (value > 1 || (negated && value != 0)) {
                 std::string text = (negated ? "-" : "") + std::string(literal.literal);
-                engine.printError(codes::boolfLiteralRange, "cherimoya requires " + text + " to be from 0 to 1 to be a 'boolf', please use a value in that range", span);
+                engine.printError(codes::foolLiteralRange, "cherimoya requires " + text + " to be from 0 to 1 to be a 'fool', please use a value in that range", span);
                 literal.type = context.semaError;
                 return context.semaError;
             }
-            literal.type = context.semaBoolf;
-            return context.semaBoolf;
+            literal.type = context.semaFool;
+            return context.semaFool;
         }
-        FloatSemaType* floating = asFloat(expected) ? asFloat(expected) : context.semaFloat;
+        FloatSemaType* floating = asFloat(expected) ? asFloat(expected) : context.semaF64;
         if (floatLiteralValue(literal.literal) > floating->max) {
             std::string text = (negated ? "-" : "") + std::string(literal.literal);
             engine.printError(codes::floatLiteralRange, "cherimoya requires " + text + " to fit in '" + floating->toString() + "', please use a wider type", span);
@@ -1856,11 +1950,11 @@ class Sema {
     SemaType* charLiteral(CharLiteralExpr& literal, SemaType* expected) {
         uint32_t value = charLiteralValue(literal.literal);
         if (expected == context.semaRune) return context.semaRune;
-        if (expected == context.semaChar && value > 0x7F) {
-            engine.printError(codes::charLiteralAscii, "cherimoya requires " + std::string(literal.literal) + " to fit in 'char', which is ASCII, please use a 'rune'", literal.span);
+        if (expected == context.semaAscii && value > 0x7F) {
+            engine.printError(codes::charLiteralAscii, "cherimoya requires " + std::string(literal.literal) + " to fit in 'ascii', which is ASCII, please use a 'rune'", literal.span);
             return context.semaError;
         }
-        return value > 0x7F ? context.semaRune : context.semaChar;
+        return value > 0x7F ? context.semaRune : context.semaAscii;
     }
 
     // the characters a string literal holds, each one's code point, once its escapes are read
@@ -1878,7 +1972,7 @@ class Sema {
     // what kind of string a type holds, by its elements, a fixed array's or an array on the heap's: chars, UTF-8 bytes, or runes, or null for anything else
     SemaType* stringElement(SemaType* type) {
         SemaType* element = asArray(type) ? asArray(type)->element : asHeapArray(type) ? asHeapArray(type)->element : nullptr;
-        if (element == context.semaChar || element == context.semaRune || element == context.intType("i8u")) return element;
+        if (element == context.semaAscii || element == context.semaRune || element == context.intType("i8u")) return element;
         return nullptr;
     }
 
@@ -1887,13 +1981,13 @@ class Sema {
         auto points = codePoints(literal.literal);
         bool isAscii = std::all_of(points.begin(), points.end(), [](uint32_t c) { return c <= 0x7F; });
         SemaType* element = stringElement(expected);
-        if (!element) element = isAscii ? static_cast<SemaType*>(context.semaChar) : context.intType("i8u");
-        if (element == context.semaChar && !isAscii) {
+        if (!element) element = isAscii ? static_cast<SemaType*>(context.semaAscii) : context.intType("i8u");
+        if (element == context.semaAscii && !isAscii) {
             engine.printError(codes::stringLiteralAscii, "cherimoya requires " + std::string(literal.literal) + " to be ASCII to be a string of chars, please make it 'arr[i8u]' or 'arr[rune]'", literal.span);
             return context.semaError;
         }
         if (element == context.semaRune) return context.arrayType(element, points.size());
-        if (element == context.semaChar) return context.arrayType(element, points.size());
+        if (element == context.semaAscii) return context.arrayType(element, points.size());
         return context.arrayType(element, stringLiteralValue(literal.literal).size());
     }
 
@@ -1906,6 +2000,8 @@ class Sema {
 
     // checks whether an expression is a number literal, possibly negated, a char literal, or a bool literal, which takes its type from around it instead of deciding one
     bool isLiteral(const Expr& e) {
+        // indet is only ever a tool, so it decides the type the way a binding would
+        if (e.kind == ExprKind::BoolLiteral && static_cast<const BoolLiteralExpr&>(e).isIndet) return false;
         return literalOf(e) != nullptr || e.kind == ExprKind::CharLiteral || e.kind == ExprKind::BoolLiteral;
     }
 
@@ -1934,9 +2030,9 @@ class Sema {
             return operand;
         }
         if (op.spelling == "-" && isNumeric(operand)) return operand;
-        if (op.spelling == "!" && (operand == context.semaBool || operand == context.semaBoolf)) return operand;
+        if (op.spelling == "!" && (operand == context.semaBool || operand == context.semaFool || operand == context.semaTool)) return operand;
         if (op.spelling == "~" && integer) return operand;
-        auto wanted = op.spelling == "-" ? "an int or a float" : op.spelling == "!" ? "a bool or a boolf" : "an int";
+        auto wanted = op.spelling == "-" ? "an integer or a float" : op.spelling == "!" ? "a bool, a fool, or a tool" : "an integer";
         badOperand(wanted, "after", op, operand, span);
         return context.semaError;
     }
@@ -1949,16 +2045,16 @@ class Sema {
         auto takes = [&](SemaType* side) {
             switch (op.category) {
                 case OpCategory::Arithmetic:
-                    // a boolf only takes *, the product, since + and - can leave 0 to 1
-                    return isNumeric(side) || (op.spelling == "*" && side == context.semaBoolf);
+                    // a fool only takes *, the product, since + and - can leave 0 to 1
+                    return isNumeric(side) || (op.spelling == "*" && side == context.semaFool);
                 case OpCategory::Comparison:
-                    // a comparison is how a cutoff turns a boolf into a bool
-                    return isNumeric(side) || isCharacter(side) || side == context.semaBoolf || asAddress(side) != nullptr;
+                    // a comparison is how a cutoff turns a fool into a bool
+                    return isNumeric(side) || isCharacter(side) || side == context.semaFool || side == context.semaTool || asAddress(side) != nullptr;
                 case OpCategory::Bitwise:
                     return asInt(side) != nullptr;
                 case OpCategory::Logical:
-                    // both sides having the same type is checked below, so a bool never mixes with a boolf
-                    return side == context.semaBool || side == context.semaBoolf;
+                    // both sides having the same type is checked below, so a bool never mixes with a fool or a tool
+                    return side == context.semaBool || side == context.semaFool || side == context.semaTool;
                 default:
                     return side != context.semaVoid && side->kind != SemaTypeKind::Function;
             }
@@ -1966,16 +2062,16 @@ class Sema {
         std::string_view wanted;
         switch (op.category) {
             case OpCategory::Arithmetic:
-                wanted = op.spelling == "*" ? "an int, a float, or a boolf" : "an int or a float";
+                wanted = op.spelling == "*" ? "an integer, a float, or a fool" : "an integer or a float";
                 break;
             case OpCategory::Comparison:
-                wanted = "an int, a float, a character, a boolf, or an address";
+                wanted = "an integer, a float, a character, a fool, a tool, or an address";
                 break;
             case OpCategory::Bitwise:
-                wanted = "an int";
+                wanted = "an integer";
                 break;
             case OpCategory::Logical:
-                wanted = "a bool or a boolf";
+                wanted = "a bool, a fool, or a tool";
                 break;
             case OpCategory::Equality:
                 wanted = "a value";
@@ -1983,7 +2079,7 @@ class Sema {
             default:
                 return context.semaError;
         }
-        // comparisons always give a bool, and logic gives whichever of bool and boolf its operands are
+        // comparisons always give a bool, and logic gives whichever of bool and fool its operands are
         bool givesBool = op.category == OpCategory::Comparison || op.category == OpCategory::Equality;
         SemaType* result = givesBool ? context.semaBool : lhs;
         if (!takes(lhs) || !takes(rhs)) {
@@ -2015,7 +2111,7 @@ class Sema {
         return args;
     }
 
-    // checks a conversion, a type called on one value: i32(x) converts any number or character to i32, f32(x) any number or boolf to f32, rune(x) any integer or character to rune, and boolf(x) a float, a byte, or a bool to boolf, where codegen checks the ones that can lose the value
+    // checks a conversion, a type called on one value: i32(x) converts any number or character to i32, f32(x) any number or fool to f32, rune(x) any integer or character to rune, and fool(x) a float, a byte, or a bool to fool, where codegen checks the ones that can lose the value
     SemaType* checkConversion(TypeExprExpr& callee, const std::vector<Argument>& args, Span span) {
         if (callee.typeExpr->kind == TypeKind::Handle) {
             auto& handle = static_cast<const HandleType&>(*callee.typeExpr);
@@ -2037,21 +2133,24 @@ class Sema {
         if (isPoisoned(source)) return context.semaError;
         // numbers convert to each other, and characters convert to each other and to and from integers, but never to or from floats
         bool isValid = (isNumeric(target) && isNumeric(source)) || (isCharacter(target) && (isCharacter(source) || asInt(source))) || (asInt(target) && isCharacter(source));
-        // a boolf converts to and from floats and its raw byte, and a bool becomes one, but a boolf only becomes a bool by a cutoff
-        if (target == context.semaBoolf) isValid = asFloat(source) || isByte(source) || source == context.semaBool || source == context.semaBoolf;
-        if (source == context.semaBoolf && target != context.semaBoolf) isValid = asFloat(target) || isByte(target);
-        if (source == context.semaBoolf && target == context.semaBool) {
-            engine.printError(codes::boolfCutoff, "cherimoya requires a boolf to become a bool by a cutoff, please compare it, like 'x > 0.5'", span, {}, {cutoff(*args[0].value, span)});
+        // a fool converts to and from floats and its raw byte, and a bool becomes one, but a fool only becomes a bool by a cutoff
+        if (target == context.semaFool) isValid = asFloat(source) || isByte(source) || source == context.semaBool || source == context.semaFool;
+        if (source == context.semaFool && target != context.semaFool) isValid = asFloat(target) || isByte(target) || target == context.semaTool;
+        // a tool comes from a bool, a fool, or a tool, and becomes a bool, which traps on indet, or a fool
+        if (target == context.semaTool) isValid = source == context.semaBool || source == context.semaFool || source == context.semaTool;
+        if (source == context.semaTool && target != context.semaTool) isValid = target == context.semaBool || target == context.semaFool;
+        if (source == context.semaFool && target == context.semaBool) {
+            engine.printError(codes::foolCutoff, "cherimoya requires a fool to become a bool by a cutoff, please compare it, like 'x > 0.5'", span, {}, {cutoff(*args[0].value, span)});
             return context.semaError;
         }
         if (!isValid) {
-            engine.printError(codes::conversionKinds, "cherimoya requires a conversion to be between numbers, between characters and integers, or between a boolf and a float or a byte, please convert '" + source->toString() + "' to '" + target->toString() + "' some other way", span);
+            engine.printError(codes::conversionKinds, "cherimoya requires a conversion to be between numbers, between characters and integers, or between a fool and a float or a byte, or a tool and a bool or a fool, please convert '" + source->toString() + "' to '" + target->toString() + "' some other way", span);
             return context.semaError;
         }
         return callee.type;
     }
 
-    // the type a handle is made as, when an expression makes one by calling its type, arr[mut int](n) or n |> arr[mut int], or null for anything else
+    // the type a handle is made as, when an expression makes one by calling its type, arr[mut i64](n) or n |> arr[mut i64], or null for anything else
     const Type* madeAs(const Expr& e) {
         const Expr* callee = nullptr;
         if (e.kind == ExprKind::Call) callee = static_cast<const CallExpr&>(e).callee.get();
@@ -2400,7 +2499,7 @@ class Sema {
         bool isExpected = element != nullptr;
         if (pack.elems.empty()) {
             if (isExpected) return context.arrayType(element, 0);
-            engine.printError(codes::packEmptyType, "cherimoya requires an empty array's type to be known, please annotate it, like '([] :: arr[0, int])'", pack.span);
+            engine.printError(codes::packEmptyType, "cherimoya requires an empty array's type to be known, please annotate it, like '([] :: arr[0, i64])'", pack.span);
             return context.semaError;
         }
         for (auto& e : pack.elems) {
@@ -2553,6 +2652,17 @@ class Sema {
         if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "len" && !args.empty() && scope->lookup("len") == nullptr) return lenFunction(callee, args, span, isPipe);
         bool isNamed = std::any_of(args.begin(), args.end(), [](const Argument& arg) { return arg.name.has_value(); });
         if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "range" && !isPipe && !isNamed && !args.empty() && args.size() <= 3 && scope->lookup("range") == nullptr) return rangeFunction(args, span);
+        // i64(x) and u8(x) are conversions written the way another language writes them
+        if (callee.kind == ExprKind::Identifier && scope->lookup(static_cast<IdentifierExpr&>(callee).name) == nullptr) {
+            std::string_view name = static_cast<IdentifierExpr&>(callee).name;
+            if (auto habit = typeHabit(name)) {
+                for (auto& arg : args) checkExpr(*arg.value);
+                habitSpan = span;
+                SemaType* type = habitType(name, *habit, callee.span);
+                habitSpan.reset();
+                return asHandle(type) ? context.semaError : type;
+            }
+        }
         SemaType* type;
         if (callee.kind == ExprKind::Identifier) {
             type = checkIdentifier(static_cast<IdentifierExpr&>(callee), true);
@@ -2706,9 +2816,10 @@ class Sema {
                 return intLiteral(static_cast<IntLiteralExpr&>(e), expected, false, e.span);
             case ExprKind::FloatLiteral:
                 return floatLiteral(static_cast<FloatLiteralExpr&>(e), expected, false, e.span);
-            // true and false are 1 and 0 where a boolf is expected
+            // true and false are 1 and 0 where a fool is expected, and a tool's ends where a tool is, and indet is only ever a tool
             case ExprKind::BoolLiteral:
-                return expected == context.semaBoolf ? context.semaBoolf : context.semaBool;
+                if (static_cast<BoolLiteralExpr&>(e).isIndet) return context.semaTool;
+                return expected == context.semaFool || expected == context.semaTool ? expected : context.semaBool;
             case ExprKind::CharLiteral:
                 return charLiteral(static_cast<CharLiteralExpr&>(e), expected);
             case ExprKind::StringLiteral:
@@ -2732,7 +2843,7 @@ class Sema {
                 }
                 return unaryType(*unary.op.op, checkExpr(*unary.operand, expected), unary.operand->span);
             }
-            // arithmetic, bitwise, and logical operators give their operands' type, so what the context wants flows into them, which is how 0.5 && x makes the 0.5 a boolf, while comparisons give a bool
+            // arithmetic, bitwise, and logical operators give their operands' type, so what the context wants flows into them, which is how 0.5 && x makes the 0.5 a fool, while comparisons give a bool
             case ExprKind::Binary: {
                 auto& binary = static_cast<BinaryExpr&>(e);
                 auto category = binary.op.op->category;
@@ -2850,13 +2961,13 @@ class Sema {
         if (entry == nullptr) {
             std::string_view text = engine.getManager().text();
             std::string lead = text.empty() ? "" : text.back() == '\n' ? "\n" : "\n\n";
-            engine.printError(codes::startMissing, "cherimoya requires a program to have a 'start' function, please add 'let () -> start -> (code :: int) { 0 -| }'", Span{0, 0}, {},
-                {{"Add a 'start' function", {insertion(text.size(), lead + "let () -> start -> (code :: int) { 0 -| }\n")}}});
+            engine.printError(codes::startMissing, "cherimoya requires a program to have a 'start' function, please add 'let () -> start -> (code :: i64) { 0 -| }'", Span{0, 0}, {},
+                {{"Add a 'start' function", {insertion(text.size(), lead + "let () -> start -> (code :: i64) { 0 -| }\n")}}});
             return;
         }
         if (isPoisoned(entry->type)) return;
-        if (entry->kind != SymbolKind::Function || entry->type != context.functionType({context.semaInt})) {
-            engine.printError(codes::startSignature, "cherimoya requires 'start' to be declared as 'let () -> start -> (code :: int)', please change its inputs and outputs", entry->span);
+        if (entry->kind != SymbolKind::Function || entry->type != context.functionType({context.semaI64})) {
+            engine.printError(codes::startSignature, "cherimoya requires 'start' to be declared as 'let () -> start -> (code :: i64)', please change its inputs and outputs", entry->span);
         }
     }
 public:
@@ -2910,7 +3021,7 @@ public:
 
     // the rune and char types, which codegen tells string literals of runes and the ends of ranges by
     SemaType* runeType() const { return context.semaRune; }
-    SemaType* charType() const { return context.semaChar; }
+    SemaType* charType() const { return context.semaAscii; }
 
     // an integer type by the name it's written with, which codegen tells a string of bytes by
     SemaType* intType(std::string_view name) const { return context.intType(name); }

@@ -1,7 +1,7 @@
 # exit: 77
 # checks leaving loops with -| repeat and -| label
 
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     let n :: mut <- 0;
     # an infinite loop yields its value with -| repeat
     let found <- repeat {

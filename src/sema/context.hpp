@@ -32,12 +32,10 @@ class TypeContext {
             for (bool isSigned : {true, false}) {
                 for (bool isWrapping : {false, true}) {
                     std::string name = "i" + std::to_string(bits) + (isSigned ? "" : "u") + (isWrapping ? "w" : "");
-                    // i64 prints as int, its alias, since that's how it's almost always written
-                    made[name] = make<IntSemaType>(bits, isSigned, isWrapping, name == "i64" ? "int" : name);
+                    made[name] = make<IntSemaType>(bits, isSigned, isWrapping, name);
                 }
             }
         }
-        made["int"] = made.at("i64");
         return made;
     }
 
@@ -51,7 +49,7 @@ class TypeContext {
             {"f16", nullptr, FloatFormat::Half, 11, 65504.0L},
             {"f16e8m7", nullptr, FloatFormat::BFloat, 8, 3.38953138925153547590e38L},
             {"f32", nullptr, FloatFormat::Single, 24, 3.40282346638528859812e38L},
-            {"f64", "float", FloatFormat::Double, 53, 1.79769313486231570815e308L},
+            {"f64", nullptr, FloatFormat::Double, 53, 1.79769313486231570815e308L},
             {"f128", nullptr, FloatFormat::Quad, 113, std::numeric_limits<long double>::max()},
         };
         std::unordered_map<std::string, FloatSemaType*> made;
@@ -65,16 +63,17 @@ class TypeContext {
         return made;
     }
 public:
-    // every integer type by the name it's written with, int included, made before semaInt reads it, since members are made in the order they're declared
+    // every integer type by the name it's written with, made before semaI64 reads it, since members are made in the order they're declared, where i64 is what an integer literal nothing decides is
     std::unordered_map<std::string, IntSemaType*> ints = makeInts();
-    IntSemaType* semaInt = ints.at("int");
+    IntSemaType* semaI64 = ints.at("i64");
     PrimitiveSemaType* semaBool = make<PrimitiveSemaType>(PrimitiveKind::Bool);
-    PrimitiveSemaType* semaBoolf = make<PrimitiveSemaType>(PrimitiveKind::Boolf);
-    PrimitiveSemaType* semaChar = make<PrimitiveSemaType>(PrimitiveKind::Char);
+    PrimitiveSemaType* semaFool = make<PrimitiveSemaType>(PrimitiveKind::Fool);
+    PrimitiveSemaType* semaTool = make<PrimitiveSemaType>(PrimitiveKind::Tool);
+    PrimitiveSemaType* semaAscii = make<PrimitiveSemaType>(PrimitiveKind::Ascii);
     PrimitiveSemaType* semaRune = make<PrimitiveSemaType>(PrimitiveKind::Rune);
-    // every float type by the name it's written with, float included
+    // every float type by the name it's written with, where f64 is what a float literal nothing decides is
     std::unordered_map<std::string, FloatSemaType*> floats = makeFloats();
-    FloatSemaType* semaFloat = floats.at("float");
+    FloatSemaType* semaF64 = floats.at("f64");
     PrimitiveSemaType* semaVoid = make<PrimitiveSemaType>(PrimitiveKind::Void);
     PrimitiveSemaType* semaNever = make<PrimitiveSemaType>(PrimitiveKind::Never);
     ErrorSemaType* semaError = make<ErrorSemaType>();

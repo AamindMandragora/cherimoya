@@ -5,20 +5,20 @@
 # gdb: print xs
 # gdb: up
 # gdb: print v
-# expect: $1 = (int &) @
+# expect: $1 = (i64 &) @
 # expect: : 1
-# expect: (struct arr[int] &) @
-# expect: : arr[int] of 2 = {1, 2}
+# expect: (struct arr[i64] &) @
+# expect: : arr[i64] of 2 = {1, 2}
 # expect: : 2
 # checks that a view shows as a reference to what it views, which gdb follows
 
 # an input written as a view and an input of an owning type both show as references
-let (n :: peek mut int, xs :: arr[int]) -> bump -> () {
-    n +<- int(xs.len());
+let (n :: peek mut i64, xs :: arr[i64]) -> bump -> () {
+    n +<- i64(xs.len());
 }
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     let x :: mut <- 1;
-    let ys <- arr[int]([1, 2]);
+    let ys <- arr[i64]([1, 2]);
     # a binding viewing an element shows as a reference too
     let v :: peek <- ys[1];
     bump(x, ys);

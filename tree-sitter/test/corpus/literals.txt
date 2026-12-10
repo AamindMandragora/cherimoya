@@ -157,6 +157,7 @@ booleans, names, wildcards, and intrinsics
 
 true;
 false;
+indet;
 foo;
 _x;
 if;
@@ -168,6 +169,8 @@ replace(slot, v);
 --------------------------------------------------------------------------------
 
 (sourceFile
+  (expressionStatement
+    (boolean))
   (expressionStatement
     (boolean))
   (expressionStatement

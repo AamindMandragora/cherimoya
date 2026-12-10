@@ -117,9 +117,9 @@ TEST_CASE("Lexer: flow, annotation, and punctuation tokens", "[lexer]") {
     CHECK(kindsOf(lexStr("_"))    == std::vector<K>{K::Underscore});
     CHECK(has(lexStr("_x"), K::Identifier, "_x"));
     CHECK(has(lexStr("x_"), K::Identifier, "x_"));
-    CHECK(kindsOf(lexStr("let x :: int <- 5;")) == (std::vector<K>{
+    CHECK(kindsOf(lexStr("let x :: i64 <- 5;")) == (std::vector<K>{
         K::KwLet, K::Identifier, K::ColonColon, K::TypeName, K::LArrow, K::IntLiteral, K::Semi}));
-    CHECK(kindsOf(lexStr("let v :: mut arr[16, char] <- _;")) == (std::vector<K>{
+    CHECK(kindsOf(lexStr("let v :: mut arr[16, ascii] <- _;")) == (std::vector<K>{
         K::KwLet, K::Identifier, K::ColonColon, K::KwMut, K::KwArr, K::LBracket, K::IntLiteral, K::Comma,
         K::TypeName, K::RBracket, K::LArrow, K::Underscore, K::Semi}));
     CHECK(kindsOf(lexStr("[x::1.0]")) == (std::vector<K>{
@@ -128,7 +128,7 @@ TEST_CASE("Lexer: flow, annotation, and punctuation tokens", "[lexer]") {
         K::LBracket, K::IntLiteral, K::Comma, K::Ellipsis, K::Comma, K::Lt, K::Identifier, K::RBracket}));
 }
 
-// tests the lexing of int and float literals across the four bases with fractional values and underscore separators
+// tests the lexing of i64 and float literals across the four bases with fractional values and underscore separators
 TEST_CASE("Lexer: numeric literals: bases, separators, fractions", "[lexer]") {
     CHECK(has(lexStr("42"),      K::IntLiteral, "42"));
     CHECK(has(lexStr("0b1010"),  K::IntLiteral, "0b1010"));
@@ -247,7 +247,7 @@ TEST_CASE("Lexer: every keyword and built-in type lexes as its own kind", "[lexe
         "i8w","i16w","i32w","i64w","i128w","i8uw","i16uw","i32uw","i64uw","i128uw",
         "f8","f8e4m3","f8e5m2","f16","f16e8m7","f32","f64","f128",
         "f8e4m3n","f8e5m2n","f16n","f16e8m7n","f32n","f64n","f128n",
-        "int","float","bool","char","rune","boolf"
+        "bool","tool","ascii","rune","fool"
     }) CHECK(has(lexStr(ty), K::TypeName, ty));
     for (const char* word : {
         "if","else","fun","def","const","fixed","loose","owned","class","struct","interface",
@@ -366,8 +366,8 @@ TEST_CASE("Lexer: spacing rule only applies between operators", "[lexer]") {
 // checks three different classes of operator touching a neighbor, which get one diagnostic each
 TEST_CASE("Lexer: touching operators report one diagnostic each", "[lexer]") {
     const char* src =
-        "let (a :: int, b :: int) -> f -> (r :: int) {\n"
-        "    let x :: mut int <- a**-b;\n"
+        "let (a :: i64, b :: i64) -> f -> (r :: i64) {\n"
+        "    let x :: mut i64 <- a**-b;\n"
         "    x +<--1;\n"
         "    print <|-x;\n"
         "    x -|\n"
@@ -391,7 +391,7 @@ TEST_CASE("Lexer: a negative range end lexes <- unless it's spaced", "[lexer]") 
 
 // tests lexing a complete function and checking if it returns the expected tokens
 TEST_CASE("Lexer: a complete function lexes to the expected sequence", "[lexer]") {
-    const char* src = "let () -> start -> (code :: int) {\n    let x <- 42;\n    x -|\n}\n";
+    const char* src = "let () -> start -> (code :: i64) {\n    let x <- 42;\n    x -|\n}\n";
     CHECK(kindsOf(lexStr(src)) == (std::vector<K>{
         K::KwLet, K::LParen, K::RParen, K::RArrow, K::Identifier, K::RArrow,
         K::LParen, K::Identifier, K::ColonColon, K::TypeName, K::RParen, K::LBrace,

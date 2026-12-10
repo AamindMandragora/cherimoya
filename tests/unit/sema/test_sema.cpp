@@ -84,10 +84,10 @@ TEST_CASE("Sema: tests", "[sema]") {
     for (const char* bad : {"@test(5)", "@test(flaky <- 1)", "@test(traps <- 3)", "@test(timeout <- 0)", "@test(timeout <- 1.5)", "@test(timeout <- 1, timeout <- 2)"}) {
         CHECK(testErrors(std::string(bad) + " let () -> t -> () { }") == 1);
     }
-    CHECK(testErrors("@test let (n :: int) -> t -> () { }") == 1);
-    CHECK(testErrors("@test let () -> t -> (r :: int) { 0 -| }") == 1);
+    CHECK(testErrors("@test let (n :: i64) -> t -> () { }") == 1);
+    CHECK(testErrors("@test let () -> t -> (r :: i64) { 0 -| }") == 1);
     CHECK(testErrors("@test let x <- 1;") == 1);
-    CHECK(testErrors("@test let () -> t -> () { } let () -> start -> (code :: int) { 0 -| }") == 1);
+    CHECK(testErrors("@test let () -> t -> () { } let () -> start -> (code :: i64) { 0 -| }") == 1);
     // a test is only a test in a .toya file, and a .toya file without any gets a warning
     CHECK(semaErrors("@test let () -> t -> () { }") == 1);
     CHECK(Checked("let x <- 1;", Role::Tests).diag.warningCount() == 1);
@@ -96,18 +96,18 @@ TEST_CASE("Sema: tests", "[sema]") {
 
 // checks that bindings take their type from the annotation or the initializer, and that the two have to agree
 TEST_CASE("Sema: binding types", "[sema]") {
-    CHECK(symbolType("let x <- 5;", "x") == "int");
-    CHECK(symbolType("let x <- 2.5;", "x") == "float");
+    CHECK(symbolType("let x <- 5;", "x") == "i64");
+    CHECK(symbolType("let x <- 2.5;", "x") == "f64");
     CHECK(symbolType("let x <- true;", "x") == "bool");
-    CHECK(symbolType("let x :: int <- 5;", "x") == "int");
-    CHECK(symbolType("let x :: i64 <- 5;", "x") == "int");
-    CHECK(symbolType("let x :: f64 <- 1.0;", "x") == "float");
-    CHECK(symbolType("let x :: mut <- 5;", "x") == "int");
-    CHECK(symbolType("let x :: mut int <- _;", "x") == "int");
-    CHECK(symbolType("let x <- 5; let y <- x;", "y") == "int");
+    CHECK(symbolType("let x :: i64 <- 5;", "x") == "i64");
+    CHECK(symbolType("let x :: i64 <- 5;", "x") == "i64");
+    CHECK(symbolType("let x :: f64 <- 1.0;", "x") == "f64");
+    CHECK(symbolType("let x :: mut <- 5;", "x") == "i64");
+    CHECK(symbolType("let x :: mut i64 <- _;", "x") == "i64");
+    CHECK(symbolType("let x <- 5; let y <- x;", "y") == "i64");
     CHECK(semaErrors("let x :: bool <- 5;") == 1);
     CHECK(semaErrors("let x <- _;") == 1);
-    CHECK(semaErrors("let x :: int <- 2.5;") == 1);
+    CHECK(semaErrors("let x :: i64 <- 2.5;") == 1);
 }
 
 // checks that every name resolves, that one scope can't declare a name twice, and that inner scopes can shadow
@@ -121,56 +121,56 @@ TEST_CASE("Sema: name resolution and lexical scopes", "[sema]") {
 
 // checks the passes over a list of statements: functions are visible before they're defined, function bodies see every name around them, and lets elsewhere are only visible after
 TEST_CASE("Sema: functions and the three passes over a statement list", "[sema]") {
-    CHECK(symbolType("let (a :: int, b :: int) -> f -> (r :: bool) { a < b -| }", "f") == "(int, int) : bool");
+    CHECK(symbolType("let (a :: i64, b :: i64) -> f -> (r :: bool) { a < b -| }", "f") == "(i64, i64) : bool");
     CHECK(symbolType("let () -> f -> () { }", "f") == "() : void");
-    CHECK(symbolType("let (a :: int) -> f -> (r :: int) { let y <- a; y -| }", "y") == "int");
+    CHECK(symbolType("let (a :: i64) -> f -> (r :: i64) { let y <- a; y -| }", "y") == "i64");
     CHECK(semaErrors("let () -> f -> () { h(); } let () -> h -> () { }") == 0);
     CHECK(semaErrors("let () -> f -> () { let y <- LIMIT; } let LIMIT <- 4;") == 0);
     CHECK(semaErrors("let y <- LIMIT; let LIMIT <- 4;") == 1);
     CHECK(semaErrors("let (a) -> f -> () { }") == 1);
     CHECK(semaErrors("let () -> f -> () { } let () -> f -> () { }") == 1);
-    CHECK(semaErrors("let () -> f -> (r :: int) { let y <- r; 0 -| }") == 1);
+    CHECK(semaErrors("let () -> f -> (r :: i64) { let y <- r; 0 -| }") == 1);
     // a signature is resolved once, so each of its mistakes is reported once
-    CHECK(semaErrors("let (x :: string) -> f -> (r :: string) { }") == 2);
-    CHECK(semaErrors("let () -> f -> (a :: int, b :: int) { }") == 1);
+    CHECK(semaErrors("let (x :: Point) -> f -> (r :: Point) { }") == 2);
+    CHECK(semaErrors("let () -> f -> (a :: i64, b :: i64) { }") == 1);
     CHECK(semaErrors("let () -> f -> (r) { }") == 1);
 }
 
 // checks that nested functions are hoisted in their block but can't reach the locals of the function around them
 TEST_CASE("Sema: nested functions", "[sema]") {
     CHECK(semaErrors("let () -> f -> () { g(); let () -> g -> () { } }") == 0);
-    CHECK(semaErrors("let (n :: int) -> f -> () { let () -> g -> () { let y <- n; } }") == 1);
+    CHECK(semaErrors("let (n :: i64) -> f -> () { let () -> g -> () { let y <- n; } }") == 1);
     CHECK(semaErrors("let N <- 3; let () -> f -> () { let () -> g -> () { let y <- N; } }") == 0);
     CHECK(semaErrors("let () -> f -> () { let () -> g -> () { h(); } let () -> h -> () { } }") == 0);
 }
 
 // checks that predicates in refinements, obligations, and assertions resolve their names and are bools
 TEST_CASE("Sema: refinements and contracts", "[sema]") {
-    CHECK(semaErrors("let (a :: int {a >= 0}) -> f -> () { }") == 0);
-    CHECK(semaErrors("let (a :: int {b >= 0}) -> f -> () { }") == 1);
-    CHECK(semaErrors("let (a :: int {a}) -> f -> () { }") == 1);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int {r >= a}) { a -| }") == 0);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) wit {r >= a} { a -| }") == 0);
-    CHECK(semaErrors("let x :: int {p : p > 0} <- 5;") == 0);
-    CHECK(semaErrors("let x :: int {x > 0} <- 5;") == 0);
+    CHECK(semaErrors("let (a :: i64 {a >= 0}) -> f -> () { }") == 0);
+    CHECK(semaErrors("let (a :: i64 {b >= 0}) -> f -> () { }") == 1);
+    CHECK(semaErrors("let (a :: i64 {a}) -> f -> () { }") == 1);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64 {r >= a}) { a -| }") == 0);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) wit {r >= a} { a -| }") == 0);
+    CHECK(semaErrors("let x :: i64 {p : p > 0} <- 5;") == 0);
+    CHECK(semaErrors("let x :: i64 {x > 0} <- 5;") == 0);
     CHECK(semaErrors("assert (true);") == 0);
     CHECK(semaErrors("assert (1);") == 1);
 }
 
 // checks that operators take the core types they're defined on, and that both sides have to agree
 TEST_CASE("Sema: operators", "[sema]") {
-    CHECK(symbolType("let x <- 1 + 2 * 3;", "x") == "int");
-    CHECK(symbolType("let x <- 1.5 / 2.0;", "x") == "float");
-    CHECK(symbolType("let x <- 7.5 % 2.0;", "x") == "float");
-    CHECK(symbolType("let x <- -3;", "x") == "int");
+    CHECK(symbolType("let x <- 1 + 2 * 3;", "x") == "i64");
+    CHECK(symbolType("let x <- 1.5 / 2.0;", "x") == "f64");
+    CHECK(symbolType("let x <- 7.5 % 2.0;", "x") == "f64");
+    CHECK(symbolType("let x <- -3;", "x") == "i64");
     CHECK(symbolType("let x <- 1 < 2;", "x") == "bool");
     CHECK(symbolType("let x <- 0 <= 1 < 2;", "x") == "bool");
     CHECK(symbolType("let x <- true = false;", "x") == "bool");
     CHECK(symbolType("let x <- 1.0 !== 2.0;", "x") == "bool");
-    CHECK(symbolType("let x <- 6 & 3 | 1 << 2;", "x") == "int");
-    CHECK(symbolType("let x <- ~0;", "x") == "int");
+    CHECK(symbolType("let x <- 6 & 3 | 1 << 2;", "x") == "i64");
+    CHECK(symbolType("let x <- ~0;", "x") == "i64");
     CHECK(symbolType("let x <- !true && false ^^ true || false;", "x") == "bool");
-    CHECK(symbolType("let x <- 1 + 2.5;", "x") == "float");
+    CHECK(symbolType("let x <- 1 + 2.5;", "x") == "f64");
     CHECK(semaErrors("let x <- 1 + true;") == 1);
     CHECK(semaErrors("let x <- 1.0 & 2.0;") == 1);
     CHECK(semaErrors("let x <- 1 && 2;") == 1);
@@ -184,10 +184,10 @@ TEST_CASE("Sema: operators", "[sema]") {
 
 // checks calls and pipes against the called function's signature
 TEST_CASE("Sema: calls and pipes", "[sema]") {
-    const std::string fns = "let (a :: int, b :: int) -> add -> (r :: int) { a + b -| } let (a :: int) -> inc -> (r :: int) { a + 1 -| } let () -> tick -> () { } ";
-    CHECK(symbolType(fns + "let x <- add(1, 2);", "x") == "int");
-    CHECK(symbolType(fns + "let x <- 1 |> inc |> inc;", "x") == "int");
-    CHECK(symbolType(fns + "let x <- inc <| inc <| 1 + 2;", "x") == "int");
+    const std::string fns = "let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| } let (a :: i64) -> inc -> (r :: i64) { a + 1 -| } let () -> tick -> () { } ";
+    CHECK(symbolType(fns + "let x <- add(1, 2);", "x") == "i64");
+    CHECK(symbolType(fns + "let x <- 1 |> inc |> inc;", "x") == "i64");
+    CHECK(symbolType(fns + "let x <- inc <| inc <| 1 + 2;", "x") == "i64");
     CHECK(semaErrors(fns + "let x <- add(1);") == 1);
     CHECK(semaErrors(fns + "let x <- inc(1, 2, 3);") == 1);
     CHECK(semaErrors(fns + "let x <- add(1, true);") == 1);
@@ -195,18 +195,18 @@ TEST_CASE("Sema: calls and pipes", "[sema]") {
     CHECK(semaErrors(fns + "tick();") == 0);
     CHECK(semaErrors(fns + "let x <- 5; x(1);") == 1);
     CHECK(semaErrors(fns + "let g <- inc;") == 1);
-    CHECK(symbolType(fns + "let x <- 2 |> add(1);", "x") == "int");
+    CHECK(symbolType(fns + "let x <- 2 |> add(1);", "x") == "i64");
     CHECK(semaErrors(fns + "let x <- 2 |> add(a <- 1);") == 2);
-    CHECK(semaErrors(fns + "let x <- float(1);") == 0);
+    CHECK(semaErrors(fns + "let x <- f64(1);") == 0);
 }
 
 // checks named arguments, which go after the unnamed ones and name an input once, and defaults, which see the inputs before them, have to fit their input, and only go on inputs
 TEST_CASE("Sema: named arguments and defaults", "[sema]") {
-    const std::string fns = "let (a :: int, b :: int <- 10, c :: int <- a + b) -> f -> (r :: int) { a + b + c -| } ";
+    const std::string fns = "let (a :: i64, b :: i64 <- 10, c :: i64 <- a + b) -> f -> (r :: i64) { a + b + c -| } ";
     for (const char* call : {"f(1)", "f(1, 2)", "f(1, 2, 3)", "f(1, c <- 3)", "f(c <- 3, a <- 1)", "f(a <- 1)", "1 |> f(c <- 3)", "f(b <- 2) <| 1", "1 |> f"}) {
         CHECK(semaErrors(fns + "let x <- " + call + ";") == 0);
     }
-    CHECK(symbolType(fns + "let x <- f(c <- 3, a <- 1);", "x") == "int");
+    CHECK(symbolType(fns + "let x <- f(c <- 3, a <- 1);", "x") == "i64");
     CHECK(semaErrors(fns + "let x <- f();") == 1);
     CHECK(semaErrors(fns + "let x <- f(b <- 1);") == 1);
     CHECK(semaErrors(fns + "let x <- f(1, d <- 1);") == 1);
@@ -215,32 +215,32 @@ TEST_CASE("Sema: named arguments and defaults", "[sema]") {
     CHECK(semaErrors(fns + "let x <- f(1, 2, 3, 4);") == 1);
     CHECK(semaErrors(fns + "let x <- f(1, b <- true);") == 1);
     CHECK(semaErrors(fns + "let x <- 1 |> f(a <- 2);") == 1);
-    CHECK(semaErrors("let (a :: int <- true) -> g -> () { }") == 1);
-    CHECK(semaErrors("let (a :: int <- b, b :: int) -> g -> () { }") == 1);
-    CHECK(semaErrors("let (a :: int <- { 1 -| g }) -> g -> () { }") == 1);
-    CHECK(semaErrors("let () -> g -> (r :: int <- 1) { 1 -| }") == 1);
+    CHECK(semaErrors("let (a :: i64 <- true) -> g -> () { }") == 1);
+    CHECK(semaErrors("let (a :: i64 <- b, b :: i64) -> g -> () { }") == 1);
+    CHECK(semaErrors("let (a :: i64 <- { 1 -| g }) -> g -> () { }") == 1);
+    CHECK(semaErrors("let () -> g -> (r :: i64 <- 1) { 1 -| }") == 1);
     CHECK(semaErrors("let x <- i32(v <- 1);") == 1);
 }
 
 // checks array literals, which take their elements' type the way an operator takes its operands', sizes known when the program compiles, including constants declared anywhere in a signature's scope, indexing by unsigned integers, len, and comparing arrays
 TEST_CASE("Sema: arrays", "[sema]") {
-    CHECK(symbolType("let xs <- [1, 2, 3];", "xs") == "arr[3, int]");
-    CHECK(symbolType("let xs <- [1, 2.5];", "xs") == "arr[2, float]");
+    CHECK(symbolType("let xs <- [1, 2, 3];", "xs") == "arr[3, i64]");
+    CHECK(symbolType("let xs <- [1, 2.5];", "xs") == "arr[2, f64]");
     CHECK(symbolType("let x :: i8 <- 1; let xs <- [1, x];", "xs") == "arr[2, i8]");
-    CHECK(symbolType("let m <- [[1, 2], [3, 4], [5, 6]];", "m") == "arr[3, arr[2, int]]");
+    CHECK(symbolType("let m <- [[1, 2], [3, 4], [5, 6]];", "m") == "arr[3, arr[2, i64]]");
     CHECK(semaErrors("let xs :: arr[3, i8] <- [1, 2, 3];") == 0);
-    CHECK(semaErrors("let xs :: arr[3, int] <- [1, 2];") == 1);
+    CHECK(semaErrors("let xs :: arr[3, i64] <- [1, 2];") == 1);
     CHECK(semaErrors("let xs <- [1, true];") == 1);
     CHECK(semaErrors("let xs <- [];") == 1);
-    CHECK(semaErrors("let xs :: arr[0, int] <- [];") == 0);
+    CHECK(semaErrors("let xs :: arr[0, i64] <- [];") == 0);
     // sizes
-    CHECK(semaErrors("let N <- 2 + 1; let xs :: arr[N, int] <- [1, 2, 3];") == 0);
-    CHECK(semaErrors("let (xs :: arr[N, int]) -> first -> (r :: int) { xs[0] -| } let N <- 2;") == 0);
-    CHECK(semaErrors("let n :: mut <- 3; let xs :: arr[n, mut int] <- _;") == 1);
-    CHECK(semaErrors("let xs :: arr[2 - 3, int] <- _;") == 1);
+    CHECK(semaErrors("let N <- 2 + 1; let xs :: arr[N, i64] <- [1, 2, 3];") == 0);
+    CHECK(semaErrors("let (xs :: arr[N, i64]) -> first -> (r :: i64) { xs[0] -| } let N <- 2;") == 0);
+    CHECK(semaErrors("let n :: mut <- 3; let xs :: arr[n, mut i64] <- _;") == 1);
+    CHECK(semaErrors("let xs :: arr[2 - 3, i64] <- _;") == 1);
     // indexing and len
-    CHECK(symbolType("let xs <- [1, 2]; let a <- xs[1];", "a") == "int");
-    CHECK(symbolType("let m <- [[1, 2]]; let a <- m[0][1];", "a") == "int");
+    CHECK(symbolType("let xs <- [1, 2]; let a <- xs[1];", "a") == "i64");
+    CHECK(symbolType("let m <- [[1, 2]]; let a <- m[0][1];", "a") == "i64");
     CHECK(symbolType("let xs <- [1, 2]; let n <- xs.len();", "n") == "i64u");
     CHECK(semaErrors("let xs <- [1, 2]; let i :: i8u <- 1; let a <- xs[i];") == 0);
     CHECK(semaErrors("let xs <- [1, 2]; let a <- xs[2];") == 1);
@@ -254,21 +254,21 @@ TEST_CASE("Sema: arrays", "[sema]") {
 // checks ranges: their elements' type, picked like a pack's, what each kind of element allows, a stride and markers that agree with each other, ranges of floats with no stride, which are intervals, and what a range can do
 TEST_CASE("Sema: ranges", "[sema]") {
     // types
-    CHECK(symbolType("let n <- 5; let r <- [0, ..., <n];", "r") == "range[int]");
+    CHECK(symbolType("let n <- 5; let r <- [0, ..., <n];", "r") == "range[i64]");
     CHECK(symbolType("let n :: i8u <- 5; let r <- [0, ..., n];", "r") == "range[i8u]");
-    CHECK(symbolType("let r <- ['a', ..., 'z'];", "r") == "range[char]");
-    CHECK(symbolType("let r <- [0, ..., 2.5];", "r") == "range[float]");
-    CHECK(symbolType("let r :: range[boolf] <- [0, ..., 1];", "r") == "range[boolf]");
+    CHECK(symbolType("let r <- ['a', ..., 'z'];", "r") == "range[ascii]");
+    CHECK(symbolType("let r <- [0, ..., 2.5];", "r") == "range[f64]");
+    CHECK(symbolType("let r :: range[fool] <- [0, ..., 1];", "r") == "range[fool]");
     CHECK(symbolType("let r :: range[rune] <- ['a', ..., 'z'];", "r") == "range[rune]");
-    CHECK(symbolType("let r <- [0, ...];", "r") == "range[int]");
-    CHECK(symbolType("let r <- [..., <0];", "r") == "range[int]");
+    CHECK(symbolType("let r <- [0, ...];", "r") == "range[i64]");
+    CHECK(symbolType("let r <- [..., <0];", "r") == "range[i64]");
     CHECK(semaErrors("let (r :: range[i32]) -> f -> (x :: i32) { r[i64u(0)] -| }") == 0);
     // what a range can hold, and its elements having one type
     CHECK(semaCodes("let r <- [true, ..., false];") == std::vector<std::string>{"S088"});
     CHECK(semaCodes("let r :: range[bool] <- [true, ..., false];") == std::vector<std::string>{"S088"});
-    CHECK(semaCodes("let r :: range[int, int] <- [0, ..., 5];") == std::vector<std::string>{"S093"});
+    CHECK(semaCodes("let r :: range[i64, i64] <- [0, ..., 5];") == std::vector<std::string>{"S093"});
     CHECK(semaCodes("let a :: i32 <- 1; let b <- 2; let r <- [b, ..., a];") == std::vector<std::string>{"S089"});
-    CHECK(semaCodes("let a :: i32 <- 1; let r :: range[int] <- [0, ..., a];") == std::vector<std::string>{"S025"});
+    CHECK(semaCodes("let a :: i32 <- 1; let r :: range[i64] <- [0, ..., a];") == std::vector<std::string>{"S025"});
     // strides and markers the program knows when it compiles
     CHECK(semaCodes("let r <- [3, 3, ..., 10];") == std::vector<std::string>{"S090"});
     CHECK(semaCodes("let r <- [10, 8, ..., <0];") == std::vector<std::string>{"S091"});
@@ -277,7 +277,7 @@ TEST_CASE("Sema: ranges", "[sema]") {
     CHECK(semaCodes("let r <- [>0, ..., >10];") == std::vector<std::string>{"S091"});
     CHECK(semaCodes("let r :: mut <- [0, ..., 5]; r[0] <- 3;") == std::vector<std::string>{"S095"});
     CHECK(semaCodes("let r <- [0, ..., 5]; r[0] <- 3;") == std::vector<std::string>{"S095"});
-    CHECK(semaCodes("let rs :: arr[1, mut range[int]] <- [[0, ..., 5]]; rs[0][1] <- 3;") == std::vector<std::string>{"S095"});
+    CHECK(semaCodes("let rs :: arr[1, mut range[i64]] <- [[0, ..., 5]]; rs[0][1] <- 3;") == std::vector<std::string>{"S095"});
     CHECK(semaErrors("let r <- [10, 8, ..., >0];") == 0);
     CHECK(semaErrors("let r <- [<10, 8, ..., >0];") == 0);
     CHECK(semaErrors("let r <- [5, ..., 0];") == 0);
@@ -288,7 +288,7 @@ TEST_CASE("Sema: ranges", "[sema]") {
     CHECK(symbolType("let r :: range[i8] <- [0, ..., 5]; let k <- r.len();", "k") == "i8u");
     CHECK(symbolType("let r <- ['a', ..., 'z']; let k <- r.len();", "k") == "i8u");
     CHECK(symbolType("let r :: range[rune] <- ['a', ..., 'z']; let k <- r.len();", "k") == "i32u");
-    CHECK(symbolType("let r :: range[boolf] <- [0, ..., 1]; let k <- r.len();", "k") == "i8u");
+    CHECK(symbolType("let r :: range[fool] <- [0, ..., 1]; let k <- r.len();", "k") == "i8u");
     CHECK(symbolType("let r :: range[f32] <- [0.0, 0.5, ..., 1.0]; let k <- r.len();", "k") == "i32u");
     CHECK(symbolType("let r <- [0.0, 0.5, ..., 1.0]; let k <- r |> .len;", "k") == "i64u");
     // indexing, has, and equality
@@ -308,10 +308,10 @@ TEST_CASE("Sema: ranges", "[sema]") {
     CHECK(semaCodes("let r <- [0.0, ..., 1.0]; let x <- r[i64u(0)];") == std::vector<std::string>{"S092"});
     CHECK(semaCodes("let k <- [0.0, ...].len();") == std::vector<std::string>{"S092"});
     CHECK(semaErrors("let r <- [0.0, 0.5, ..., 1.0]; let k <- r.len();") == 0);
-    CHECK(semaErrors("let (r :: range[float]) -> f -> (k :: i64u) { r.len() -| }") == 0);
+    CHECK(semaErrors("let (r :: range[f64]) -> f -> (k :: i64u) { r.len() -| }") == 0);
     // Python's range is a range
     CHECK(semaCodes("let r <- range(10);") == std::vector<std::string>{"S094"});
-    CHECK(semaErrors("let (n :: int) -> range -> (r :: int) { n -| } let a <- range(5);") == 0);
+    CHECK(semaErrors("let (n :: i64) -> range -> (r :: i64) { n -| } let a <- range(5);") == 0);
 }
 
 // checks methods, which only protocols give a type, where the only one so far is Sized's len, called on its object or piped into with its dot, and never called like a function, which is a function of that name if there is one
@@ -320,8 +320,8 @@ TEST_CASE("Sema: methods", "[sema]") {
     CHECK(symbolType("let xs <- [1, 2]; let n <- xs |> .len;", "n") == "i64u");
     CHECK(symbolType("let xs <- [1, 2]; let n <- .len <| xs;", "n") == "i64u");
     CHECK(symbolType("let m <- [[1, 2]]; let n <- m[0].len();", "n") == "i64u");
-    CHECK(symbolType("let (xs :: arr[2, int]) -> len -> (r :: int) { 0 -| } let n <- len([1, 2]);", "n") == "int");
-    CHECK(semaErrors("let (n :: int) -> len -> (r :: int) { n -| } let a <- len(5);") == 0);
+    CHECK(symbolType("let (xs :: arr[2, i64]) -> len -> (r :: i64) { 0 -| } let n <- len([1, 2]);", "n") == "i64");
+    CHECK(semaErrors("let (n :: i64) -> len -> (r :: i64) { n -| } let a <- len(5);") == 0);
     CHECK(semaCodes("let xs <- [1, 2]; let n <- len(xs);") == std::vector<std::string>{"S087"});
     CHECK(semaCodes("let xs <- [1, 2]; let n <- xs |> len;") == std::vector<std::string>{"S087"});
     CHECK(semaCodes("let a <- len(5);") == std::vector<std::string>{"S087"});
@@ -340,17 +340,17 @@ TEST_CASE("Sema: methods", "[sema]") {
 
 // checks where mut sits on an array: on its elements, they can be written, in front, the whole array can be replaced, a bare mut on an inferred type allows both at every level, and an uninitialized array needs one of them
 TEST_CASE("Sema: array mutability", "[sema]") {
-    CHECK(semaErrors("let xs :: arr[2, mut int] <- [1, 2]; xs[0] <- 3; xs[1] +<- 1;") == 0);
-    CHECK(semaErrors("let xs :: arr[2, mut int] <- [1, 2]; xs <- [3, 4];") == 1);
-    CHECK(semaErrors("let xs :: mut arr[2, int] <- [1, 2]; xs <- [3, 4];") == 0);
-    CHECK(semaErrors("let xs :: mut arr[2, int] <- [1, 2]; xs[0] <- 3;") == 1);
+    CHECK(semaErrors("let xs :: arr[2, mut i64] <- [1, 2]; xs[0] <- 3; xs[1] +<- 1;") == 0);
+    CHECK(semaErrors("let xs :: arr[2, mut i64] <- [1, 2]; xs <- [3, 4];") == 1);
+    CHECK(semaErrors("let xs :: mut arr[2, i64] <- [1, 2]; xs <- [3, 4];") == 0);
+    CHECK(semaErrors("let xs :: mut arr[2, i64] <- [1, 2]; xs[0] <- 3;") == 1);
     CHECK(semaErrors("let m :: mut <- [[1, 2], [3, 4]]; m[0][1] <- 5; m[1] <- [0, 0]; m <- m;") == 0);
-    CHECK(semaErrors("let m :: arr[2, mut arr[2, int]] <- [[1, 2], [3, 4]]; m[1] <- [0, 0];") == 0);
-    CHECK(semaErrors("let m :: arr[2, mut arr[2, int]] <- [[1, 2], [3, 4]]; m[0][1] <- 5;") == 1);
-    CHECK(semaErrors("let (xs :: arr[2, mut int]) -> f -> () { xs[0] <- 1; }") == 0);
-    CHECK(semaErrors("let (xs :: arr[2, int]) -> f -> () { xs[0] <- 1; }") == 1);
-    CHECK(semaErrors("let v :: arr[4, mut int] <- _; v[0] <- 1;") == 0);
-    CHECK(semaErrors("let v :: arr[4, int] <- _;") == 1);
+    CHECK(semaErrors("let m :: arr[2, mut arr[2, i64]] <- [[1, 2], [3, 4]]; m[1] <- [0, 0];") == 0);
+    CHECK(semaErrors("let m :: arr[2, mut arr[2, i64]] <- [[1, 2], [3, 4]]; m[0][1] <- 5;") == 1);
+    CHECK(semaErrors("let (xs :: arr[2, mut i64]) -> f -> () { xs[0] <- 1; }") == 0);
+    CHECK(semaErrors("let (xs :: arr[2, i64]) -> f -> () { xs[0] <- 1; }") == 1);
+    CHECK(semaErrors("let v :: arr[4, mut i64] <- _; v[0] <- 1;") == 0);
+    CHECK(semaErrors("let v :: arr[4, i64] <- _;") == 1);
     CHECK(semaErrors("let () -> f -> () { [1, 2][0] <- 3; }") == 1);
 }
 
@@ -370,18 +370,18 @@ TEST_CASE("Sema: assignments", "[sema]") {
 TEST_CASE("Sema: mutability", "[sema]") {
     CHECK(semaErrors("let x <- 1; x <- 2;") == 1);
     CHECK(semaErrors("let x <- 1; x +<- 2;") == 1);
-    CHECK(semaErrors("let (n :: int) -> f -> () { n <- 2; }") == 1);
-    CHECK(semaErrors("let (n :: mut int) -> f -> () { n <- 2; }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> f -> () { n <- 2; }") == 1);
+    CHECK(semaErrors("let (n :: mut i64) -> f -> () { n <- 2; }") == 0);
     CHECK(semaErrors("let () -> f -> () { } f <- 2;") == 1);
-    CHECK(semaErrors("let x :: int <- _;") == 1);
-    CHECK(semaErrors("let x :: mut int <- _; x <- 5;") == 0);
+    CHECK(semaErrors("let x :: i64 <- _;") == 1);
+    CHECK(semaErrors("let x :: mut i64 <- _; x <- 5;") == 0);
     CHECK(semaErrors("let x :: mut <- 1; { x <- 2; }") == 0);
-    CHECK(semaErrors("let (n :: string) -> f -> () { n <- 2; }") == 2);
+    CHECK(semaErrors("let (n :: Point) -> f -> () { n <- 2; }") == 2);
 }
 
 // checks that a value can't be dropped without an explicit discard
 TEST_CASE("Sema: discards", "[sema]") {
-    const std::string fns = "let (a :: int) -> inc -> (r :: int) { a + 1 -| } let () -> tick -> () { } ";
+    const std::string fns = "let (a :: i64) -> inc -> (r :: i64) { a + 1 -| } let () -> tick -> () { } ";
     CHECK(semaErrors(fns + "inc(1);") == 1);
     CHECK(semaErrors(fns + "_ <- inc(1);") == 0);
     CHECK(semaErrors(fns + "tick();") == 0);
@@ -394,85 +394,85 @@ TEST_CASE("Sema: discards", "[sema]") {
 TEST_CASE("Sema: handles", "[sema]") {
     // a length the program only knows at run time, which makes an array on the heap
     const std::string K = "let k :: mut i64u <- 3; ";
-    CHECK(symbolType(K + "let xs <- arr[k, mut int]();", "xs") == "arr[int]");
+    CHECK(symbolType(K + "let xs <- arr[k, mut i64]();", "xs") == "arr[i64]");
     CHECK(symbolType(K + "let xs <- arr[k, i8](1);", "xs") == "arr[i8]");
-    CHECK(symbolType(K + "let xs <- arr[int]([1, 2, 3]);", "xs") == "arr[int]");
-    CHECK(symbolType(K + "let p <- ptr[int](5);", "p") == "ptr[int]");
-    CHECK(symbolType(K + "let m <- arr[k, mut arr[int]](arr[int]([1]));", "m") == "arr[arr[int]]");
-    CHECK(symbolType(K + "let n :: mut i8u <- 3; let xs <- arr[n, int]();", "xs") == "arr[int]");
-    CHECK(symbolType(K + "let xs <- [1, 2] |> arr[int];", "xs") == "arr[int]");
+    CHECK(symbolType(K + "let xs <- arr[i64]([1, 2, 3]);", "xs") == "arr[i64]");
+    CHECK(symbolType(K + "let p <- ptr[i64](5);", "p") == "ptr[i64]");
+    CHECK(symbolType(K + "let m <- arr[k, mut arr[i64]](arr[i64]([1]));", "m") == "arr[arr[i64]]");
+    CHECK(symbolType(K + "let n :: mut i8u <- 3; let xs <- arr[n, i64]();", "xs") == "arr[i64]");
+    CHECK(symbolType(K + "let xs <- [1, 2] |> arr[i64];", "xs") == "arr[i64]");
     // a length the program knows when it compiles makes a fixed array
-    CHECK(symbolType("let xs <- arr[3, int](7);", "xs") == "arr[3, int]");
-    CHECK(symbolType("let N <- 2 + 2; let xs <- arr[N, int]();", "xs") == "arr[4, int]");
-    CHECK(semaErrors("let xs <- arr[3, mut int](_); xs[0] <- 1;") == 0);
-    CHECK(semaErrors("let xs <- arr[3, int](); xs[0] <- 1;") == 1);
+    CHECK(symbolType("let xs <- arr[3, i64](7);", "xs") == "arr[3, i64]");
+    CHECK(symbolType("let N <- 2 + 2; let xs <- arr[N, i64]();", "xs") == "arr[4, i64]");
+    CHECK(semaErrors("let xs <- arr[3, mut i64](_); xs[0] <- 1;") == 0);
+    CHECK(semaErrors("let xs <- arr[3, i64](); xs[0] <- 1;") == 1);
     // making them wrong
-    CHECK(semaErrors("let n :: mut <- 3; let xs <- arr[n, int]();") == 1);
-    CHECK(semaErrors("let xs <- arr[true, int]();") == 1);
-    CHECK(semaErrors(K + "let xs <- arr[mut int](k, 0);") == 1);
-    CHECK(semaErrors(K + "let xs <- arr[int](true);") == 1);
-    CHECK(semaErrors(K + "let xs <- arr[int]();") == 1);
-    CHECK(semaErrors(K + "let xs <- arr[k, int](2, 3);") == 1);
-    CHECK(semaErrors(K + "let xs <- arr[k, int](true);") == 1);
+    CHECK(semaErrors("let n :: mut <- 3; let xs <- arr[n, i64]();") == 1);
+    CHECK(semaErrors("let xs <- arr[true, i64]();") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[mut i64](k, 0);") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[i64](true);") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[i64]();") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[k, i64](2, 3);") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[k, i64](true);") == 1);
     CHECK(semaErrors(K + "let ys <- [1, 2]; let xs <- arr[i8](ys);") == 1);
-    CHECK(semaErrors(K + "let xs <- arr[int]([1, 2], 0);") == 1);
-    CHECK(semaErrors(K + "let p <- ptr[int](1, 2);") == 1);
-    CHECK(semaErrors(K + "let p <- ptr[int](true);") == 1);
-    CHECK(semaErrors(K + "let p <- ptr[int](v <- 1);") == 1);
-    CHECK(semaErrors(K + "let ps <- arr[k, mut ptr[int]]();") == 1);
-    CHECK(semaErrors(K + "let ps <- arr[k, mut ptr[int]](ptr[int](1));") == 0);
-    CHECK(semaErrors(K + "let xs <- arr[k, mut int](_);") == 0);
-    CHECK(semaErrors(K + "let xs <- arr[k, int](_);") == 1);
-    CHECK(semaErrors(K + "let ps <- arr[k, mut ptr[int]](_);") == 1);
-    CHECK(semaErrors(K + "let p :: ptr[A, int] <- ptr[int](1);") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[i64]([1, 2], 0);") == 1);
+    CHECK(semaErrors(K + "let p <- ptr[i64](1, 2);") == 1);
+    CHECK(semaErrors(K + "let p <- ptr[i64](true);") == 1);
+    CHECK(semaErrors(K + "let p <- ptr[i64](v <- 1);") == 1);
+    CHECK(semaErrors(K + "let ps <- arr[k, mut ptr[i64]]();") == 1);
+    CHECK(semaErrors(K + "let ps <- arr[k, mut ptr[i64]](ptr[i64](1));") == 0);
+    CHECK(semaErrors(K + "let xs <- arr[k, mut i64](_);") == 0);
+    CHECK(semaErrors(K + "let xs <- arr[k, i64](_);") == 1);
+    CHECK(semaErrors(K + "let ps <- arr[k, mut ptr[i64]](_);") == 1);
+    CHECK(semaErrors(K + "let p :: ptr[A, i64] <- ptr[i64](1);") == 1);
     // using them
-    CHECK(symbolType(K + "let xs <- arr[k, int](); let a <- xs[2];", "a") == "int");
-    CHECK(symbolType(K + "let xs <- arr[k, int](); let n <- xs.len();", "n") == "i64u");
-    CHECK(symbolType(K + "let p <- ptr[int](5); let v <- p[];", "v") == "int");
-    CHECK(semaErrors(K + "let xs <- arr[k, int](); let a <- xs[9];") == 0);
-    CHECK(semaErrors(K + "let xs <- arr[k, int](); let a <- xs[];") == 1);
-    CHECK(semaErrors(K + "let p <- ptr[int](5); let a <- p[0];") == 1);
-    CHECK(semaErrors(K + "let p <- ptr[int](5); let n <- p.len();") == 1);
-    CHECK(semaErrors(K + "let a <- arr[k, int](); let b <- arr[k, int](); let s <- a = b; let d <- a == b;") == 0);
-    CHECK(semaErrors(K + "let a <- arr[k, int](); let b <- arr[k, int](); let s <- a < b;") == 1);
-    CHECK(semaErrors(K + "let a <- arr[k, int](); let b <- arr[k, i8](); let s <- a = b;") == 1);
+    CHECK(symbolType(K + "let xs <- arr[k, i64](); let a <- xs[2];", "a") == "i64");
+    CHECK(symbolType(K + "let xs <- arr[k, i64](); let n <- xs.len();", "n") == "i64u");
+    CHECK(symbolType(K + "let p <- ptr[i64](5); let v <- p[];", "v") == "i64");
+    CHECK(semaErrors(K + "let xs <- arr[k, i64](); let a <- xs[9];") == 0);
+    CHECK(semaErrors(K + "let xs <- arr[k, i64](); let a <- xs[];") == 1);
+    CHECK(semaErrors(K + "let p <- ptr[i64](5); let a <- p[0];") == 1);
+    CHECK(semaErrors(K + "let p <- ptr[i64](5); let n <- p.len();") == 1);
+    CHECK(semaErrors(K + "let a <- arr[k, i64](); let b <- arr[k, i64](); let s <- a = b; let d <- a == b;") == 0);
+    CHECK(semaErrors(K + "let a <- arr[k, i64](); let b <- arr[k, i64](); let s <- a < b;") == 1);
+    CHECK(semaErrors(K + "let a <- arr[k, i64](); let b <- arr[k, i8](); let s <- a = b;") == 1);
     // mut sits where it says, and a binding left to inference writes what the call says
-    CHECK(semaErrors(K + "let xs <- arr[k, mut int](); xs[0] <- 1;") == 0);
-    CHECK(semaErrors(K + "let xs <- arr[k, int](); xs[0] <- 1;") == 1);
-    CHECK(semaErrors(K + "let xs :: arr[int] <- arr[k, mut int](); xs[0] <- 1;") == 1);
-    CHECK(semaErrors(K + "let p <- ptr[mut int](1); p[] <- 2;") == 0);
-    CHECK(semaErrors(K + "let p <- ptr[int](1); p[] <- 2;") == 1);
-    CHECK(semaErrors(K + "let p :: mut ptr[int] <- ptr[int](1); p <- ptr[int](2);") == 0);
-    CHECK(semaErrors(K + "let p <- ptr[int](1); p <- ptr[int](2);") == 1);
-    CHECK(semaErrors(K + "let m <- arr[k, mut arr[mut int]](arr[k, mut int]()); m[0][1] <- 3;") == 0);
-    CHECK(semaErrors(K + "let m <- arr[k, mut arr[int]](arr[k, int]()); m[0][1] <- 3;") == 1);
+    CHECK(semaErrors(K + "let xs <- arr[k, mut i64](); xs[0] <- 1;") == 0);
+    CHECK(semaErrors(K + "let xs <- arr[k, i64](); xs[0] <- 1;") == 1);
+    CHECK(semaErrors(K + "let xs :: arr[i64] <- arr[k, mut i64](); xs[0] <- 1;") == 1);
+    CHECK(semaErrors(K + "let p <- ptr[mut i64](1); p[] <- 2;") == 0);
+    CHECK(semaErrors(K + "let p <- ptr[i64](1); p[] <- 2;") == 1);
+    CHECK(semaErrors(K + "let p :: mut ptr[i64] <- ptr[i64](1); p <- ptr[i64](2);") == 0);
+    CHECK(semaErrors(K + "let p <- ptr[i64](1); p <- ptr[i64](2);") == 1);
+    CHECK(semaErrors(K + "let m <- arr[k, mut arr[mut i64]](arr[k, mut i64]()); m[0][1] <- 3;") == 0);
+    CHECK(semaErrors(K + "let m <- arr[k, mut arr[i64]](arr[k, i64]()); m[0][1] <- 3;") == 1);
     // nothing proves an uninitialized handle is written before it's freed yet
-    CHECK(semaErrors(K + "let xs :: mut arr[int] <- _;") == 1);
-    CHECK(semaErrors(K + "let ps :: arr[2, mut ptr[int]] <- _;") == 1);
+    CHECK(semaErrors(K + "let xs :: mut arr[i64] <- _;") == 1);
+    CHECK(semaErrors(K + "let ps :: arr[2, mut ptr[i64]] <- _;") == 1);
 }
 
 // checks strings: a literal is its UTF-8 bytes as a fixed array, any fixed array is lent to an input that borrows an arr[T], arrays compare across lengths, and a match compares a string by its bytes
 TEST_CASE("Sema: strings", "[sema]") {
     // a literal is chars when it's ASCII, bytes when it isn't, and whatever kind of string its context wants
-    CHECK(symbolType("let s <- \"hello\";", "s") == "arr[5, char]");
+    CHECK(symbolType("let s <- \"hello\";", "s") == "arr[5, ascii]");
     CHECK(symbolType("let s <- \"h\u{E9}\";", "s") == "arr[3, i8u]");
-    CHECK(symbolType("let s <- \"\";", "s") == "arr[0, char]");
-    CHECK(symbolType("let s <- \"ab\"; let c <- s[1];", "c") == "char");
+    CHECK(symbolType("let s <- \"\";", "s") == "arr[0, ascii]");
+    CHECK(symbolType("let s <- \"ab\"; let c <- s[1];", "c") == "ascii");
     CHECK(symbolType("let s :: arr[2, i8u] <- \"ab\";", "s") == "arr[2, i8u]");
     CHECK(symbolType("let s :: arr[5, rune] <- \"h\u{E9}llo\";", "s") == "arr[5, rune]");
     CHECK(semaErrors("let s :: arr[6, i8u] <- \"h\u{E9}llo\";") == 0);
-    CHECK(semaErrors("let s :: arr[5, char] <- \"h\u{E9}llo\";") == 1);
+    CHECK(semaErrors("let s :: arr[5, ascii] <- \"h\u{E9}llo\";") == 1);
     // chars are bytes already, so they widen into bytes, but nothing else widens
     CHECK(semaErrors("let c <- \"ab\"; let b :: arr[2, i8u] <- c;") == 0);
-    CHECK(semaErrors("let b :: arr[2, i8u] <- \"ab\"; let c :: arr[2, char] <- b;") == 1);
+    CHECK(semaErrors("let b :: arr[2, i8u] <- \"ab\"; let c :: arr[2, ascii] <- b;") == 1);
     CHECK(semaErrors("let b :: arr[2, rune] <- \"ab\"; let c :: arr[2, i8u] <- b;") == 1);
     CHECK(semaErrors("let c <- \"ab\"; let b :: arr[2, i8u] <- \"ab\"; let same <- c == b;") == 0);
     CHECK(semaErrors("let (s :: arr[i8u]) -> f -> () { } let () -> g -> () { f(\"ab\"); let c <- \"cd\"; f(c); }") == 0);
-    CHECK(semaErrors("let (s :: arr[mut i8u]) -> f -> () { } let () -> g -> () { let c :: arr[2, mut char] <- \"cd\"; f(c); }") == 1);
+    CHECK(semaErrors("let (s :: arr[mut i8u]) -> f -> () { } let () -> g -> () { let c :: arr[2, mut ascii] <- \"cd\"; f(c); }") == 1);
     // the written conversions between kinds of string
     CHECK(symbolType("let s <- \"h\u{E9}\"; let r <- arr[rune](s);", "r") == "arr[rune]");
     CHECK(symbolType("let r :: arr[2, rune] <- \"h\u{E9}\"; let b <- arr[i8u](r);", "b") == "arr[i8u]");
-    CHECK(symbolType("let b :: arr[2, i8u] <- \"hi\"; let c <- arr[char](b);", "c") == "arr[char]");
+    CHECK(symbolType("let b :: arr[2, i8u] <- \"hi\"; let c <- arr[ascii](b);", "c") == "arr[ascii]");
     CHECK(symbolType("let c <- \"hi\"; let b <- arr[i8u](c);", "b") == "arr[i8u]");
     CHECK(semaErrors("let c <- \"hi\"; let r <- arr[rune](c, 1);") == 1);
     CHECK(semaErrors("let n <- [1, 2]; let r <- arr[rune](n);") == 1);
@@ -482,7 +482,7 @@ TEST_CASE("Sema: strings", "[sema]") {
     CHECK(semaErrors(count + "let n <- count(\"hi\");") == 0);
     CHECK(semaErrors(count + "let w <- \"hi\"; let n <- w |> count;") == 0);
     CHECK(semaErrors("let (xs :: arr[i8]) -> f -> () { } let () -> g -> () { f([1, 2]); }") == 0);
-    CHECK(semaErrors("let (xs :: arr[int]) -> f -> () { } let () -> g -> () { f(\"hi\"); }") == 1);
+    CHECK(semaErrors("let (xs :: arr[i64]) -> f -> () { } let () -> g -> () { f(\"hi\"); }") == 1);
     CHECK(semaErrors("let (xs :: arr[rune]) -> f -> () { } let () -> g -> () { f(\"h\u{E9}\"); }") == 0);
     CHECK(semaErrors("let (xs :: unscoped arr[i8u]) -> f -> () { let t <- xs; } let () -> g -> () { f(\"hi\"); }") == 1);
     // arrays compare across lengths, a heap one with a fixed one
@@ -490,7 +490,7 @@ TEST_CASE("Sema: strings", "[sema]") {
     CHECK(semaErrors("let b <- \"go\" == \"stop\";") == 1);
     CHECK(semaErrors("let b <- \"go\" < \"stop\";") == 1);
     // string patterns, which need a catch-all, and never match a fixed subject of another length
-    const std::string code = "let (cmd :: arr[i8u]) -> code -> (r :: int) { match (cmd) { \"go\" -> { 1 -| code } _ -> { 0 -| code } } } ";
+    const std::string code = "let (cmd :: arr[i8u]) -> code -> (r :: i64) { match (cmd) { \"go\" -> { 1 -| code } _ -> { 0 -| code } } } ";
     CHECK(semaErrors(code) == 0);
     CHECK(semaErrors("let (cmd :: arr[i8u]) -> code -> () { match (cmd) { \"go\" -> { } } }") == 1);
     CHECK(semaWarnings("let w <- \"abc\"; match (w) { \"go\" -> { } _ -> { } }") == 1);
@@ -506,19 +506,19 @@ TEST_CASE("Sema: handles on the stack", "[sema]") {
         return false;
     };
     const std::string body = "let () -> f -> () { let k :: mut i64u <- 3; ";
-    CHECK(isStacked(body + "let xs <- arr[int]([1, 2, 3]); }", "xs"));
-    CHECK(isStacked(body + "let p <- ptr[int](1); }", "p"));
-    CHECK(isStacked(body + "let big <- arr[512, int](); let xs <- arr[int](big); }", "xs"));
-    CHECK(!isStacked(body + "let big <- arr[513, int](); let xs <- arr[int](big); }", "xs"));
-    CHECK(!isStacked(body + "let xs <- arr[k, int](); }", "xs"));
-    CHECK(!isStacked(body + "let xs <- arr[int]([1, 2]); let ys <- xs; }", "xs"));
-    CHECK(!isStacked(body + "let xs :: mut <- arr[int]([1, 2]); xs <- arr[int]([3]); }", "xs"));
-    CHECK(!isStacked("let () -> f -> (r :: arr[int]) { let xs <- arr[int]([1]); xs -| }", "xs"));
-    CHECK(!isStacked("let xs <- arr[int]([1]);", "xs"));
+    CHECK(isStacked(body + "let xs <- arr[i64]([1, 2, 3]); }", "xs"));
+    CHECK(isStacked(body + "let p <- ptr[i64](1); }", "p"));
+    CHECK(isStacked(body + "let big <- arr[512, i64](); let xs <- arr[i64](big); }", "xs"));
+    CHECK(!isStacked(body + "let big <- arr[513, i64](); let xs <- arr[i64](big); }", "xs"));
+    CHECK(!isStacked(body + "let xs <- arr[k, i64](); }", "xs"));
+    CHECK(!isStacked(body + "let xs <- arr[i64]([1, 2]); let ys <- xs; }", "xs"));
+    CHECK(!isStacked(body + "let xs :: mut <- arr[i64]([1, 2]); xs <- arr[i64]([3]); }", "xs"));
+    CHECK(!isStacked("let () -> f -> (r :: arr[i64]) { let xs <- arr[i64]([1]); xs -| }", "xs"));
+    CHECK(!isStacked("let xs <- arr[i64]([1]);", "xs"));
     // what a view can replace whole might be freed through it, so it stays on the heap
-    CHECK(!isStacked("let (r :: peek mut arr[int]) -> renew -> () { } " + body + "let xs :: mut <- arr[int]([1]); renew(xs); }", "xs"));
-    CHECK(!isStacked(body + "let xs :: mut <- arr[int]([1]); let v :: peek mut <- xs; }", "xs"));
-    CHECK(isStacked(body + "let xs <- arr[int]([1]); let v :: peek <- xs; }", "xs"));
+    CHECK(!isStacked("let (r :: peek mut arr[i64]) -> renew -> () { } " + body + "let xs :: mut <- arr[i64]([1]); renew(xs); }", "xs"));
+    CHECK(!isStacked(body + "let xs :: mut <- arr[i64]([1]); let v :: peek mut <- xs; }", "xs"));
+    CHECK(isStacked(body + "let xs <- arr[i64]([1]); let v :: peek <- xs; }", "xs"));
 }
 
 // checks ownership: bindings own what they hold and moving hands it on, inputs borrow unless they're unscoped, which have to hand it on, and matches and loops agree on what moved
@@ -526,44 +526,44 @@ TEST_CASE("Sema: ownership", "[sema]") {
     const std::string K = "let k :: mut i64u <- 3; ";
     const std::string body = "let () -> f -> () { ";
     // moves and uses after them
-    CHECK(semaErrors(K + body + "let a <- arr[k, int](); let b <- a; }") == 0);
-    CHECK(semaErrors(K + body + "let a <- arr[k, int](); let b <- a; let n <- a.len(); }") == 1);
-    CHECK(semaErrors(K + body + "let a :: mut <- arr[k, int](); let b <- a; a <- arr[k, int](); let n <- a.len(); }") == 0);
-    CHECK(semaErrors(K + body + "let a <- ptr[int](1); let ps <- [a, a]; }") == 1);
-    CHECK(semaErrors(K + body + "let a <- arr[k, int](); let p <- ptr[arr[int]](a); let n <- a.len(); }") == 1);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); let b <- a; }") == 0);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); let b <- a; let n <- a.len(); }") == 1);
+    CHECK(semaErrors(K + body + "let a :: mut <- arr[k, i64](); let b <- a; a <- arr[k, i64](); let n <- a.len(); }") == 0);
+    CHECK(semaErrors(K + body + "let a <- ptr[i64](1); let ps <- [a, a]; }") == 1);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); let p <- ptr[arr[i64]](a); let n <- a.len(); }") == 1);
     CHECK(semaErrors(K + body + "let x <- 1; let y <- x; let z <- x; }") == 0);
-    CHECK(semaErrors(K + body + "let xs <- arr[k, int](); let a <- xs[0]; let b <- xs[1]; }") == 0);
+    CHECK(semaErrors(K + body + "let xs <- arr[k, i64](); let a <- xs[0]; let b <- xs[1]; }") == 0);
     // what can't move
-    CHECK(semaErrors(K + body + "let ps <- arr[k, mut ptr[int]](ptr[int](1)); let p <- ps[0]; }") == 1);
-    CHECK(semaErrors(K + body + "let p <- ptr[ptr[int]](ptr[int](1)); let q <- p[]; }") == 1);
-    CHECK(semaErrors(K + "let table <- arr[k, int](); let () -> f -> () { let t <- table; }") == 1);
-    CHECK(semaErrors(K + "let a <- arr[k, int](); let b <- a;") == 1);
+    CHECK(semaErrors(K + body + "let ps <- arr[k, mut ptr[i64]](ptr[i64](1)); let p <- ps[0]; }") == 1);
+    CHECK(semaErrors(K + body + "let p <- ptr[ptr[i64]](ptr[i64](1)); let q <- p[]; }") == 1);
+    CHECK(semaErrors(K + "let table <- arr[k, i64](); let () -> f -> () { let t <- table; }") == 1);
+    CHECK(semaErrors(K + "let a <- arr[k, i64](); let b <- a;") == 1);
     // inputs borrow, unscoped ones take over and have to hand it on, and outputs move out
-    CHECK(semaErrors(K + "let (xs :: arr[int]) -> total -> (r :: i64u) { xs.len() -| } " + body + "let a <- arr[k, int](); _ <- total(a); _ <- total(a); }") == 0);
-    CHECK(semaErrors(K + "let (xs :: arr[int]) -> keep -> (r :: arr[int]) { xs -| }") == 1);
-    CHECK(semaErrors(K + "let (xs :: arr[int]) -> keep -> () { let b <- xs; }") == 1);
-    CHECK(semaErrors(K + "let (xs :: mut arr[int]) -> swap -> () { xs <- arr[k, int](); }") == 1);
-    CHECK(semaErrors(K + "let (xs :: arr[mut int]) -> zero -> () { xs[0] <- 0; }") == 0);
-    CHECK(semaErrors(K + "let (xs :: unscoped arr[int]) -> keep -> (r :: arr[int]) { xs -| }") == 0);
-    CHECK(semaErrors(K + "let (xs :: unscoped arr[int]) -> drop -> () { let given <- xs; }") == 0);
-    CHECK(semaErrors(K + "let (xs :: unscoped arr[int]) -> lose -> () { }") == 1);
-    CHECK(semaErrors(K + "let (xs :: unscoped arr[int]) -> keep -> (r :: arr[int]) { xs -| } " + body + "let a :: mut <- arr[k, int](); a <- keep(a); let n <- a.len(); }") == 0);
-    CHECK(semaErrors(K + "let (xs :: unscoped arr[int]) -> keep -> (r :: arr[int]) { xs -| } " + body + "let a <- arr[k, int](); _ <- keep(a); let n <- a.len(); }") == 1);
-    CHECK(semaErrors(K + "let (n :: unscoped int) -> f -> () { }") == 1);
-    CHECK(semaErrors(K + "let xs :: unscoped arr[int] <- arr[k, int]();") == 1);
-    CHECK(semaErrors(K + "let () -> make -> (r :: arr[int]) { arr[k, int]() -| }") == 0);
-    CHECK(semaErrors(K + "let () -> make -> (r :: unscoped arr[int]) { arr[k, int]() -| }") == 0);
+    CHECK(semaErrors(K + "let (xs :: arr[i64]) -> total -> (r :: i64u) { xs.len() -| } " + body + "let a <- arr[k, i64](); _ <- total(a); _ <- total(a); }") == 0);
+    CHECK(semaErrors(K + "let (xs :: arr[i64]) -> keep -> (r :: arr[i64]) { xs -| }") == 1);
+    CHECK(semaErrors(K + "let (xs :: arr[i64]) -> keep -> () { let b <- xs; }") == 1);
+    CHECK(semaErrors(K + "let (xs :: mut arr[i64]) -> swap -> () { xs <- arr[k, i64](); }") == 1);
+    CHECK(semaErrors(K + "let (xs :: arr[mut i64]) -> zero -> () { xs[0] <- 0; }") == 0);
+    CHECK(semaErrors(K + "let (xs :: unscoped arr[i64]) -> keep -> (r :: arr[i64]) { xs -| }") == 0);
+    CHECK(semaErrors(K + "let (xs :: unscoped arr[i64]) -> drop -> () { let given <- xs; }") == 0);
+    CHECK(semaErrors(K + "let (xs :: unscoped arr[i64]) -> lose -> () { }") == 1);
+    CHECK(semaErrors(K + "let (xs :: unscoped arr[i64]) -> keep -> (r :: arr[i64]) { xs -| } " + body + "let a :: mut <- arr[k, i64](); a <- keep(a); let n <- a.len(); }") == 0);
+    CHECK(semaErrors(K + "let (xs :: unscoped arr[i64]) -> keep -> (r :: arr[i64]) { xs -| } " + body + "let a <- arr[k, i64](); _ <- keep(a); let n <- a.len(); }") == 1);
+    CHECK(semaErrors(K + "let (n :: unscoped i64) -> f -> () { }") == 1);
+    CHECK(semaErrors(K + "let xs :: unscoped arr[i64] <- arr[k, i64]();") == 1);
+    CHECK(semaErrors(K + "let () -> make -> (r :: arr[i64]) { arr[k, i64]() -| }") == 0);
+    CHECK(semaErrors(K + "let () -> make -> (r :: unscoped arr[i64]) { arr[k, i64]() -| }") == 0);
     // a move in some arms of a match is a move after it, which an unscoped input can't have
-    CHECK(semaErrors(K + "let (c :: bool) -> f -> () { let a <- arr[k, int](); match (c) { true -> { let b <- a; } false -> { } } }") == 0);
-    CHECK(semaErrors(K + "let (c :: bool) -> f -> () { let a <- arr[k, int](); match (c) { true -> { let b <- a; } false -> { } } let n <- a.len(); }") == 1);
-    CHECK(semaErrors(K + "let (c :: bool, xs :: unscoped arr[int]) -> f -> (r :: arr[int]) { match (c) { true -> { xs -| f } false -> { } } arr[k, int]() -| }") == 1);
-    CHECK(semaErrors(K + "let (c :: bool, xs :: unscoped arr[int]) -> f -> (r :: arr[int]) { match (c) { true -> { xs -| f } false -> { xs -| f } } }") == 0);
+    CHECK(semaErrors(K + "let (c :: bool) -> f -> () { let a <- arr[k, i64](); match (c) { true -> { let b <- a; } false -> { } } }") == 0);
+    CHECK(semaErrors(K + "let (c :: bool) -> f -> () { let a <- arr[k, i64](); match (c) { true -> { let b <- a; } false -> { } } let n <- a.len(); }") == 1);
+    CHECK(semaErrors(K + "let (c :: bool, xs :: unscoped arr[i64]) -> f -> (r :: arr[i64]) { match (c) { true -> { xs -| f } false -> { } } arr[k, i64]() -| }") == 1);
+    CHECK(semaErrors(K + "let (c :: bool, xs :: unscoped arr[i64]) -> f -> (r :: arr[i64]) { match (c) { true -> { xs -| f } false -> { xs -| f } } }") == 0);
     // a binding from outside a loop has to hold a value at the end of every iteration
-    CHECK(semaErrors(K + body + "let a <- arr[k, int](); let i :: mut <- 0; repeat (i < 3) { let b <- a; i +<- 1; } }") == 1);
-    CHECK(semaErrors(K + body + "let a :: mut <- arr[k, int](); let i :: mut <- 0; repeat (i < 3) { let b <- a; a <- arr[k, int](); i +<- 1; } }") == 0);
-    CHECK(semaErrors(K + body + "let a <- arr[k, int](); repeat { let b <- a; -| repeat } }") == 0);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); let i :: mut <- 0; repeat (i < 3) { let b <- a; i +<- 1; } }") == 1);
+    CHECK(semaErrors(K + body + "let a :: mut <- arr[k, i64](); let i :: mut <- 0; repeat (i < 3) { let b <- a; a <- arr[k, i64](); i +<- 1; } }") == 0);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); repeat { let b <- a; -| repeat } }") == 0);
     // a binder borrows the subject
-    CHECK(semaErrors(K + body + "let a <- arr[k, int](); match (a) { b -> { let c <- b; } } }") == 1);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); match (a) { b -> { let c <- b; } } }") == 1);
 }
 
 // checks views: what they view, writing through them, the paths they keep in place while they're live, and returning them
@@ -574,47 +574,47 @@ TEST_CASE("Sema: views", "[sema]") {
     CHECK(semaErrors(body + "let x <- 1; let v :: peek mut <- x; }") == 1);
     CHECK(semaErrors(body + "let x <- 1; let v :: peek <- x; v <- 2; }") == 1);
     CHECK(semaErrors(body + "let v :: peek <- 1 + 2; }") == 1);
-    CHECK(semaErrors(body + "let v :: peek int <- _; }") == 1);
-    CHECK(semaErrors(body + "let xs <- arr[k, int](); let v :: peek <- xs; let n <- v.len(); }") == 0);
-    CHECK(symbolType(body + "let xs <- arr[k, int](); let v :: peek <- xs[1]; }", "v") == "int");
-    CHECK(semaErrors(body + "let xs <- arr[k, int](); let v :: peek <- xs; let ys <- v; }") == 1);
+    CHECK(semaErrors(body + "let v :: peek i64 <- _; }") == 1);
+    CHECK(semaErrors(body + "let xs <- arr[k, i64](); let v :: peek <- xs; let n <- v.len(); }") == 0);
+    CHECK(symbolType(body + "let xs <- arr[k, i64](); let v :: peek <- xs[1]; }", "v") == "i64");
+    CHECK(semaErrors(body + "let xs <- arr[k, i64](); let v :: peek <- xs; let ys <- v; }") == 1);
     // inputs that are views, written or of an owning type, and the mutability what's passed needs
-    const std::string bump = "let (n :: peek mut int) -> bump -> () { n +<- 1; } ";
+    const std::string bump = "let (n :: peek mut i64) -> bump -> () { n +<- 1; } ";
     CHECK(semaErrors(bump + body + "let x :: mut <- 1; bump(x); }") == 0);
     CHECK(semaErrors(bump + body + "let x <- 1; bump(x); }") == 1);
     CHECK(semaErrors(bump + body + "bump(1); }") == 0);
-    const std::string zero = "let (xs :: arr[mut int]) -> zero -> () { xs[0] <- 0; } ";
-    CHECK(semaErrors(zero + body + "let xs <- arr[k, mut int](); zero(xs); }") == 0);
-    CHECK(semaErrors(zero + body + "let xs <- arr[k, int](); zero(xs); }") == 1);
-    CHECK(semaErrors(zero + body + "zero(arr[k, int]()); }") == 0);
+    const std::string zero = "let (xs :: arr[mut i64]) -> zero -> () { xs[0] <- 0; } ";
+    CHECK(semaErrors(zero + body + "let xs <- arr[k, mut i64](); zero(xs); }") == 0);
+    CHECK(semaErrors(zero + body + "let xs <- arr[k, i64](); zero(xs); }") == 1);
+    CHECK(semaErrors(zero + body + "zero(arr[k, i64]()); }") == 0);
     // nothing a live view points into can be freed or moved, where only memory going away matters
-    const std::string grid = body + "let g <- arr[k, mut arr[mut int]](arr[k, mut int](1)); ";
+    const std::string grid = body + "let g <- arr[k, mut arr[mut i64]](arr[k, mut i64](1)); ";
     CHECK(semaErrors(grid + "let row :: peek <- g[1]; let ys <- g; let n <- row.len(); }") == 1);
-    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; g[1] <- arr[k, mut int](2); let n <- e + 1; }") == 1);
-    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; g[0] <- arr[k, mut int](2); let n <- e + 1; }") == 0);
-    CHECK(semaErrors(grid + "let i :: mut i64u <- 0; let e :: peek <- g[i][0]; g[0] <- arr[k, mut int](2); let n <- e + 1; }") == 1);
+    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; g[1] <- arr[k, mut i64](2); let n <- e + 1; }") == 1);
+    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; g[0] <- arr[k, mut i64](2); let n <- e + 1; }") == 0);
+    CHECK(semaErrors(grid + "let i :: mut i64u <- 0; let e :: peek <- g[i][0]; g[0] <- arr[k, mut i64](2); let n <- e + 1; }") == 1);
     // a view of the place itself follows whatever's put there, so replacing it is fine
-    CHECK(semaErrors(grid + "let row :: peek <- g[1]; g[1] <- arr[k, mut int](2); let n <- row.len(); }") == 0);
+    CHECK(semaErrors(grid + "let row :: peek <- g[1]; g[1] <- arr[k, mut i64](2); let n <- row.len(); }") == 0);
     CHECK(semaErrors(grid + "let row :: peek mut <- g[1]; row[0] <- 5; g[1][0] <- 6; let n <- row.len(); }") == 0);
-    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; let n <- e + 1; g[1] <- arr[k, mut int](2); }") == 0);
-    CHECK(semaErrors(grid + "let whole :: peek <- g; g[1] <- arr[k, mut int](2); let n <- whole.len(); }") == 0);
-    CHECK(semaErrors(body + "let xs :: mut <- arr[k, int](); let v :: peek <- xs; xs <- arr[k, int](); let n <- v.len(); }") == 0);
-    CHECK(semaErrors(body + "let p :: mut <- ptr[arr[int]](arr[k, int]()); let v :: peek <- p[]; p <- ptr[arr[int]](arr[k, int]()); let n <- v.len(); }") == 1);
-    const std::string replace = "let (g :: arr[mut arr[int]]) -> renew -> () { } ";
+    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; let n <- e + 1; g[1] <- arr[k, mut i64](2); }") == 0);
+    CHECK(semaErrors(grid + "let whole :: peek <- g; g[1] <- arr[k, mut i64](2); let n <- whole.len(); }") == 0);
+    CHECK(semaErrors(body + "let xs :: mut <- arr[k, i64](); let v :: peek <- xs; xs <- arr[k, i64](); let n <- v.len(); }") == 0);
+    CHECK(semaErrors(body + "let p :: mut <- ptr[arr[i64]](arr[k, i64]()); let v :: peek <- p[]; p <- ptr[arr[i64]](arr[k, i64]()); let n <- v.len(); }") == 1);
+    const std::string replace = "let (g :: arr[mut arr[i64]]) -> renew -> () { } ";
     CHECK(semaErrors(replace + grid + "let e :: peek <- g[1][0]; renew(g); let n <- e + 1; }") == 1);
     CHECK(semaErrors(replace + grid + "let e :: peek <- g[1][0]; renew(g); }") == 0);
     // a loop keeps a view from before it live all the way round
-    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; let i :: mut <- 0; repeat (i < 2) { let n <- e + 1; g[1] <- arr[k, mut int](2); i +<- 1; } }") == 1);
+    CHECK(semaErrors(grid + "let e :: peek <- g[1][0]; let i :: mut <- 0; repeat (i < 2) { let n <- e + 1; g[1] <- arr[k, mut i64](2); i +<- 1; } }") == 1);
     // a function yields a view of one of its inputs, which keeps the arguments in place at the call
-    const std::string longest = "let (a :: arr[int], b :: arr[int]) -> longest -> (r :: peek arr[int]) { match (a.len() >= b.len()) { true -> { a -| longest } false -> { b -| longest } } } ";
-    CHECK(semaErrors(longest + body + "let a <- arr[k, int](); let b <- arr[k, int](); let l :: peek <- longest(a, b); let n <- l.len(); }") == 0);
-    CHECK(semaErrors(longest + body + "let a <- arr[k, int](); let b <- arr[k, int](); let l :: peek <- longest(a, b); let c <- b; let n <- l.len(); }") == 1);
-    CHECK(semaErrors(longest + body + "let a <- arr[k, int](); let l :: peek <- longest(a, arr[k, int]()); }") == 1);
-    CHECK(semaErrors("let () -> own -> (r :: peek arr[int]) { let k :: mut i64u <- 2; let xs <- arr[k, int](); xs -| }") == 1);
+    const std::string longest = "let (a :: arr[i64], b :: arr[i64]) -> longest -> (r :: peek arr[i64]) { match (a.len() >= b.len()) { true -> { a -| longest } false -> { b -| longest } } } ";
+    CHECK(semaErrors(longest + body + "let a <- arr[k, i64](); let b <- arr[k, i64](); let l :: peek <- longest(a, b); let n <- l.len(); }") == 0);
+    CHECK(semaErrors(longest + body + "let a <- arr[k, i64](); let b <- arr[k, i64](); let l :: peek <- longest(a, b); let c <- b; let n <- l.len(); }") == 1);
+    CHECK(semaErrors(longest + body + "let a <- arr[k, i64](); let l :: peek <- longest(a, arr[k, i64]()); }") == 1);
+    CHECK(semaErrors("let () -> own -> (r :: peek arr[i64]) { let k :: mut i64u <- 2; let xs <- arr[k, i64](); xs -| }") == 1);
     // an unscoped binding has to be moved before its scope ends, and can't be at the top
-    CHECK(semaErrors(body + "let buf :: unscoped arr[int] <- arr[k, int](); let kept <- buf; }") == 0);
-    CHECK(semaErrors(body + "let buf :: unscoped arr[int] <- arr[k, int](); }") == 1);
-    CHECK(semaErrors(body + "let n :: unscoped int <- 1; }") == 1);
+    CHECK(semaErrors(body + "let buf :: unscoped arr[i64] <- arr[k, i64](); let kept <- buf; }") == 0);
+    CHECK(semaErrors(body + "let buf :: unscoped arr[i64] <- arr[k, i64](); }") == 1);
+    CHECK(semaErrors(body + "let n :: unscoped i64 <- 1; }") == 1);
     // a view is only made in a function, since a top-level one would outlive what any function can free
     CHECK(semaErrors("let g <- 1; let v :: peek <- g;") == 1);
 }
@@ -623,53 +623,53 @@ TEST_CASE("Sema: views", "[sema]") {
 TEST_CASE("Sema: addresses", "[sema]") {
     const std::string body = "let () -> f -> () { let k :: mut i64u <- 2; ";
     // an address is of a place, and a handle's is what it holds, through every pointer
-    CHECK(symbolType(body + "let n <- 1; let a <- addr n; }", "a") == "addr[int]");
-    CHECK(symbolType(body + "let xs <- arr[k, int](); let a <- addr xs; }", "a") == "addr[arr[int]]");
-    CHECK(symbolType(body + "let p <- ptr[ptr[int]](ptr[int](1)); let a <- addr p; }", "a") == "addr[int]");
-    CHECK(symbolType(body + "let xs <- [1, 2]; let a <- addr xs[1]; }", "a") == "addr[int]");
+    CHECK(symbolType(body + "let n <- 1; let a <- addr n; }", "a") == "addr[i64]");
+    CHECK(symbolType(body + "let xs <- arr[k, i64](); let a <- addr xs; }", "a") == "addr[arr[i64]]");
+    CHECK(symbolType(body + "let p <- ptr[ptr[i64]](ptr[i64](1)); let a <- addr p; }", "a") == "addr[i64]");
+    CHECK(symbolType(body + "let xs <- [1, 2]; let a <- addr xs[1]; }", "a") == "addr[i64]");
     CHECK(semaErrors(body + "let a <- addr 5; }") == 1);
-    CHECK(semaErrors(body + "let a :: addr[ptr[int]] <- _; }") >= 1);
+    CHECK(semaErrors(body + "let a :: addr[ptr[i64]] <- _; }") >= 1);
     // addresses compare and order, and nothing else
     CHECK(semaErrors(body + "let n <- 1; let m <- 2; let same <- addr n = addr m; let less <- addr n < addr m; }") == 0);
     CHECK(semaErrors(body + "let n <- 1; let a <- addr n + addr n; }") == 1);
-    CHECK(semaErrors(body + "let n <- 1; let xs <- arr[k, int](); let same <- addr n = addr xs; }") == 1);
+    CHECK(semaErrors(body + "let n <- 1; let xs <- arr[k, i64](); let same <- addr n = addr xs; }") == 1);
     // an address names one place for as long as it's used, so it's never mut, and never at the top
     CHECK(semaErrors(body + "let n <- 1; let a :: mut <- addr n; }") == 1);
     CHECK(semaErrors("let g <- 1; let a <- addr g;") == 1);
     // nothing an address names can be freed or moved while it's used, where an array's address names its elements
-    CHECK(semaErrors(body + "let xs :: mut <- arr[k, int](); let a <- addr xs; xs <- arr[k, int](); let b <- a = a; }") == 1);
-    CHECK(semaErrors(body + "let xs :: mut <- arr[k, int](); let a <- addr xs; let b <- a = a; xs <- arr[k, int](); }") == 0);
-    CHECK(semaErrors(body + "let xs <- arr[k, int](); let a <- addr xs; let ys <- xs; let b <- a = a; }") == 1);
+    CHECK(semaErrors(body + "let xs :: mut <- arr[k, i64](); let a <- addr xs; xs <- arr[k, i64](); let b <- a = a; }") == 1);
+    CHECK(semaErrors(body + "let xs :: mut <- arr[k, i64](); let a <- addr xs; let b <- a = a; xs <- arr[k, i64](); }") == 0);
+    CHECK(semaErrors(body + "let xs <- arr[k, i64](); let a <- addr xs; let ys <- xs; let b <- a = a; }") == 1);
     CHECK(semaErrors(body + "let x :: mut <- 1; let a <- addr x; x <- 2; let b <- a = a; }") == 0);
-    CHECK(semaErrors(body + "let ys <- arr[k, int](); let both <- [addr ys, addr ys]; let zs <- ys; let b <- both[0] = both[1]; }") == 1);
+    CHECK(semaErrors(body + "let ys <- arr[k, i64](); let both <- [addr ys, addr ys]; let zs <- ys; let b <- both[0] = both[1]; }") == 1);
     // a handle holding addresses names what it was made from, so nothing it names moves while it's used
-    CHECK(semaErrors(body + "let xs :: mut <- arr[k, int](); let hs <- arr[k, addr[int]](addr xs[0]); xs <- arr[k, int](); let b <- hs[0] = hs[1]; }") == 1);
-    CHECK(semaErrors(body + "let xs :: mut <- arr[k, int](); let p <- addr xs[0] |> ptr[addr[int]]; xs <- arr[k, int](); let b <- p[] = p[]; }") == 1);
-    CHECK(semaErrors(body + "let xs :: mut <- arr[k, int](); let hs <- arr[addr[int]]([addr xs[0]]); let b <- hs[0] = hs[0]; xs <- arr[k, int](); }") == 0);
-    CHECK(semaErrors(body + "let n <- 1; let hs :: mut <- arr[k, addr[int]](addr n); }") == 1);
-    CHECK(semaErrors("let g <- 1; let p <- ptr[addr[int]](addr g);") >= 1);
+    CHECK(semaErrors(body + "let xs :: mut <- arr[k, i64](); let hs <- arr[k, addr[i64]](addr xs[0]); xs <- arr[k, i64](); let b <- hs[0] = hs[1]; }") == 1);
+    CHECK(semaErrors(body + "let xs :: mut <- arr[k, i64](); let p <- addr xs[0] |> ptr[addr[i64]]; xs <- arr[k, i64](); let b <- p[] = p[]; }") == 1);
+    CHECK(semaErrors(body + "let xs :: mut <- arr[k, i64](); let hs <- arr[addr[i64]]([addr xs[0]]); let b <- hs[0] = hs[0]; xs <- arr[k, i64](); }") == 0);
+    CHECK(semaErrors(body + "let n <- 1; let hs :: mut <- arr[k, addr[i64]](addr n); }") == 1);
+    CHECK(semaErrors("let g <- 1; let p <- ptr[addr[i64]](addr g);") >= 1);
     // an address goes into a function and back out only when it names one of the inputs
-    const std::string head = "let (xs :: arr[int]) -> head -> (a :: addr[int]) { addr xs[0] -| head } ";
-    CHECK(semaErrors(head + body + "let xs <- arr[k, int](); let a <- head(xs); let b <- a = a; }") == 0);
-    CHECK(semaErrors(head + body + "let xs <- arr[k, int](); let a <- head(xs); let ys <- xs; let b <- a = a; }") == 1);
-    CHECK(semaErrors("let () -> own -> (a :: addr[int]) { let n <- 1; addr n -| own }") == 1);
-    CHECK(semaErrors("let (n :: int) -> copy -> (a :: addr[int]) { addr n -| copy }") == 1);
-    CHECK(semaErrors("let (a :: addr[int]) -> same -> (r :: addr[int]) { a -| same }") == 0);
-    const std::string keep = "let (a :: addr[int]) -> keep -> (r :: ptr[addr[int]]) { ptr[addr[int]](a) -| keep } ";
-    CHECK(semaErrors(keep + body + "let xs :: mut <- arr[k, int](); let p <- keep(addr xs[0]); xs <- arr[k, int](); let b <- p[] = p[]; }") == 1);
-    CHECK(semaErrors("let () -> own -> (r :: ptr[addr[int]]) { let n <- 1; ptr[addr[int]](addr n) -| own }") == 1);
+    const std::string head = "let (xs :: arr[i64]) -> head -> (a :: addr[i64]) { addr xs[0] -| head } ";
+    CHECK(semaErrors(head + body + "let xs <- arr[k, i64](); let a <- head(xs); let b <- a = a; }") == 0);
+    CHECK(semaErrors(head + body + "let xs <- arr[k, i64](); let a <- head(xs); let ys <- xs; let b <- a = a; }") == 1);
+    CHECK(semaErrors("let () -> own -> (a :: addr[i64]) { let n <- 1; addr n -| own }") == 1);
+    CHECK(semaErrors("let (n :: i64) -> copy -> (a :: addr[i64]) { addr n -| copy }") == 1);
+    CHECK(semaErrors("let (a :: addr[i64]) -> same -> (r :: addr[i64]) { a -| same }") == 0);
+    const std::string keep = "let (a :: addr[i64]) -> keep -> (r :: ptr[addr[i64]]) { ptr[addr[i64]](a) -| keep } ";
+    CHECK(semaErrors(keep + body + "let xs :: mut <- arr[k, i64](); let p <- keep(addr xs[0]); xs <- arr[k, i64](); let b <- p[] = p[]; }") == 1);
+    CHECK(semaErrors("let () -> own -> (r :: ptr[addr[i64]]) { let n <- 1; ptr[addr[i64]](addr n) -| own }") == 1);
 }
 
 // checks that what sema can't check yet is reported once and poisons silently from there
 TEST_CASE("Sema: unsupported forms", "[sema]") {
     CHECK(semaErrors("let x :: Id <- 5;") == 1);
-    CHECK(semaErrors("type Id <- int;") == 1);
+    CHECK(semaErrors("type Id <- i64;") == 1);
     CHECK(semaErrors("import [List] <- list;") == 1);
     CHECK(semaErrors("let [a, b] <- p;") == 2);
     CHECK(semaErrors("let x :: Id <- 5; let y <- x; let z <- y;") == 1);
     CHECK(semaErrors("let p <- [x <- 1, y <- 2];") == 1);
     CHECK(semaErrors("let x <- 0; repeat (i) <- x { }") == 1);
-    CHECK(semaErrors("let (a :: int, b :: int) -> + -> (r :: int) { a -| }") == 1);
+    CHECK(semaErrors("let (a :: i64, b :: i64) -> + -> (r :: i64) { a -| }") == 1);
     // a keyword as a function's name is the parser's one error, which names it as a keyword, while and, or, and not are plain names
     Checked keyword("let () -> wit -> () { }");
     REQUIRE(keyword.diag.errorCount() == 1);
@@ -679,25 +679,25 @@ TEST_CASE("Sema: unsupported forms", "[sema]") {
 
 // checks function results: every yield has to match the output, and every path has to yield
 TEST_CASE("Sema: function results", "[sema]") {
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) { a -| }") == 0);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) { }") == 1);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) { true -| }") == 1);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) { a -| }") == 0);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) { }") == 1);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) { true -| }") == 1);
     CHECK(semaErrors("let () -> f -> () { -| }") == 0);
     CHECK(semaErrors("let () -> f -> () { 5 -| }") == 1);
-    CHECK(semaErrors("let () -> f -> (r :: int) { -| }") == 1);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) { { a -| f } }") == 0);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) { { true -| f } 0 -| }") == 1);
-    CHECK(semaErrors("let (a :: int) -> f -> (r :: int) { y -| }") == 1);
+    CHECK(semaErrors("let () -> f -> (r :: i64) { -| }") == 1);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) { { a -| f } }") == 0);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) { { true -| f } 0 -| }") == 1);
+    CHECK(semaErrors("let (a :: i64) -> f -> (r :: i64) { y -| }") == 1);
     // control never gets past an operand or argument that yields, so the operator or call is never too
-    CHECK(semaErrors("let () -> f -> (r :: int) { let b <- { 1 -| f } + 1; }") == 0);
-    CHECK(semaErrors("let (n :: int) -> h -> (r :: int) { n -| } let () -> g -> (r :: int) { _ <- h({ 2 -| g }); }") == 0);
+    CHECK(semaErrors("let () -> f -> (r :: i64) { let b <- { 1 -| f } + 1; }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> h -> (r :: i64) { n -| } let () -> g -> (r :: i64) { _ <- h({ 2 -| g }); }") == 0);
 }
 
 // checks that bare yields go to the innermost scope, labels name an enclosing one, and nothing crosses a function
 TEST_CASE("Sema: yield targets and labels", "[sema]") {
-    CHECK(symbolType("let x <- { 5 -| };", "x") == "int");
-    CHECK(symbolType("let x <- { outer { { 5 -| outer } } -| };", "x") == "int");
-    CHECK(symbolType("let x <- { { 5 -| } -| };", "x") == "int");
+    CHECK(symbolType("let x <- { 5 -| };", "x") == "i64");
+    CHECK(symbolType("let x <- { outer { { 5 -| outer } } -| };", "x") == "i64");
+    CHECK(symbolType("let x <- { { 5 -| } -| };", "x") == "i64");
     CHECK(semaErrors("let x <- { };") == 1);
     CHECK(semaErrors("let x <- { 5 -| outer };") == 1);
     CHECK(semaErrors("-| ;") == 2);
@@ -728,12 +728,12 @@ TEST_CASE("Sema: unreachable statements", "[sema]") {
 
 // checks matches: arm values join into the match's type, patterns fit the subject, and the arms cover what they need to
 TEST_CASE("Sema: match", "[sema]") {
-    CHECK(symbolType("let n <- 3; let x <- match (n) { 0 -> { 10 -| } _ -> { 20 -| } };", "x") == "int");
-    CHECK(symbolType("let b <- true; let x <- match (b) { true -> { 1.0 -| } false -> { 2.0 -| } };", "x") == "float");
+    CHECK(symbolType("let n <- 3; let x <- match (n) { 0 -> { 10 -| } _ -> { 20 -| } };", "x") == "i64");
+    CHECK(symbolType("let b <- true; let x <- match (b) { true -> { 1.0 -| } false -> { 2.0 -| } };", "x") == "f64");
     CHECK(symbolType("let n <- 3; let x <- match (n) { -1 -> { false -| } m -> { m > 0 -| } };", "x") == "bool");
-    CHECK(symbolType("let n <- 3; let x <- match { (n < 0) -> { 0 -| } _ -> { n -| } };", "x") == "int");
-    CHECK(symbolType("let n <- 3; let x <- match (=, n) { 0 -> { 1 -| } _ -> { 2 -| } };", "x") == "int");
-    CHECK(symbolType("let f <- 0.5; let x <- match (f) { 0.5 -> { 1 -| } _ -> { 2 -| } };", "x") == "int");
+    CHECK(symbolType("let n <- 3; let x <- match { (n < 0) -> { 0 -| } _ -> { n -| } };", "x") == "i64");
+    CHECK(symbolType("let n <- 3; let x <- match (=, n) { 0 -> { 1 -| } _ -> { 2 -| } };", "x") == "i64");
+    CHECK(symbolType("let f <- 0.5; let x <- match (f) { 0.5 -> { 1 -| } _ -> { 2 -| } };", "x") == "i64");
     CHECK(semaErrors("let n <- 3; let x <- match (n) { 0 -> { 10 -| } _ -> { true -| } };") == 1);
     CHECK(semaErrors("let n <- 3; let x <- match (n) { true -> { 1 -| } _ -> { 2 -| } };") == 1);
     CHECK(semaErrors("let n <- 3; match (n) { 0 -> { } }") == 1);
@@ -746,19 +746,19 @@ TEST_CASE("Sema: match", "[sema]") {
     CHECK(semaWarnings("let n <- 3; match (n) { _ -> { } 0 -> { } }") == 1);
     CHECK(semaWarnings("let b <- true; match (b) { true -> { } false -> { } _ -> { } }") == 1);
     // a pattern sema can't check yet doesn't count as a catch-all, so the arm after it isn't unreachable
-    CHECK(semaErrors("let (x :: int) -> f -> () { match (x) { Some[v] -> { } _ -> { } } }") == 1);
-    CHECK(semaWarnings("let (x :: int) -> f -> () { match (x) { Some[v] -> { } _ -> { } } }") == 0);
+    CHECK(semaErrors("let (x :: i64) -> f -> () { match (x) { Some[v] -> { } _ -> { } } }") == 1);
+    CHECK(semaWarnings("let (x :: i64) -> f -> () { match (x) { Some[v] -> { } _ -> { } } }") == 0);
 }
 
 // checks yields that leave a match, from an arm or past it, and the paths that do or don't yield
 TEST_CASE("Sema: yields through match", "[sema]") {
-    CHECK(semaErrors("let (n :: int) -> f -> (r :: int) { match (n) { 0 -> { 1 -| f } _ -> { 2 -| f } } }") == 0);
-    CHECK(semaErrors("let (n :: int) -> f -> (r :: int) { match { (n > 100) -> { 100 -| f } } n -| }") == 0);
-    CHECK(semaErrors("let (n :: int) -> f -> (r :: int) { match { (n > 100) -> { 100 -| f } } }") == 1);
-    CHECK(semaErrors("let (n :: int) -> f -> (r :: int) { match (n) { 0 -> { 1 -| } _ -> { 2 -| } } -| }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match (n) { 0 -> { 1 -| f } _ -> { 2 -| f } } }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match { (n > 100) -> { 100 -| f } } n -| }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match { (n > 100) -> { 100 -| f } } }") == 1);
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match (n) { 0 -> { 1 -| } _ -> { 2 -| } } -| }") == 0);
     CHECK(semaErrors("let n <- 3; let x <- match (n) { 0 -> { { 5 -| match } } _ -> { 6 -| } };") == 0);
     CHECK(semaErrors("let n <- 3; let x <- { match { (n > 0) -> { 1 -| } } 2 -| };") == 1);
-    CHECK(semaWarnings("let (n :: int) -> f -> () { match (n) { 0 -> { -| f } _ -> { -| f } } let y <- 1; }") == 1);
+    CHECK(semaWarnings("let (n :: i64) -> f -> () { match (n) { 0 -> { -| f } _ -> { -| f } } let y <- 1; }") == 1);
 }
 
 // checks loops: conditions are bools, a loop without one takes its exit's type, and a loop with one can't yield a value yet
@@ -766,44 +766,44 @@ TEST_CASE("Sema: repeat", "[sema]") {
     CHECK(semaErrors("let x :: mut <- 0; repeat (x < 10) { x +<- 1; }") == 0);
     CHECK(semaErrors("let x :: mut <- 0; repeat (x) { }") == 1);
     CHECK(semaErrors("let x :: mut <- 0; repeat (x < 10) wit {x >= 0} { x +<- 1; }") == 0);
-    CHECK(symbolType("let x <- repeat { 1 -| };", "x") == "int");
-    CHECK(symbolType("let x :: mut <- 0; let y <- repeat { x +<- 1; match { (x > 5) -> { x -| repeat } } };", "y") == "int");
+    CHECK(symbolType("let x <- repeat { 1 -| };", "x") == "i64");
+    CHECK(symbolType("let x :: mut <- 0; let y <- repeat { x +<- 1; match { (x > 5) -> { x -| repeat } } };", "y") == "i64");
     CHECK(semaErrors("let x :: mut <- 0; repeat (x < 10) { -| repeat }") == 0);
     CHECK(semaErrors("let x :: mut <- 0; repeat (x < 10) { 5 -| repeat }") == 1);
     CHECK(semaErrors("let x :: mut <- 0; repeat outer (x < 10) { repeat { -| outer } }") == 0);
     CHECK(semaErrors("-| repeat") == 1);
     CHECK(semaWarnings("let () -> f -> () { repeat { } let y <- 1; }") == 1);
-    CHECK(semaErrors("let () -> f -> (r :: int) { repeat { } }") == 0);
+    CHECK(semaErrors("let () -> f -> (r :: i64) { repeat { } }") == 0);
     // a header loop that yields a value is reported once, and binding it doesn't report again
     CHECK(semaErrors("let q :: mut <- 0; let s <- repeat (q < 3) { 5 -| };") == 1);
 }
 
 // checks slices: views of part of an array, their ends, and what they can't be yet
 TEST_CASE("Sema: slices", "[sema]") {
-    CHECK(symbolType("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, ..., <2]; }", "ys") == "arr[int]");
-    CHECK(semaErrors("let () -> f -> () { let xs :: arr[3, mut int] <- [1, 2, 3]; let ys <- xs[1, ...]; ys[0] <- 5; }") == 0);
+    CHECK(symbolType("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, ..., <2]; }", "ys") == "arr[i64]");
+    CHECK(semaErrors("let () -> f -> () { let xs :: arr[3, mut i64] <- [1, 2, 3]; let ys <- xs[1, ...]; ys[0] <- 5; }") == 0);
     CHECK(semaErrors("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, 1, ..., <2]; }") == 0);
     CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; let ys <- xs[0, ..., <2]; ys[0] <- 5; }") == std::vector<std::string>{"S038"});
     CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; _ <- xs[0, 2, ..., <3]; }") == std::vector<std::string>{"N036"});
     CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; _ <- xs[2, ..., 0]; }") == std::vector<std::string>{"N036"});
     CHECK(semaCodes("let () -> f -> () { let xs <- [1, 2, 3]; _ <- xs[2, ..., >0]; }") == std::vector<std::string>{"N036"});
     CHECK(semaCodes("let r <- [0, ..., 5]; let s <- r[1, ..., 2];") == std::vector<std::string>{"N037"});
-    CHECK(semaCodes("let (xs :: arr[int]) -> f -> (r :: peek arr[int]) { xs[0, ..., <1] -| }") == std::vector<std::string>{"N038"});
-    CHECK(semaCodes("let (xs :: arr[int]) -> f -> (r :: peek arr[int]) { let ys <- xs[0, ..., <1]; ys -| }") == std::vector<std::string>{"N038"});
-    CHECK(semaCodes("let (xs :: arr[int]) -> f -> () { let i :: int <- 0; _ <- xs[i, ...]; }") == std::vector<std::string>{"S001"});
-    CHECK(semaCodes("let (xs :: arr[int]) -> f -> () { _ <- xs[-1]; }") == std::vector<std::string>{"S100"});
-    CHECK(semaCodes("let (xs :: arr[int]) -> f -> () { xs[0, ..., <1] <- 1; }").front() == "S039");
+    CHECK(semaCodes("let (xs :: arr[i64]) -> f -> (r :: peek arr[i64]) { xs[0, ..., <1] -| }") == std::vector<std::string>{"N038"});
+    CHECK(semaCodes("let (xs :: arr[i64]) -> f -> (r :: peek arr[i64]) { let ys <- xs[0, ..., <1]; ys -| }") == std::vector<std::string>{"N038"});
+    CHECK(semaCodes("let (xs :: arr[i64]) -> f -> () { let i :: i64 <- 0; _ <- xs[i, ...]; }") == std::vector<std::string>{"S001"});
+    CHECK(semaCodes("let (xs :: arr[i64]) -> f -> () { _ <- xs[-1]; }") == std::vector<std::string>{"S100"});
+    CHECK(semaCodes("let (xs :: arr[i64]) -> f -> () { xs[0, ..., <1] <- 1; }").front() == "S039");
     // a slice lives as long as what it views can't be freed or moved
-    CHECK(semaCodes("let () -> f -> () { let xs :: mut <- arr[int]([1, 2]); let ys <- xs[0, ...]; xs <- arr[int]([3]); _ <- ys.len(); }") == std::vector<std::string>{"S086"});
+    CHECK(semaCodes("let () -> f -> () { let xs :: mut <- arr[i64]([1, 2]); let ys <- xs[0, ...]; xs <- arr[i64]([3]); _ <- ys.len(); }") == std::vector<std::string>{"S086"});
 }
 
 // checks for-each loops over arrays and ranges, their binders, and going on to the next pass
 TEST_CASE("Sema: for-each", "[sema]") {
     CHECK(semaErrors("let s :: mut <- 0; repeat (i) <- [0, ..., <10] { s +<- i; }") == 0);
     CHECK(semaErrors("let xs <- [1, 2, 3]; let s :: mut <- 0; repeat (x) <- xs { s +<- x; }") == 0);
-    CHECK(semaErrors("let () -> f -> () { let xs :: arr[3, mut int] <- [1, 2, 3]; repeat (x :: mut) <- xs { x *<- 2; } }") == 0);
+    CHECK(semaErrors("let () -> f -> () { let xs :: arr[3, mut i64] <- [1, 2, 3]; repeat (x :: mut) <- xs { x *<- 2; } }") == 0);
     CHECK(semaErrors("repeat (_) <- [0, ..., 3] { }") == 0);
-    CHECK(semaErrors("repeat (c) <- ['a', ..., 'z'] { let d :: char <- c; }") == 0);
+    CHECK(semaErrors("repeat (c) <- ['a', ..., 'z'] { let d :: ascii <- c; }") == 0);
     CHECK(semaCodes("repeat (i) <- 5 { }") == std::vector<std::string>{"S096"});
     CHECK(semaCodes("repeat (x) <- [0.0, ..., 1.0] { }") == std::vector<std::string>{"S092"});
     CHECK(semaCodes("repeat (i :: mut) <- [0, ..., 3] { i <- 1; }") == std::vector<std::string>{"S097"});
@@ -811,7 +811,7 @@ TEST_CASE("Sema: for-each", "[sema]") {
     CHECK(semaCodes("repeat (i) <- [0, ..., 3] { i <- 1; }") == std::vector<std::string>{"S040"});
     CHECK(semaCodes("let () -> f -> () { let xs :: mut <- [1, 2]; repeat (x) <- xs { xs <- [3, 4]; } }") == std::vector<std::string>{"S098"});
     CHECK(semaErrors("let () -> f -> () { let xs :: mut <- [1, 2]; repeat (x) <- xs { xs[0] <- 3; } xs <- [3, 4]; }") == 0);
-    CHECK(semaCodes("let x :: int <- 0; repeat (i) <- [0, ..., 3] { x -| i }") == std::vector<std::string>{"S099"});
+    CHECK(semaCodes("let x :: i64 <- 0; repeat (i) <- [0, ..., 3] { x -| i }") == std::vector<std::string>{"S099"});
     CHECK(semaErrors("repeat (i) <- [0, ..., 3] { -| i }") == 0);
     CHECK(semaErrors("let k :: mut <- 0; repeat (k < 3) { k +<- 1; -| () }") == 0);
     CHECK(semaErrors("repeat outer (i) <- [0, ..., 3] { repeat (j) <- [0, ..., 3] { -| outer () } }") == 0);
@@ -826,29 +826,29 @@ TEST_CASE("Sema: for-each", "[sema]") {
 
 // checks chunks, which yield like blocks and can be named
 TEST_CASE("Sema: chunk", "[sema]") {
-    CHECK(symbolType("let x <- chunk { 4 -| };", "x") == "int");
+    CHECK(symbolType("let x <- chunk { 4 -| };", "x") == "i64");
     CHECK(semaErrors("let x <- chunk scratch { { 4 -| scratch } };") == 0);
     CHECK(semaErrors("chunk { let y <- 1; }") == 0);
 }
 
 // checks that a program that will run has a top-level start shaped the way the runtime calls it
 TEST_CASE("Sema: entry point", "[sema]") {
-    CHECK(entryErrors("let () -> start -> (code :: int) { 0 -| }") == 0);
-    CHECK(entryErrors("let LIMIT <- 4; let () -> start -> (code :: int) { LIMIT -| }") == 0);
-    CHECK(entryErrors("let () -> main -> (code :: int) { 0 -| }") == 1);
-    CHECK(entryErrors("let (a :: int) -> start -> (code :: int) { a -| }") == 1);
+    CHECK(entryErrors("let () -> start -> (code :: i64) { 0 -| }") == 0);
+    CHECK(entryErrors("let LIMIT <- 4; let () -> start -> (code :: i64) { LIMIT -| }") == 0);
+    CHECK(entryErrors("let () -> main -> (code :: i64) { 0 -| }") == 1);
+    CHECK(entryErrors("let (a :: i64) -> start -> (code :: i64) { a -| }") == 1);
     CHECK(entryErrors("let () -> start -> () { }") == 1);
     CHECK(entryErrors("let () -> start -> (code :: bool) { true -| }") == 1);
     CHECK(entryErrors("let start <- 5;") == 1);
-    CHECK(entryErrors("let () -> f -> () { let () -> start -> (code :: int) { 0 -| } }") == 1);
-    CHECK(semaErrors("let () -> main -> (code :: int) { 0 -| }") == 0);
+    CHECK(entryErrors("let () -> f -> () { let () -> start -> (code :: i64) { 0 -| } }") == 1);
+    CHECK(semaErrors("let () -> main -> (code :: i64) { 0 -| }") == 0);
 }
 
 // checks that every integer type resolves, and that integers of different types never mix without a conversion
 TEST_CASE("Sema: integer types", "[sema]") {
     CHECK(symbolType("let x :: i8 <- 1;", "x") == "i8");
     CHECK(symbolType("let x :: i128uw <- 1;", "x") == "i128uw");
-    CHECK(symbolType("let x :: i64 <- 1;", "x") == "int");
+    CHECK(symbolType("let x :: i64 <- 1;", "x") == "i64");
     CHECK(symbolType("let x :: i32u <- 1; let y <- x + x;", "y") == "i32u");
     CHECK(symbolType("let x :: i16w <- 1; let y <- x << x & ~x;", "y") == "i16w");
     CHECK(symbolType("let x :: i8 <- 1; let y <- x < x;", "y") == "bool");
@@ -905,8 +905,8 @@ TEST_CASE("Sema: integer conversions", "[sema]") {
 // checks that every float type resolves, and that floats of different types never mix without a conversion
 TEST_CASE("Sema: float types", "[sema]") {
     CHECK(symbolType("let x :: f32 <- 1.5;", "x") == "f32");
-    CHECK(symbolType("let x :: f64 <- 1.5;", "x") == "float");
-    CHECK(symbolType("let x :: float <- 1.5;", "x") == "float");
+    CHECK(symbolType("let x :: f64 <- 1.5;", "x") == "f64");
+    CHECK(symbolType("let x :: f64 <- 1.5;", "x") == "f64");
     CHECK(symbolType("let x :: f8 <- 1.5;", "x") == "f8");
     CHECK(symbolType("let x :: f8e4m3 <- 1.5;", "x") == "f8");
     CHECK(symbolType("let x :: f8e4m3n <- 1.5;", "x") == "f8e4m3n");
@@ -932,7 +932,7 @@ TEST_CASE("Sema: float literals", "[sema]") {
     CHECK(semaErrors("let x :: f8e5m2 <- -57344.0;") == 0);
     CHECK(symbolType("let x :: f32 <- 0x1.8;", "x") == "f32");
     CHECK(symbolType("let x :: f32 <- 0b1.1;", "x") == "f32");
-    CHECK(symbolType("let x :: f64 <- 2;", "x") == "float");
+    CHECK(symbolType("let x :: f64 <- 2;", "x") == "f64");
     CHECK(symbolType("let x :: f32 <- 1.0; let y <- x * 2;", "y") == "f32");
     CHECK(symbolType("let x :: f32 <- 1.0; let y <- 2 * x;", "y") == "f32");
     CHECK(semaErrors("let x :: f16 <- 2048;") == 0);
@@ -950,8 +950,8 @@ TEST_CASE("Sema: float literals", "[sema]") {
 
 // checks conversions between floats, and between floats and integers
 TEST_CASE("Sema: float conversions", "[sema]") {
-    CHECK(symbolType("let x :: f32 <- 1.5; let y <- f64(x);", "y") == "float");
-    CHECK(symbolType("let x :: f64n <- 1.5; let y <- f64(x);", "y") == "float");
+    CHECK(symbolType("let x :: f32 <- 1.5; let y <- f64(x);", "y") == "f64");
+    CHECK(symbolType("let x :: f64n <- 1.5; let y <- f64(x);", "y") == "f64");
     CHECK(symbolType("let x :: i32 <- 7; let y <- f16(x);", "y") == "f16");
     CHECK(symbolType("let x :: i32 <- 7; let y <- f8(x);", "y") == "f8");
     CHECK(symbolType("let x :: f8e5m2 <- 1.5; let y <- f128(x);", "y") == "f128");
@@ -963,16 +963,16 @@ TEST_CASE("Sema: float conversions", "[sema]") {
 
 // checks that a char literal adapts to a char or a rune, is a char when nothing decides and a rune when it isn't ASCII, and that a char only holds ASCII
 TEST_CASE("Sema: char literals", "[sema]") {
-    CHECK(symbolType("let c <- 'a';", "c") == "char");
-    CHECK(symbolType("let c <- '\\n';", "c") == "char");
+    CHECK(symbolType("let c <- 'a';", "c") == "ascii");
+    CHECK(symbolType("let c <- '\\n';", "c") == "ascii");
     CHECK(symbolType("let c <- '\xC3\xA9';", "c") == "rune");
     CHECK(symbolType("let c <- '\\u{1F600}';", "c") == "rune");
     CHECK(symbolType("let c :: rune <- 'a';", "c") == "rune");
-    CHECK(symbolType("let c :: char <- '\\x7F';", "c") == "char");
-    CHECK(semaErrors("let c :: char <- '\\x80';") == 1);
-    CHECK(semaErrors("let c :: char <- '\\u{E9}';") == 1);
-    CHECK(semaErrors("let c :: int <- 'a';") == 1);
-    CHECK(semaErrors("let c :: char <- 97;") == 1);
+    CHECK(symbolType("let c :: ascii <- '\\x7F';", "c") == "ascii");
+    CHECK(semaErrors("let c :: ascii <- '\\x80';") == 1);
+    CHECK(semaErrors("let c :: ascii <- '\\u{E9}';") == 1);
+    CHECK(semaErrors("let c :: i64 <- 'a';") == 1);
+    CHECK(semaErrors("let c :: ascii <- 97;") == 1);
 }
 
 // checks that characters compare and match like integers, but have no arithmetic and never mix with each other or with numbers
@@ -993,15 +993,15 @@ TEST_CASE("Sema: character operators", "[sema]") {
 
 // checks that characters convert to each other and to and from integers, but never to or from floats or bools
 TEST_CASE("Sema: character conversions", "[sema]") {
-    CHECK(symbolType("let c <- 'a'; let n <- int(c);", "n") == "int");
-    CHECK(symbolType("let c <- char(97);", "c") == "char");
+    CHECK(symbolType("let c <- 'a'; let n <- i64(c);", "n") == "i64");
+    CHECK(symbolType("let c <- ascii(97);", "c") == "ascii");
     CHECK(symbolType("let r <- rune(0x1F600);", "r") == "rune");
     CHECK(symbolType("let c <- 'a'; let r <- rune(c);", "r") == "rune");
-    CHECK(symbolType("let r :: rune <- 'a'; let c <- char(r);", "c") == "char");
+    CHECK(symbolType("let r :: rune <- 'a'; let c <- ascii(r);", "c") == "ascii");
     CHECK(symbolType("let n <- 'a' |> i8u;", "n") == "i8u");
-    CHECK(semaErrors("let c <- char(1.5);") == 1);
+    CHECK(semaErrors("let c <- ascii(1.5);") == 1);
     CHECK(semaErrors("let f <- f32('a');") == 1);
-    CHECK(semaErrors("let c <- char(true);") == 1);
+    CHECK(semaErrors("let c <- ascii(true);") == 1);
     CHECK(semaErrors("let b <- bool('a');") == 1);
 }
 
@@ -1012,66 +1012,121 @@ TEST_CASE("Sema: annotations", "[sema]") {
     CHECK(symbolType("let r <- ('a' :: rune);", "r") == "rune");
     CHECK(symbolType("let x :: i16 <- 3; let y <- (x :: i16) + 1;", "y") == "i16");
     CHECK(symbolType("let b <- (1 :: i8u) < 2;", "b") == "bool");
-    CHECK(semaErrors("let x :: int <- 3; let y <- (x :: i8);") == 1);
+    CHECK(semaErrors("let x :: i64 <- 3; let y <- (x :: i8);") == 1);
     CHECK(semaErrors("let x <- (300 :: i8);") == 1);
     CHECK(semaErrors("let x :: i8 <- (5 :: i16);") == 1);
-    CHECK(semaErrors("let c <- ('\\u{E9}' :: char);") == 1);
+    CHECK(semaErrors("let c <- ('\\u{E9}' :: ascii);") == 1);
 }
 
-// checks that literals from 0 to 1 and true and false become boolfs where one is expected, and nothing outside that range does
-TEST_CASE("Sema: boolf literals", "[sema]") {
-    CHECK(symbolType("let x :: boolf <- 0.7;", "x") == "boolf");
-    CHECK(symbolType("let x :: boolf <- 0;", "x") == "boolf");
-    CHECK(symbolType("let x :: boolf <- 1;", "x") == "boolf");
-    CHECK(symbolType("let x :: boolf <- 1.0;", "x") == "boolf");
-    CHECK(symbolType("let x :: boolf <- true;", "x") == "boolf");
-    CHECK(symbolType("let x <- (0.25 :: boolf);", "x") == "boolf");
+// checks that literals from 0 to 1 and true and false become fools where one is expected, and nothing outside that range does
+TEST_CASE("Sema: fool literals", "[sema]") {
+    CHECK(symbolType("let x :: fool <- 0.7;", "x") == "fool");
+    CHECK(symbolType("let x :: fool <- 0;", "x") == "fool");
+    CHECK(symbolType("let x :: fool <- 1;", "x") == "fool");
+    CHECK(symbolType("let x :: fool <- 1.0;", "x") == "fool");
+    CHECK(symbolType("let x :: fool <- true;", "x") == "fool");
+    CHECK(symbolType("let x <- (0.25 :: fool);", "x") == "fool");
     CHECK(symbolType("let x <- true;", "x") == "bool");
-    CHECK(semaErrors("let x :: boolf <- 2;") == 1);
-    CHECK(semaErrors("let x :: boolf <- 1.5;") == 1);
-    CHECK(semaErrors("let x :: boolf <- -0.5;") == 1);
-    CHECK(semaErrors("let x :: boolf <- -1;") == 1);
+    CHECK(semaErrors("let x :: fool <- 2;") == 1);
+    CHECK(semaErrors("let x :: fool <- 1.5;") == 1);
+    CHECK(semaErrors("let x :: fool <- -0.5;") == 1);
+    CHECK(semaErrors("let x :: fool <- -1;") == 1);
 }
 
-// checks that && || ^^ ! and * work on boolfs, that comparisons turn one into a bool, and that a boolf is never a condition
-TEST_CASE("Sema: boolf operators", "[sema]") {
-    CHECK(symbolType("let a :: boolf <- 0.3; let b :: boolf <- 0.6; let x <- a && b;", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.3; let x <- 0.5 || a;", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.3; let x <- a ^^ true;", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.3; let x <- !a;", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.3; let x <- a * 0.5;", "x") == "boolf");
-    CHECK(symbolType("let x :: boolf <- 0.2 && 0.9;", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.3; let x <- a > 0.5;", "x") == "bool");
-    CHECK(symbolType("let a :: boolf <- 0.3; let x <- 0 < a <= 1;", "x") == "bool");
-    CHECK(semaErrors("let a :: mut boolf <- 0.3; a *<- 0.5; a &&<- 0.2; a ||<- true; a ^^<- 0.9; let x <- a;") == 0);
+// checks that && || ^^ ! and * work on fools, that comparisons turn one into a bool, and that a fool is never a condition
+TEST_CASE("Sema: fool operators", "[sema]") {
+    CHECK(symbolType("let a :: fool <- 0.3; let b :: fool <- 0.6; let x <- a && b;", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.3; let x <- 0.5 || a;", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.3; let x <- a ^^ true;", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.3; let x <- !a;", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.3; let x <- a * 0.5;", "x") == "fool");
+    CHECK(symbolType("let x :: fool <- 0.2 && 0.9;", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.3; let x <- a > 0.5;", "x") == "bool");
+    CHECK(symbolType("let a :: fool <- 0.3; let x <- 0 < a <= 1;", "x") == "bool");
+    CHECK(semaErrors("let a :: mut fool <- 0.3; a *<- 0.5; a &&<- 0.2; a ||<- true; a ^^<- 0.9; let x <- a;") == 0);
     CHECK(semaErrors("let b :: mut <- true; b &&<- 1 < 2; b ||<- false; b ^^<- true;") == 0);
     CHECK(semaErrors("let b :: mut <- true; b &&<- 0.5;") == 1);
     CHECK(semaErrors("let n :: mut <- 3; n &&<- 1;") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; let x <- a + 0.5;") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; let x <- -a;") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; let x <- a && true && (1 < 2);") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; let x <- a * 2.5;") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; match { (a) -> { } }") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; repeat (a) { }") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.3; match { (a > 0.5) -> { } }") == 0);
-    CHECK(semaErrors("let a :: boolf <- 0.3; let n <- match (a) { 0.5 -> { 1 -| } true -> { 2 -| } _ -> { 3 -| } };") == 0);
-    CHECK(semaErrors("let a :: boolf <- 0.3; match (a) { 0 -> { } 1 -> { } }") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; let x <- a + 0.5;") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; let x <- -a;") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; let x <- a && true && (1 < 2);") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; let x <- a * 2.5;") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; match { (a) -> { } }") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; repeat (a) { }") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.3; match { (a > 0.5) -> { } }") == 0);
+    CHECK(semaErrors("let a :: fool <- 0.3; let n <- match (a) { 0.5 -> { 1 -| } true -> { 2 -| } _ -> { 3 -| } };") == 0);
+    CHECK(semaErrors("let a :: fool <- 0.3; match (a) { 0 -> { } 1 -> { } }") == 1);
 }
 
-// checks that a boolf converts to and from floats and its raw byte, that a bool becomes one, and that it only becomes a bool by a cutoff
-TEST_CASE("Sema: boolf conversions", "[sema]") {
-    CHECK(symbolType("let t :: f32 <- 0.4; let x <- boolf(t);", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.4; let x <- f64(a);", "x") == "float");
-    CHECK(symbolType("let b :: i8u <- 200; let x <- boolf(b);", "x") == "boolf");
-    CHECK(symbolType("let b :: i8uw <- 200; let x <- boolf(b);", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.4; let x <- i8uw(a);", "x") == "i8uw");
-    CHECK(symbolType("let x <- boolf(1 < 2);", "x") == "boolf");
-    CHECK(symbolType("let a :: boolf <- 0.4; let x <- boolf(a);", "x") == "boolf");
-    CHECK(semaErrors("let a :: boolf <- 0.4; let x <- bool(a);") == 1);
-    CHECK(semaErrors("let a :: boolf <- 0.4; let x <- int(a);") == 1);
-    CHECK(semaErrors("let n :: i16u <- 2; let x <- boolf(n);") == 1);
-    CHECK(semaErrors("let n :: i8 <- 2; let x <- boolf(n);") == 1);
-    CHECK(semaErrors("let x <- boolf('a');") == 1);
+// checks that a fool converts to and from floats and its raw byte, that a bool becomes one, and that it only becomes a bool by a cutoff
+TEST_CASE("Sema: fool conversions", "[sema]") {
+    CHECK(symbolType("let t :: f32 <- 0.4; let x <- fool(t);", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.4; let x <- f64(a);", "x") == "f64");
+    CHECK(symbolType("let b :: i8u <- 200; let x <- fool(b);", "x") == "fool");
+    CHECK(symbolType("let b :: i8uw <- 200; let x <- fool(b);", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.4; let x <- i8uw(a);", "x") == "i8uw");
+    CHECK(symbolType("let x <- fool(1 < 2);", "x") == "fool");
+    CHECK(symbolType("let a :: fool <- 0.4; let x <- fool(a);", "x") == "fool");
+    CHECK(semaErrors("let a :: fool <- 0.4; let x <- bool(a);") == 1);
+    CHECK(semaErrors("let a :: fool <- 0.4; let x <- i64(a);") == 1);
+    CHECK(semaErrors("let n :: i16u <- 2; let x <- fool(n);") == 1);
+    CHECK(semaErrors("let n :: i8 <- 2; let x <- fool(n);") == 1);
+    CHECK(semaErrors("let x <- fool('a');") == 1);
+}
+
+// checks a tool's literals, operators, conversions, and matches, and that a condition asks for it to be matched
+TEST_CASE("Sema: tool", "[sema]") {
+    CHECK(symbolType("let t <- indet;", "t") == "tool");
+    CHECK(symbolType("let t :: tool <- true;", "t") == "tool");
+    CHECK(symbolType("let t :: tool <- indet; let x <- t && false;", "x") == "tool");
+    CHECK(symbolType("let t :: tool <- indet; let x <- !t ^^ t;", "x") == "tool");
+    CHECK(symbolType("let x <- false < indet;", "x") == "bool");
+    CHECK(symbolType("let t :: tool <- indet; let x <- bool(t);", "x") == "bool");
+    CHECK(symbolType("let t :: tool <- indet; let x <- fool(t);", "x") == "fool");
+    CHECK(symbolType("let f :: fool <- 0.7; let x <- tool(f);", "x") == "tool");
+    CHECK(symbolType("let x <- tool(1 < 2);", "x") == "tool");
+    // a bool never mixes with a tool, and a tool never becomes a number
+    CHECK(semaErrors("let t :: tool <- indet; let x <- t && (1 < 2);") == 1);
+    CHECK(semaErrors("let t :: tool <- indet; let x <- i8u(t);") == 1);
+    CHECK(semaErrors("let x <- tool(3);") == 1);
+    CHECK(semaCodes("let t :: tool <- indet; repeat (t) { }") == std::vector<std::string>{"S007"});
+    // a match on a tool covers every value with all three
+    CHECK(semaErrors("let t :: tool <- indet; let x <- match (t) { true -> { 1 -| } false -> { 2 -| } indet -> { 3 -| } };") == 0);
+    CHECK(semaErrors("let t :: tool <- indet; let x <- match (t) { true -> { 1 -| } false -> { 2 -| } };") == 1);
+}
+
+// the message of the first diagnostic a program gives, or "" when it gives none
+static std::string firstMessage(const std::string& input) {
+    SourceManager sm;
+    sm.loadString(input);
+    DiagnosticEngine diag(sm, nullptr);
+    auto tokens = Lexer(diag).lex();
+    auto program = Parser(tokens, diag).parseProgram();
+    Sema sema(diag);
+    sema.check(program, Role::Module);
+    return diag.all().empty() ? "" : diag.all()[0].message;
+}
+
+// checks that other languages' type names and the old ones get cherimoya's name, and the protocols that aren't here yet say so
+TEST_CASE("Sema: type habits", "[sema]") {
+    CHECK(firstMessage("let n :: int <- 5;") == "cherimoya uses 'i64' for a 64-bit signed integer instead of 'int' as follows: 'let n :: i64 <- 5;'");
+    CHECK(firstMessage("let x <- float(3);") == "cherimoya uses 'f64' for a 64-bit float instead of 'float' as follows: 'f64(3)'");
+    CHECK(firstMessage("let (c :: char) -> f -> () { }") == "cherimoya uses 'ascii' for an ASCII character instead of 'char' as follows: 'c :: ascii'");
+    CHECK(firstMessage("let () -> f -> (w :: boolf) { 0.5 -| }") == "cherimoya uses 'fool' for a fuzzy boolean instead of 'boolf' as follows: 'w :: fool'");
+    CHECK(firstMessage("let xs :: arr[3, u8] <- [1, 2, 3];") == "cherimoya uses 'i8u' for an 8-bit unsigned integer instead of 'u8' as follows: 'let xs :: arr[3, i8u] <- [1, 2, 3];'");
+    CHECK(firstMessage("let n :: size_t <- 5;") == "cherimoya uses 'i64u' for a 64-bit unsigned integer instead of 'size_t' as follows: 'let n :: i64u <- 5;'");
+    CHECK(firstMessage("let s :: string <- \"hi\";") == "cherimoya uses 'arr[i8u]' for a string of UTF-8 bytes instead of 'string' as follows: 'let s :: arr[i8u] <- \"hi\";'");
+    // the habit is the only error, since it stands for the type it meant
+    CHECK(semaCodes("let n :: long <- 5; let m :: i64 <- n + 1;") == std::vector<std::string>{"S102"});
+    CHECK(semaCodes("let d :: double <- 1.5;") == std::vector<std::string>{"S102"});
+    CHECK(semaCodes("let b :: boolean <- true;") == std::vector<std::string>{"S102"});
+    // a name the program declares is its own
+    CHECK(semaErrors("let (x :: i64) -> int -> (r :: i64) { x -| } let y <- int(2);") == 0);
+    CHECK(firstMessage("let t :: tool <- indet; repeat (t) { }") == "cherimoya requires a loop's condition to be a bool, please match the tool to decide what 'indet' does");
+    CHECK(firstMessage("let n :: Int <- 5;") == "cherimoya doesn't support the 'Int' protocol yet, which will take any integer, please use a type like 'i64'");
+    CHECK(firstMessage("let c :: Char <- 'a';") == "cherimoya doesn't support the 'Char' protocol yet, which will take 'ascii' or 'rune', please use one of them");
+    CHECK(semaCodes("let s :: String <- \"hi\";") == std::vector<std::string>{"N039"});
+    CHECK(semaCodes("let n :: Unsigned <- 5;") == std::vector<std::string>{"N039"});
 }
 
 // checks input as a whole program, then applies one fix of the first diagnostic that has any, giving the fixed text, or "" when nothing has a fix
@@ -1095,11 +1150,11 @@ TEST_CASE("Sema: fixes", "[sema]") {
     CHECK(fixed("let x <--1;") == "let x <- -1;");
     CHECK(fixed("let e <- ();") == "let e <- [];");
     CHECK(fixed("let t <- (1, 2);") == "let t <- [1, 2];");
-    CHECK(fixed("let x :: mut int;") == "let x :: mut int <- _;");
+    CHECK(fixed("let x :: mut i64;") == "let x :: mut i64 <- _;");
     CHECK(fixed("let r <- [lo <- 1, ..., 5];") == "let r <- [1, ..., 5];");
     // arrays
     CHECK(fixed("let xs <- [1, 2]; xs[0] <- 3;") == "let xs :: mut <- [1, 2]; xs[0] <- 3;");
-    CHECK(fixed("let xs :: arr[2, int] <- [1, 2]; xs[0] <- 3;") == "");
+    CHECK(fixed("let xs :: arr[2, i64] <- [1, 2]; xs[0] <- 3;") == "");
     CHECK(fixed("let xs <- [1, 2]; let i <- 1; let a <- xs[i];") == "let xs <- [1, 2]; let i <- 1; let a <- xs[i64u(i)];");
     CHECK(fixed("let xs <- [1, 2]; let n <- xs.len;") == "let xs <- [1, 2]; let n <- xs.len();");
     CHECK(fixed("let xs <- [1, 2]; let n <- len(xs);") == "let xs <- [1, 2]; let n <- xs.len();");
@@ -1120,37 +1175,41 @@ TEST_CASE("Sema: fixes", "[sema]") {
     CHECK(fixed("let r <- range(2, n);") == "let r <- [2, ..., <n];");
     CHECK(fixed("let r <- range(0, n, 2);") == "let r <- [0, 0 + 2, ..., <n];");
     CHECK(fixed("let r <- range(n, 0, -1);") == "let r <- [n, n - 1, ..., >0];");
-    CHECK(fixed("let n :: mut <- 3; let xs <- arr[n, int]();") == "let n :: mut <- 3; let xs <- arr[i64u(n), int]();");
-    CHECK(fixed("let n :: mut i64u <- 3; let xs <- arr[mut int](n, 0);") == "let n :: mut i64u <- 3; let xs <- arr[n, mut int](0);");
+    CHECK(fixed("let n :: mut <- 3; let xs <- arr[n, i64]();") == "let n :: mut <- 3; let xs <- arr[i64u(n), i64]();");
+    CHECK(fixed("let n :: mut i64u <- 3; let xs <- arr[mut i64](n, 0);") == "let n :: mut i64u <- 3; let xs <- arr[n, mut i64](0);");
     // arguments and defaults
-    const std::string add = "let (a :: int, b :: int) -> add -> (r :: int) { a + b -| } ";
+    const std::string add = "let (a :: i64, b :: i64) -> add -> (r :: i64) { a + b -| } ";
     CHECK(fixed(add + "let x <- add(a <- 1, 2);") == "");
     CHECK(fixed("let x <- i32(v <- 1);") == "let x <- i32(1);");
-    CHECK(fixed("let () -> g -> (r :: int <- 1) { 1 -| }") == "let () -> g -> (r :: int) { 1 -| }");
+    CHECK(fixed("let () -> g -> (r :: i64 <- 1) { 1 -| }") == "let () -> g -> (r :: i64) { 1 -| }");
     // both ways to parenthesize a mix that needs it
     CHECK(fixed("let a <- 1; let b <- 2; let c <- 3; let x <- a = b != c;") == "let a <- 1; let b <- 2; let c <- 3; let x <- (a = b) != c;");
     CHECK(fixed("let a <- 1; let b <- 2; let c <- 3; let x <- a = b != c;", 1) == "let a <- 1; let b <- 2; let c <- 3; let x <- a = (b != c);");
     CHECK(fixed("let x <- a $ b + c >>= d;") == "let x <- (a $ b + c) >>= d;");
     CHECK(fixed("let x <- a $ b + c >>= d;", 1) == "let x <- a $ (b + c >>= d);");
     // sema's discards, mutability, catch-alls, and cutoffs
-    CHECK(fixed("let () -> f -> (r :: int) { 1 -| }\nlet () -> g -> () { f(); }") == "let () -> f -> (r :: int) { 1 -| }\nlet () -> g -> () { _ <- f(); }");
+    CHECK(fixed("let () -> f -> (r :: i64) { 1 -| }\nlet () -> g -> () { f(); }") == "let () -> f -> (r :: i64) { 1 -| }\nlet () -> g -> () { _ <- f(); }");
     CHECK(fixed("let () -> g -> () { let x <- 1; x <- 2; }") == "let () -> g -> () { let x :: mut <- 1; x <- 2; }");
-    CHECK(fixed("let () -> g -> () { let x :: int <- 1; x <- 2; }") == "let () -> g -> () { let x :: mut int <- 1; x <- 2; }");
-    CHECK(fixed("let (n :: int) -> g -> () { n <- 2; }") == "let (n :: mut int) -> g -> () { n <- 2; }");
+    CHECK(fixed("let () -> g -> () { let x :: i64 <- 1; x <- 2; }") == "let () -> g -> () { let x :: mut i64 <- 1; x <- 2; }");
+    CHECK(fixed("let (n :: i64) -> g -> () { n <- 2; }") == "let (n :: mut i64) -> g -> () { n <- 2; }");
     CHECK(fixed("let n <- 3; match (n) { 0 -> { } }") == "let n <- 3; match (n) { 0 -> { } _ -> { } }");
     CHECK(fixed("let n <- 3;\nmatch (n) {\n    0 -> { }\n}\n") == "let n <- 3;\nmatch (n) {\n    0 -> { }\n    _ -> { }\n}\n");
-    CHECK(fixed("let a :: boolf <- 0.3; match { (a) -> { } }") == "let a :: boolf <- 0.3; match { (a > 0.5) -> { } }");
-    CHECK(fixed("let a :: boolf <- 0.3; match { (a && 0.9) -> { } }") == "let a :: boolf <- 0.3; match { ((a && 0.9) > 0.5) -> { } }");
-    CHECK(fixed("let a :: boolf <- 0.3; let b <- bool(a);") == "let a :: boolf <- 0.3; let b <- a > 0.5;");
+    CHECK(fixed("let a :: fool <- 0.3; match { (a) -> { } }") == "let a :: fool <- 0.3; match { (a > 0.5) -> { } }");
+    CHECK(fixed("let a :: fool <- 0.3; match { (a && 0.9) -> { } }") == "let a :: fool <- 0.3; match { ((a && 0.9) > 0.5) -> { } }");
+    CHECK(fixed("let a :: fool <- 0.3; let b <- bool(a);") == "let a :: fool <- 0.3; let b <- a > 0.5;");
     // code that never runs comes out whole lines at a time, leaving the functions, which are hoisted
-    CHECK(fixed("let () -> f -> (r :: int) {\n    1 -|\n    let x <- 2;\n    let y <- 3;\n}\n") == "let () -> f -> (r :: int) {\n    1 -|\n}\n");
+    CHECK(fixed("let () -> f -> (r :: i64) {\n    1 -|\n    let x <- 2;\n    let y <- 3;\n}\n") == "let () -> f -> (r :: i64) {\n    1 -|\n}\n");
     CHECK(fixed("let n <- 3;\nmatch (n) {\n    _ -> { }\n    0 -> { }\n    1 -> { }\n}\n") == "let n <- 3;\nmatch (n) {\n    _ -> { }\n}\n");
     // a program with no start gets one at the end
-    CHECK(fixed("let x <- 1;\n", 0, true) == "let x <- 1;\n\nlet () -> start -> (code :: int) { 0 -| }\n");
+    CHECK(fixed("let x <- 1;\n", 0, true) == "let x <- 1;\n\nlet () -> start -> (code :: i64) { 0 -| }\n");
     // a diagnostic with no single mechanical fix has none
     CHECK(fixed("let x :: i8 <- 300;").empty());
+    // other languages' type names
+    CHECK(fixed("let n :: int <- 5;") == "let n :: i64 <- 5;");
+    CHECK(fixed("let x <- double(3);") == "let x <- f64(3);");
+    CHECK(fixed("let xs :: arr[3, char] <- ['a', 'b', 'c'];") == "let xs :: arr[3, ascii] <- ['a', 'b', 'c'];");
     // other languages' slices and negative indexes
-    CHECK(fixed("let xs <- [1, 2, 3];\nlet i :: int <- 1;\nlet ys <- xs[i, ...];\n") == "let xs <- [1, 2, 3];\nlet i :: int <- 1;\nlet ys <- xs[i64u(i), ...];\n");
+    CHECK(fixed("let xs <- [1, 2, 3];\nlet i :: i64 <- 1;\nlet ys <- xs[i, ...];\n") == "let xs <- [1, 2, 3];\nlet i :: i64 <- 1;\nlet ys <- xs[i64u(i), ...];\n");
     CHECK(fixed("let xs <- [1, 2, 3];\nlet ys <- xs[1:3];\n") == "let xs <- [1, 2, 3];\nlet ys <- xs[1, ..., <3];\n");
     CHECK(fixed("let xs <- [1, 2, 3];\nlet ys <- xs[:2];\n") == "let xs <- [1, 2, 3];\nlet ys <- xs[..., <2];\n");
     CHECK(fixed("let xs <- [1, 2, 3];\nlet y <- xs[-1];\n") == "let xs <- [1, 2, 3];\nlet y <- xs[xs.len() - 1];\n");
@@ -1165,5 +1224,5 @@ TEST_CASE("Sema: fixes", "[sema]") {
     CHECK(fixed("repeat (x) <- [0, ..., 3] { continue; }\n") == "repeat (x) <- [0, ..., 3] { -| x }\n");
     CHECK(fixed("let ok <- true;\nrepeat (ok) { continue; }\n") == "let ok <- true;\nrepeat (ok) { -| () }\n");
     CHECK(fixed("repeat (i :: mut) <- [0, ..., 3] { }\n") == "repeat (i) <- [0, ..., 3] { }\n");
-    CHECK(fixed("let () -> f -> () {\n    let xs :: arr[2, mut int] <- [1, 2];\n    repeat (x) <- xs { x <- 0; }\n}\n") == "let () -> f -> () {\n    let xs :: arr[2, mut int] <- [1, 2];\n    repeat (x :: mut) <- xs { x <- 0; }\n}\n");
+    CHECK(fixed("let () -> f -> () {\n    let xs :: arr[2, mut i64] <- [1, 2];\n    repeat (x) <- xs { x <- 0; }\n}\n") == "let () -> f -> () {\n    let xs :: arr[2, mut i64] <- [1, 2];\n    repeat (x :: mut) <- xs { x <- 0; }\n}\n");
 }

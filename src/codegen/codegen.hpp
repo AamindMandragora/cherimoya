@@ -78,7 +78,7 @@ class Codegen {
     // sema interns its types, so each one is lowered once and looked up by pointer after that
     std::unordered_map<SemaType*, llvm::Type*> lowered;
 
-    // turns a sema type into an LLVM type: an integer is as wide as its type, bool is i1, boolf and char are bytes, rune is 32 bits, a float is LLVM's type for its encoding, FP8 is a byte, an array on the heap is its elements' address and how many there are, a pointer is an address, and void and never are void
+    // turns a sema type into an LLVM type: an integer is as wide as its type, bool is i1, fool, tool, and ascii are bytes, rune is 32 bits, a float is LLVM's type for its encoding, FP8 is a byte, an array on the heap is its elements' address and how many there are, a pointer is an address, and void and never are void
     llvm::Type* lower(SemaType* type) {
         auto found = lowered.find(type);
         if (found != lowered.end()) return found->second;
@@ -87,8 +87,9 @@ class Codegen {
                 switch (static_cast<PrimitiveSemaType*>(type)->primitive) {
                     case PrimitiveKind::Bool:
                         return lowered[type] = irbuilder.getInt1Ty();
-                    case PrimitiveKind::Boolf:
-                    case PrimitiveKind::Char:
+                    case PrimitiveKind::Fool:
+                    case PrimitiveKind::Tool:
+                    case PrimitiveKind::Ascii:
                         return lowered[type] = irbuilder.getInt8Ty();
                     case PrimitiveKind::Rune:
                         return lowered[type] = irbuilder.getInt32Ty();
@@ -116,7 +117,7 @@ class Codegen {
             case SemaTypeKind::Address:
                 if (asHeapArray(asAddress(type)->named)) return lowered[type] = llvm::StructType::get(context, {irbuilder.getPtrTy(), irbuilder.getInt64Ty()});
                 return lowered[type] = irbuilder.getPtrTy();
-            // a range is its first element, its stride, its end, which only an interval of floats reads, the index of its last element, and a byte of flags, where an integer, a character, or a boolf has a stride of the unsigned type as wide as it is, and a float a stride of its own type
+            // a range is its first element, its stride, its end, which only an interval of floats reads, the index of its last element, and a byte of flags, where an integer, a character, or a fool has a stride of the unsigned type as wide as it is, and a float a stride of its own type
             case SemaTypeKind::Range: {
                 llvm::Type* element = lower(asRange(type)->element);
                 llvm::Type* index = irbuilder.getIntNTy(element->getPrimitiveSizeInBits());
@@ -318,7 +319,7 @@ class Codegen {
         return irbuilder.CreatePtrToInt(past, irbuilder.getInt64Ty());
     }
 
-    // allocates count values of an element type through the runtime, zeroed when asked, which traps when they don't fit, saying what was being made: out of memory making 'arr[int](n)'
+    // allocates count values of an element type through the runtime, zeroed when asked, which traps when they don't fit, saying what was being made: out of memory making 'arr[i64](n)'
     llvm::Value* allocate(llvm::Value* count, llvm::Type* element, bool isZeroed, Span span) {
         auto* type = llvm::FunctionType::get(irbuilder.getPtrTy(), {irbuilder.getInt64Ty(), irbuilder.getInt64Ty(), irbuilder.getInt32Ty(), irbuilder.getPtrTy(), irbuilder.getInt64Ty()}, false);
         auto alloc = module->getOrInsertFunction("cheri_alloc", type);
@@ -1209,7 +1210,7 @@ class Codegen {
     IntSemaType runeBits{32, false, false, "rune"};
     IntSemaType& codePointOf(SemaType* type) {
         if (IntSemaType* integer = asInt(type)) return *integer;
-        return static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Char ? charBits : runeBits;
+        return static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Ascii ? charBits : runeBits;
     }
 
     // converts to or from a character as the integer holding its code point, where a value becoming a character also has to be one it can hold: a char is at most 7F, and a rune at most 10FFFF and not a surrogate, D800 to DFFF
@@ -1231,34 +1232,40 @@ class Codegen {
         return converted;
     }
 
-    // the unsigned byte a boolf is compared as, where 0 stands for 0 and 255 for 1, so the steps compare in order
-    IntSemaType boolfBits{8, false, false, "boolf"};
+    // the unsigned byte a fool is compared as, where 0 stands for 0 and 255 for 1, so the steps compare in order
+    IntSemaType foolBits{8, false, false, "fool"};
     // an address compares as an unsigned number
     IntSemaType addressBits{64, false, false, "addr"};
 
-    // a boolf's product, the byte nearest a * b / 255, worked out in 16 bits, where adding 127 before dividing rounds to the nearest step, and 255 being odd means there's never a tie
-    llvm::Value* boolfProduct(llvm::Value* lhs, llvm::Value* rhs) {
+    // a fool's product, the byte nearest a * b / 255, worked out in 16 bits, where adding 127 before dividing rounds to the nearest step, and 255 being odd means there's never a tie
+    llvm::Value* foolProduct(llvm::Value* lhs, llvm::Value* rhs) {
         llvm::Value* product = irbuilder.CreateMul(irbuilder.CreateZExt(lhs, irbuilder.getInt16Ty()), irbuilder.CreateZExt(rhs, irbuilder.getInt16Ty()));
         llvm::Value* rounded = irbuilder.CreateUDiv(irbuilder.CreateAdd(product, irbuilder.getInt16(127)), irbuilder.getInt16(255));
         return irbuilder.CreateTrunc(rounded, irbuilder.getInt8Ty());
     }
 
-    // a boolf's xor, max(min(a, !b), min(!a, b)), how much exactly one side holds, where ! is 255 - x, which is every bit flipped
-    llvm::Value* boolfXor(llvm::Value* lhs, llvm::Value* rhs) {
+    // a tool's values as its byte, ordered the way && and || take them, false 0, indet 1, and true 2, so ! is 2 - x
+    static constexpr uint8_t toolIndet = 1;
+    static constexpr uint8_t toolTrue = 2;
+    IntSemaType toolBits{8, false, false, "tool"};
+
+    // a fool's or a tool's xor, max(min(a, !b), min(!a, b)), how much exactly one side holds, where a fool's ! is 255 - x, which is every bit flipped, and a tool's is 2 - x, so a tool's is indet when either side is
+    llvm::Value* foolXor(llvm::Value* lhs, llvm::Value* rhs, bool isTool = false) {
         auto min = [&](llvm::Value* a, llvm::Value* b) { return irbuilder.CreateBinaryIntrinsic(llvm::Intrinsic::umin, a, b); };
-        llvm::Value* onlyLeft = min(lhs, irbuilder.CreateNot(rhs));
-        llvm::Value* onlyRight = min(irbuilder.CreateNot(lhs), rhs);
+        auto flip = [&](llvm::Value* a) { return isTool ? irbuilder.CreateSub(irbuilder.getInt8(toolTrue), a) : irbuilder.CreateNot(a); };
+        llvm::Value* onlyLeft = min(lhs, flip(rhs));
+        llvm::Value* onlyRight = min(flip(lhs), rhs);
         return irbuilder.CreateBinaryIntrinsic(llvm::Intrinsic::umax, onlyLeft, onlyRight);
     }
 
-    // a double, NaN-free, which a boolf becomes on its way to any float, since it holds every k / 255 closer than any narrower float can, so the value rounds only once, when it's narrowed
+    // a double, NaN-free, which a fool becomes on its way to any float, since it holds every k / 255 closer than any narrower float can, so the value rounds only once, when it's narrowed
     FloatSemaType semaDouble{FloatFormat::Double, true, 53, 1.79769313486231570815e308L, "f64"};
 
-    // converts to or from a boolf: its raw byte is itself, a bool is 0 or 255, and a float is the byte over 255, where a float becoming a boolf traps outside 0 to 1, NaN included, and otherwise rounds to the nearest step, halves going up
-    llvm::Value* convertBoolf(llvm::Value* value, SemaType* from, SemaType* to, Span span) {
+    // converts to or from a fool: its raw byte is itself, a bool is 0 or 255, and a float is the byte over 255, where a float becoming a fool traps outside 0 to 1, NaN included, and otherwise rounds to the nearest step, halves going up
+    llvm::Value* convertFool(llvm::Value* value, SemaType* from, SemaType* to, Span span) {
         if (asInt(from) || asInt(to) || from == to) return value;
-        if (!isBoolf(from) && !asFloat(from)) return irbuilder.CreateSelect(value, irbuilder.getInt8(255), irbuilder.getInt8(0));
-        if (isBoolf(from)) {
+        if (!isFool(from) && !asFloat(from)) return irbuilder.CreateSelect(value, irbuilder.getInt8(255), irbuilder.getInt8(0));
+        if (isFool(from)) {
             llvm::Value* fraction = irbuilder.CreateFDiv(irbuilder.CreateUIToFP(value, irbuilder.getDoubleTy()), llvm::ConstantFP::get(irbuilder.getDoubleTy(), 255.0));
             return convert(fraction, &semaDouble, to, span);
         }
@@ -1266,9 +1273,26 @@ class Codegen {
         llvm::Value* wide = irbuilder.CreateFPCast(isFp8(source) ? widen(value, source) : value, irbuilder.getDoubleTy());
         // the unordered comparisons are true for a NaN too, so one or covers every value that isn't from 0 to 1
         llvm::Value* fails = irbuilder.CreateOr(irbuilder.CreateFCmpULT(wide, llvm::ConstantFP::get(wide->getType(), 0.0)), irbuilder.CreateFCmpUGT(wide, llvm::ConstantFP::get(wide->getType(), 1.0)));
-        trapIf(fails, quoted(span) + " doesn't fit in boolf", span);
+        trapIf(fails, quoted(span) + " doesn't fit in fool", span);
         llvm::Value* scaled = irbuilder.CreateFMul(wide, llvm::ConstantFP::get(wide->getType(), 255.0));
         return irbuilder.CreateFPToUI(irbuilder.CreateUnaryIntrinsic(llvm::Intrinsic::round, scaled), irbuilder.getInt8Ty());
+    }
+
+    // converts to or from a tool: a bool is false or true, a fool is false at 0, true at 1, and indet anywhere between, and back, indet is 128, the nearer of the two steps beside a half when it rounds to even, and becoming a bool traps on indet
+    llvm::Value* convertTool(llvm::Value* value, SemaType* from, SemaType* to, Span span) {
+        if (from == to) return value;
+        if (isTool(to) && isFool(from)) {
+            llvm::Value* ends = irbuilder.CreateSelect(irbuilder.CreateICmpEQ(value, irbuilder.getInt8(0)), irbuilder.getInt8(0), irbuilder.getInt8(toolTrue));
+            llvm::Value* isEnd = irbuilder.CreateOr(irbuilder.CreateICmpEQ(value, irbuilder.getInt8(0)), irbuilder.CreateICmpEQ(value, irbuilder.getInt8(255)));
+            return irbuilder.CreateSelect(isEnd, ends, irbuilder.getInt8(toolIndet));
+        }
+        if (isTool(to)) return irbuilder.CreateSelect(value, irbuilder.getInt8(toolTrue), irbuilder.getInt8(0));
+        if (isFool(to)) {
+            llvm::Value* ends = irbuilder.CreateSelect(irbuilder.CreateICmpEQ(value, irbuilder.getInt8(0)), irbuilder.getInt8(0), irbuilder.getInt8(255));
+            return irbuilder.CreateSelect(irbuilder.CreateICmpEQ(value, irbuilder.getInt8(toolIndet)), irbuilder.getInt8(128), ends);
+        }
+        trapIf(irbuilder.CreateICmpEQ(value, irbuilder.getInt8(toolIndet)), quoted(span) + " is indet, which a bool can't hold", span);
+        return irbuilder.CreateICmpEQ(value, irbuilder.getInt8(toolTrue));
     }
 
     // checks whether a float is a NaN, which is the one value that isn't ordered with itself
@@ -1402,7 +1426,7 @@ class Codegen {
 
     // emits one built-in arithmetic or bitwise operator on two values of the same type, which compound assignment shares through the base of X<-, where FP8 is computed in f32 and narrowed back, which rounds exactly as if it were computed in FP8, since f32 has at least twice FP8's precision plus two bits
     llvm::Value* arithmetic(TokenKind op, llvm::Value* lhs, llvm::Value* rhs, SemaType* type, Span span) {
-        if (isBoolf(type)) return boolfProduct(lhs, rhs);
+        if (isFool(type)) return foolProduct(lhs, rhs);
         if (FloatSemaType* floating = asFloat(type)) {
             if (!isFp8(*floating)) return floatArithmetic(op, lhs, rhs, *floating, span);
             return narrow(floatArithmetic(op, widen(lhs, *floating), widen(rhs, *floating), *floating, span), *floating, span);
@@ -1410,7 +1434,7 @@ class Codegen {
         return intArithmetic(op, lhs, rhs, *asInt(type), span);
     }
 
-    // emits one built-in comparison on two values of the same type, where FP8's = and != compare its bytes and everything else compares in f32, a character compares as its code point, a boolf as its byte, and a bool, the one other type that's compared, only has equality, and its bits are its value
+    // emits one built-in comparison on two values of the same type, where FP8's = and != compare its bytes and everything else compares in f32, a character compares as its code point, a fool as its byte, and a bool, the one other type that's compared, only has equality, and its bits are its value
     llvm::Value* compare(TokenKind op, llvm::Value* lhs, llvm::Value* rhs, SemaType* type) {
         if (ArraySemaType* array = asArray(type)) return compareArrays(op, lhs, rhs, *array);
         if (HandleSemaType* handle = asHandle(type)) return compareHandles(op, lhs, rhs, *handle);
@@ -1423,7 +1447,8 @@ class Codegen {
             return floatCompare(op, widen(lhs, *floating), widen(rhs, *floating), *floating);
         }
         if (asInt(type) || isCharacter(type)) return intCompare(op, lhs, rhs, codePointOf(type));
-        if (isBoolf(type)) return intCompare(op, lhs, rhs, boolfBits);
+        if (isFool(type)) return intCompare(op, lhs, rhs, foolBits);
+        if (isTool(type)) return intCompare(op, lhs, rhs, toolBits);
         return op == TokenKind::Eq || op == TokenKind::EqEq ? irbuilder.CreateICmpEQ(lhs, rhs) : irbuilder.CreateICmpNE(lhs, rhs);
     }
 
@@ -1435,10 +1460,11 @@ class Codegen {
         return checked(TokenKind::Minus, llvm::ConstantInt::get(value->getType(), 0), value, integer, span);
     }
 
-    // converts between any two numbers, a character and an integer, or a boolf and a float, a byte, or a bool, by whether each side is an integer or a float, where a character converts as the integer holding its code point, FP8 is widened to f32 before it converts to anything, and anything converting to FP8 becomes a double first and is narrowed from there
+    // converts between any two numbers, a character and an integer, or a fool and a float, a byte, or a bool, by whether each side is an integer or a float, where a character converts as the integer holding its code point, FP8 is widened to f32 before it converts to anything, and anything converting to FP8 becomes a double first and is narrowed from there
     llvm::Value* convert(llvm::Value* value, SemaType* from, SemaType* to, Span span) {
         if (isCharacter(from) || isCharacter(to)) return convertCharacter(value, from, to, span);
-        if (isBoolf(from) || isBoolf(to)) return convertBoolf(value, from, to, span);
+        if (isTool(from) || isTool(to)) return convertTool(value, from, to, span);
+        if (isFool(from) || isFool(to)) return convertFool(value, from, to, span);
         IntSemaType* fromInt = asInt(from);
         IntSemaType* toInt = asInt(to);
         if (fromInt && toInt) return intToInt(value, *fromInt, *toInt, span);
@@ -1465,8 +1491,8 @@ class Codegen {
     // emits an integer literal as a constant of its type, which sema made sure it fits in, or as a float when it stands for one, which sema made sure it's exact in
     llvm::Value* emitIntLiteral(IntLiteralExpr& literal) {
         auto [radix, digits] = literalDigits(literal.literal);
-        // a boolf literal is 0 or 1, which are its bytes 0 and 255
-        if (isBoolf(literal.type)) return irbuilder.getInt8(llvm::APInt(128, digits, radix).isZero() ? 0 : 255);
+        // a fool literal is 0 or 1, which are its bytes 0 and 255
+        if (isFool(literal.type)) return irbuilder.getInt8(llvm::APInt(128, digits, radix).isZero() ? 0 : 255);
         if (FloatSemaType* floating = asFloat(literal.type)) {
             llvm::APFloat value(semantics(floating->format));
             // the value is exact, so converting it can't round
@@ -1489,8 +1515,8 @@ class Codegen {
             llvm::APInt mantissa(whole.size() * bitsPerDigit, whole, radix);
             text = "0x" + llvm::toString(mantissa, 16, false) + "p" + std::to_string(exponent);
         }
-        // a boolf literal is read as a double and rounds to the nearest of its steps, halves going up, the same as converting a float
-        if (isBoolf(literal.type)) {
+        // a fool literal is read as a double and rounds to the nearest of its steps, halves going up, the same as converting a float
+        if (isFool(literal.type)) {
             llvm::APFloat value(llvm::APFloat::IEEEdouble());
             llvm::Expected<llvm::APFloat::opStatus> status = value.convertFromString(text, llvm::APFloat::rmNearestTiesToEven);
             if (!status) {
@@ -1510,19 +1536,20 @@ class Codegen {
         return floatConstant(value, type);
     }
 
-    // a && b only evaluates b when a doesn't already decide the answer, and neither does a || b, so the right side gets its own block and a phi picks the answer: a bool decides at false for && and true for ||, and a boolf at 0 for && and 1 for ||, the only values whose minimum or maximum doesn't depend on b, and either way the answer that's decided is a itself, where a is already emitted, so a compound assignment can pass in the place's value
+    // a && b only evaluates b when a doesn't already decide the answer, and neither does a || b, so the right side gets its own block and a phi picks the answer: a bool decides at false for && and true for ||, and a fool or a tool at its lowest for && and its highest for ||, the only values whose minimum or maximum doesn't depend on b, and either way the answer that's decided is a itself, where a is already emitted, so a compound assignment can pass in the place's value
     llvm::Value* shortCircuit(bool isAnd, llvm::Value* lhs, SemaType* type, Expr& rhsExpr) {
-        bool isFuzzy = isBoolf(type);
+        bool isFuzzy = isFool(type) || isTool(type);
+        uint8_t top = isTool(type) ? toolTrue : 255;
         llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
         llvm::BasicBlock* rhsBlock = llvm::BasicBlock::Create(context, isAnd ? "and.rhs" : "or.rhs", f);
         llvm::BasicBlock* end = llvm::BasicBlock::Create(context, isAnd ? "and.end" : "or.end", f);
         // the block the left side finished in, which isn't always where it started
         llvm::BasicBlock* lhsEnd = irbuilder.GetInsertBlock();
-        llvm::Value* isDecided = isFuzzy ? irbuilder.CreateICmpEQ(lhs, irbuilder.getInt8(isAnd ? 0 : 255)) : isAnd ? irbuilder.CreateNot(lhs) : lhs;
+        llvm::Value* isDecided = isFuzzy ? irbuilder.CreateICmpEQ(lhs, irbuilder.getInt8(isAnd ? 0 : top)) : isAnd ? irbuilder.CreateNot(lhs) : lhs;
         irbuilder.CreateCondBr(isDecided, end, rhsBlock);
         irbuilder.SetInsertPoint(rhsBlock);
         llvm::Value* rhs = withTemporaries([&] { return emitExpr(rhsExpr); });
-        // a boolf's && is the minimum and its || the maximum, and a bool's answer is just b
+        // a fool's and a tool's && is the minimum and || the maximum, and a bool's answer is just b
         if (isFuzzy) rhs = irbuilder.CreateBinaryIntrinsic(isAnd ? llvm::Intrinsic::umin : llvm::Intrinsic::umax, lhs, rhs);
         llvm::BasicBlock* rhsEnd = irbuilder.GetInsertBlock();
         irbuilder.CreateBr(end);
@@ -1533,9 +1560,10 @@ class Codegen {
         return phi;
     }
 
-    // a ^^ b, which always evaluates both sides: a bool's is xor, and a boolf's is its fuzzy xor
+    // a ^^ b, which always evaluates both sides: a bool's is xor, and a fool's and a tool's are their own
     llvm::Value* exclusiveOr(llvm::Value* lhs, llvm::Value* rhs, SemaType* type) {
-        return isBoolf(type) ? boolfXor(lhs, rhs) : irbuilder.CreateXor(lhs, rhs);
+        if (isTool(type)) return foolXor(lhs, rhs, true);
+        return isFool(type) ? foolXor(lhs, rhs) : irbuilder.CreateXor(lhs, rhs);
     }
 
     // emits a conversion, a type called on one value: i8(x), and x |> i8
@@ -1567,7 +1595,7 @@ class Codegen {
         return nullptr;
     }
 
-    // converts one kind of string into another on the heap, arr[rune](s), arr[i8u](r), or arr[char](s), through the runtime, which traps on bytes that aren't valid UTF-8 or a character past ASCII, where chars become bytes by a copy, since they already are bytes, or returns null when the call isn't a conversion
+    // converts one kind of string into another on the heap, arr[rune](s), arr[i8u](r), or arr[ascii](s), through the runtime, which traps on bytes that aren't valid UTF-8 or a character past ASCII, where chars become bytes by a copy, since they already are bytes, or returns null when the call isn't a conversion
     llvm::Value* convertString(const std::vector<Expr*>& args, HandleSemaType& handle, Span span) {
         if (args.size() != 1 || handle.handle != HandleKind::Array) return nullptr;
         SemaType* from = arrayElement(args[0]->type);
@@ -1773,9 +1801,10 @@ class Codegen {
                 return emitIntLiteral(static_cast<IntLiteralExpr&>(e));
             case ExprKind::FloatLiteral:
                 return emitFloatLiteral(static_cast<FloatLiteralExpr&>(e));
-            // true and false are a bool's 1 and 0, or a boolf's 255 and 0
+            // true and false are a bool's 1 and 0, or a fool's 255 and 0
             case ExprKind::BoolLiteral:
-                if (isBoolf(e.type)) return irbuilder.getInt8(static_cast<BoolLiteralExpr&>(e).literal ? 255 : 0);
+                if (isFool(e.type)) return irbuilder.getInt8(static_cast<BoolLiteralExpr&>(e).literal ? 255 : 0);
+                if (isTool(e.type)) return irbuilder.getInt8(static_cast<BoolLiteralExpr&>(e).isIndet ? toolIndet : static_cast<BoolLiteralExpr&>(e).literal ? toolTrue : 0);
                 return irbuilder.getInt1(static_cast<BoolLiteralExpr&>(e).literal);
             case ExprKind::CharLiteral:
                 return llvm::ConstantInt::get(lower(e.type), charLiteralValue(static_cast<CharLiteralExpr&>(e).literal));
@@ -1800,7 +1829,7 @@ class Codegen {
                 return emitExpr(*static_cast<AnnExpr&>(e).expr);
             case ExprKind::Addr:
                 return emitAddress(*static_cast<AddrExpr&>(e).operand);
-            // prefix operators, where ! and ~ are both a bitwise not, which on an i1 is logical not, and on a boolf's byte is 255 - x
+            // prefix operators, where ! and ~ are both a bitwise not, which on an i1 is logical not, and on a fool's byte is 255 - x
             case ExprKind::Unary: {
                 auto& unary = static_cast<UnaryExpr&>(e);
                 llvm::Value* operand = emitExpr(*unary.operand);
@@ -1811,7 +1840,7 @@ class Codegen {
                         return negate(operand, unary.operand->type, e.span);
                     case TokenKind::Tilde:
                     case TokenKind::Bang:
-                        return irbuilder.CreateNot(operand);
+                        return isTool(unary.operand->type) ? irbuilder.CreateSub(irbuilder.getInt8(toolTrue), operand) : irbuilder.CreateNot(operand);
                     default:
                         llvm_unreachable("sema rejected every other unary operator");
                 }

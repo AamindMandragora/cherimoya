@@ -10,7 +10,7 @@ Each commit has a design doc, `commit_N.M.md`, where `N` is the concept it chang
 4. **Tests**.
 5. **Current Limitations**.
 
-The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is.
+The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: tuples and patterns (5.2, 5.3), records, sums and protocols (6.1, 6.2), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
 
 ## The Pipeline
 
@@ -68,6 +68,8 @@ The pipeline itself, from tokens to the first executable.
 - [2.2](commit_2.2.md) Floats
 - [2.3](commit_2.3.md) FP8
 - [2.4](commit_2.4.md) Fuzzy Booleans
+- [2.5](commit_2.5.md) Types Named by Size and Encoding, and `tool`
+- Planned: 2.6 `ibig` and `ibigu`, integers as large as memory allows, and 2.7 `fbig[N]`, floats with `N` bits of precision, both with arithmetic of cheri's own in the runtime
 - Planned: units, which are distinct subtypes of number types with conversions to SI carried by stdcheri
 
 ### 3. Text
@@ -95,7 +97,7 @@ The pipeline itself, from tokens to the first executable.
 ### 6. Types
 
 - 6.1 Records, sums (`Maybe[T]`, `Maybe[T, E]`), enums, type definitions, multiple outputs, full exhaustiveness, and `T` and `Some[T]` converting to each other and to `Maybe[T]` where one is expected
-- 6.2 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels, and `Int` and `Float` as protocols replacing the `int` and `float` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`
+- 6.2 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels, and `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 
 ### 7. Functions
@@ -104,7 +106,7 @@ The pipeline itself, from tokens to the first executable.
 
 ### 8. Contracts
 
-- 8.1 Z3 contracts on integers, booleans, arrays, and ranges: preconditions and postconditions with `wit`, loop invariants, counterexamples, and checks that are proven removed, implicit widening, and implicit narrowing where it's proven to fit (built right after 5.3)
+- 8.1 Z3 contracts on integers, booleans, arrays, and ranges: preconditions and postconditions with `wit`, loop invariants, counterexamples, and checks that are proven removed, implicit widening, and implicit narrowing where it's proven to fit (built after the first of stdcheri)
 - Planned: refinements and `old`, assumptions, fuzzing against contracts, the verifier moving onto the control-flow graph, lemmas, ghost functions and axioms, and proof hints (`assert` steps, `calc` chains, induction by recursion)
 
 ### 9. Modules and stdcheri
@@ -139,7 +141,7 @@ The pipeline itself, from tokens to the first executable.
 
 ### 13. Proofs
 
-- Planned, after stdcheri: a logic layer with its own universe levels, separate from comptime's `type`, a small kernel that checks proofs, program functions translated into the logic, Z3 as one tactic among others, `.poya` files of proofs, and a basic algebra library, with group theory as the benchmark
+- Planned, after stdcheri: a logic layer with its own universe levels, separate from comptime's `type`, a small kernel that checks proofs, program functions translated into the logic, Z3 as one tactic among others, `.poya` files of proofs, and a basic algebra library, with group theory as the benchmark, and Z3 that writes the facts a proof used into the source as a step the kernel replays, as Isabelle's Sledgehammer does, so a proof is automatic by default and explicit, stable, and fast to recheck when it's written out, with loop invariants it infers and counterexamples it shows
 
 ### Not Placed Yet
 

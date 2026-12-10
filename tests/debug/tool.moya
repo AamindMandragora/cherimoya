@@ -1,0 +1,17 @@
+# dwarf: DW_AT_name	("tool")
+# gdb: break tool.moya:16
+# gdb: run
+# gdb: print yes
+# gdb: print no
+# gdb: print maybe
+# expect: $1 = true
+# expect: $2 = false
+# expect: $3 = indet
+# checks how gdb shows a tool: by its value, rather than its byte
+
+let () -> start -> (code :: i64) {
+    let yes :: tool <- true;
+    let no :: tool <- false;
+    let maybe <- yes && indet;
+    0 -|
+}

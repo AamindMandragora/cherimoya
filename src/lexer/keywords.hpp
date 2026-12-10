@@ -32,9 +32,10 @@ inline const std::unordered_map<std::string_view, TokenKind>& keywordTable() {
         {"wit",       TokenKind::KwWit},
         {"assert",    TokenKind::KwAssert},
         {"old",       TokenKind::KwOld},
-        // the bool literals
+        // the bool literals, and tool's third value
         {"true",      TokenKind::KwTrue},
         {"false",     TokenKind::KwFalse},
+        {"indet",     TokenKind::KwIndet},
 
         // signed trapping integers
         {"i8",    TokenKind::TypeName},
@@ -77,13 +78,12 @@ inline const std::unordered_map<std::string_view, TokenKind>& keywordTable() {
         {"f32n",     TokenKind::TypeName},
         {"f64n",     TokenKind::TypeName},
         {"f128n",    TokenKind::TypeName},
-        // bool, the aliases int for i64 and float for f64, a 1-byte char, a 4-byte rune for a Unicode code point, and boolf, a fuzzy boolean
+        // bool, tool, true, false, or indet, a 1-byte ascii, a 4-byte rune for a Unicode code point, and fool, a fuzzy boolean
         {"bool",  TokenKind::TypeName},
-        {"int",   TokenKind::TypeName},
-        {"float", TokenKind::TypeName},
-        {"char",  TokenKind::TypeName},
+        {"tool",  TokenKind::TypeName},
+        {"ascii", TokenKind::TypeName},
         {"rune",  TokenKind::TypeName},
-        {"boolf", TokenKind::TypeName},
+        {"fool",  TokenKind::TypeName},
     };
     return table;
 }

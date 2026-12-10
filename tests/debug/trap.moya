@@ -2,14 +2,14 @@
 # gdb: backtrace
 # gdb: frame function square
 # gdb: info args
-# expect: trap at line 13: 'n * n' overflowed int
+# expect: trap at line 13: 'n * n' overflowed i64
 # expect: in square (n=4294967296) at
 # expect: trap.moya:13
 # expect: n = 4294967296
 # checks that a trap stops the program where a debugger can see it
 
 # the backtrace reaches the line that trapped, with the input that made it trap
-let (n :: int) -> square -> (r :: int) {
+let (n :: i64) -> square -> (r :: i64) {
     n * n -|
 }
-let () -> start -> (code :: int) { square(4294967296) -| }
+let () -> start -> (code :: i64) { square(4294967296) -| }

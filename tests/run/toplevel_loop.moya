@@ -10,6 +10,6 @@ repeat (count < 3) {
     total +<- step;
     count +<- 1;
 }
-let () -> start -> (code :: int) {
+let () -> start -> (code :: i64) {
     total -|
 }

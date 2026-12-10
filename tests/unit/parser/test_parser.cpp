@@ -21,7 +21,7 @@ static std::string dumpExpr(const Expr& e) {
         case ExprKind::FloatLiteral:
             return std::string(static_cast<const FloatLiteralExpr&>(e).literal);
         case ExprKind::BoolLiteral:
-            return static_cast<const BoolLiteralExpr&>(e).literal ? "true" : "false";
+            return static_cast<const BoolLiteralExpr&>(e).isIndet ? "indet" : static_cast<const BoolLiteralExpr&>(e).literal ? "true" : "false";
         case ExprKind::StringLiteral:
             return std::string(static_cast<const StringLiteralExpr&>(e).literal);
         case ExprKind::CharLiteral:
@@ -541,7 +541,7 @@ TEST_CASE("Parser: prefix operators along with old and addr", "[parser]") {
     CHECK(parseDump("addr p[]") == "(addr (index p))");
     CHECK(parseDump("addr a = addr b") == "(= (addr a) (addr b))");
     CHECK(parseDump("addr a < addr b") == "(chain (addr a) < (addr b))");
-    CHECK(stmtErrors("let a :: addr[3, int] <- b;") == 1);
+    CHECK(stmtErrors("let a :: addr[3, i64] <- b;") == 1);
     CHECK(parseKind("--a") == ExprKind::Error);
 }
 
@@ -856,10 +856,10 @@ TEST_CASE("Parser: spans cover full expression", "[parser]") {
 
 // checks named, handle, mode, tuple, and record types
 TEST_CASE("Parser: types", "[parser][type]") {
-    CHECK(typeDump("int") == "int");
+    CHECK(typeDump("i64") == "i64");
     CHECK(typeDump("Node") == "Node");
     CHECK(typeDump("std.mem.Allocator") == "std.mem.Allocator");
-    CHECK(typeDump("List[int]") == "(List int)");
+    CHECK(typeDump("List[i64]") == "(List i64)");
     CHECK(typeDump("Map[K, V]") == "(Map K V)");
     CHECK(typeDump("List[T, A]") == "(List T A)");
     CHECK(typeDump("Maybe[unscoped ptr[Expr]]") == "(Maybe (unscoped (ptr Expr)))");
@@ -867,7 +867,7 @@ TEST_CASE("Parser: types", "[parser][type]") {
     CHECK(typeDump("ptr[T]") == "(ptr T)");
     CHECK(typeDump("arr[T]") == "(arr T)");
     CHECK(typeDump("addr[T]") == "(addr T)");
-    CHECK(typeDump("addr[arr[int]]") == "(addr (arr int))");
+    CHECK(typeDump("addr[arr[i64]]") == "(addr (arr i64))");
     CHECK(typeDump("arr[16, T]") == "(arr [16] T)");
     CHECK(typeDump("arr[A, T]") == "(arr [A] T)");
     CHECK(typeDump("arr[Chunk, mut T]") == "(arr [Chunk] (mut@elems T))");
@@ -876,19 +876,19 @@ TEST_CASE("Parser: types", "[parser][type]") {
     CHECK(typeDump("arr[i64u(n), T]") == "(arr [(call (type i64u) n)] T)");
     CHECK(typeDump("arr[xs.len(), T]").find("call") != std::string::npos);
     CHECK(typeDump("arr[std.mem.A, T]").find("call") == std::string::npos);
-    CHECK(typeDump("[int, f64]") == "(tuple int f64)");
+    CHECK(typeDump("[i64, f64]") == "(tuple i64 f64)");
     CHECK(typeDump("[x :: f64, y :: f64]") == "(record x:f64 y:f64)");
     CHECK(typeDump("[data :: arr[A, mut T], count :: i64u]") == "(record data:(arr [A] (mut@elems T)) count:i64u)");
 }
 
 // checks that where mut sits decides what it applies to, and the modes
 TEST_CASE("Parser: qualifiers and modes", "[parser][type]") {
-    CHECK(typeDump("mut int") == "(mut@value int)");
+    CHECK(typeDump("mut i64") == "(mut@value i64)");
     CHECK(typeDump("mut arr[T]") == "(mut@handle (arr T))");
     CHECK(typeDump("arr[mut T]") == "(arr (mut@elems T))");
     CHECK(typeDump("mut arr[mut T]") == "(mut@handle (arr (mut@elems T)))");
     CHECK(typeDump("mut ptr[T]") == "(mut@handle (ptr T))");
-    CHECK(typeDump("peek arr[char]") == "(peek (arr char))");
+    CHECK(typeDump("peek arr[ascii]") == "(peek (arr ascii))");
     CHECK(typeDump("peek mut S") == "(peek (mut@value S))");
     CHECK(typeDump("peek arr[mut i64u]") == "(peek (arr (mut@elems i64u)))");
     CHECK(typeDump("unscoped ptr[Expr]") == "(unscoped (ptr Expr))");
@@ -899,9 +899,9 @@ TEST_CASE("Parser: qualifiers and modes", "[parser][type]") {
 
 // checks refinements with and without a named binder
 TEST_CASE("Parser: refinements", "[parser][type]") {
-    CHECK(typeDump("int {p : 0 <= p <= 100}") == "(refine int p : (chain 0 <= p <= 100))");
-    CHECK(typeDump("int {a >= 0}") == "(refine int (chain a >= 0))");
-    CHECK(typeDump("int {0 <= r < b && a = q * b + r}") == "(refine int (&& (chain 0 <= r < b) (= a (+ (* q b) r))))");
+    CHECK(typeDump("i64 {p : 0 <= p <= 100}") == "(refine i64 p : (chain 0 <= p <= 100))");
+    CHECK(typeDump("i64 {a >= 0}") == "(refine i64 (chain a >= 0))");
+    CHECK(typeDump("i64 {0 <= r < b && a = q * b + r}") == "(refine i64 (&& (chain 0 <= r < b) (= a (+ (* q b) r))))");
     CHECK(typeDump("[x :: f64, y :: f64] {p : p.x >= 0.0}") == "(refine (record x:f64 y:f64) p : (chain (. p x) >= 0.0))");
     CHECK(typeDump("Graph {node_count(g) = node_count(old g)}") == "(refine Graph (= (call node_count g) (call node_count (old g))))");
     CHECK(typeDump("+") == "<error-type>");
@@ -936,17 +936,17 @@ TEST_CASE("Parser: patterns", "[parser][pattern]") {
 // checks every binding form
 TEST_CASE("Parser: bindings", "[parser][stmt]") {
     CHECK(stmtDump("let x <- 5;") == "(let x <- 5)");
-    CHECK(stmtDump("let x :: int <- 5;") == "(let x :: int <- 5)");
-    CHECK(stmtDump("let x :: mut int <- 5;") == "(let x :: (mut@value int) <- 5)");
+    CHECK(stmtDump("let x :: i64 <- 5;") == "(let x :: i64 <- 5)");
+    CHECK(stmtDump("let x :: mut i64 <- 5;") == "(let x :: (mut@value i64) <- 5)");
     CHECK(stmtDump("let buf :: unscoped <- arr[mut T](n);") == "(let buf :: (unscoped) <- (call (type (arr (mut@elems T))) n))");
-    CHECK(stmtDump("let v :: mut arr[16, char] <- _;") == "(let v :: (mut@handle (arr [16] char)) <- _)");
+    CHECK(stmtDump("let v :: mut arr[16, ascii] <- _;") == "(let v :: (mut@handle (arr [16] ascii)) <- _)");
     CHECK(stmtDump("let [q, r] <- divmod(17, 5);") == "(let (pack q r) <- (call divmod 17 5))");
     CHECK(stmtDump("let n0 :: wit <- node_count(g);") == "(let n0 :: (wit) <- (call node_count g))");
     CHECK(stmtDump("let count :: mut <- list_new[i64u]();") == "(let count :: (mut@value) <- (call (index list_new (type i64u))))");
-    CHECK(stmtDump("let ages :: Map[string, int] <- [[\"ada\", 36], [\"alan\", 41]];") == "(let ages :: (Map string int) <- (pack (pack \"ada\" 36) (pack \"alan\" 41)))");
-    CHECK(stmtDump("let x :: int {x > 0} <- 5;") == "(let x :: (refine int (chain x > 0)) <- 5)");
+    CHECK(stmtDump("let ages :: Map[string, i64] <- [[\"ada\", 36], [\"alan\", 41]];") == "(let ages :: (Map string i64) <- (pack (pack \"ada\" 36) (pack \"alan\" 41)))");
+    CHECK(stmtDump("let x :: i64 {x > 0} <- 5;") == "(let x :: (refine i64 (chain x > 0)) <- 5)");
     CHECK(stmtErrors("let x;") == 1);
-    CHECK(stmtErrors("let x :: int;") == 1);
+    CHECK(stmtErrors("let x :: i64;") == 1);
 }
 
 // checks that a statement is an assignment when <- or a compound follows its expression
@@ -991,7 +991,7 @@ TEST_CASE("Parser: yields", "[parser][stmt]") {
 TEST_CASE("Parser: wit and assert", "[parser][stmt]") {
     CHECK(stmtDump("wit {i <= n};") == "(wit (chain i <= n))");
     CHECK(stmtDump("wit {T :: Ord};") == "(wit T :: Ord)");
-    CHECK(stmtDump("wit {int :: Ord};") == "(wit (type int) :: Ord)");
+    CHECK(stmtDump("wit {i64 :: Ord};") == "(wit (type i64) :: Ord)");
     CHECK(stmtDump("assert (total = 220);") == "(assert (= total 220))");
     CHECK(stmtDump("assert (q = 3 && r = 2);") == "(assert (&& (= q 3) (= r 2)))");
     CHECK(stmtErrors("assert total = 220;") > 0);
@@ -1068,7 +1068,7 @@ TEST_CASE("Parser: loop habits", "[parser][stmt]") {
     CHECK(stmtErrors("for (const x of xs) { }") == 1);
     CHECK(stmtErrors("for (auto& x : xs) { }") == 1);
     CHECK(stmtErrors("for (i = 0; i < n; i++) { f(i); }") == 1);
-    CHECK(stmtErrors("for (int i = 0; i < n; i += 1) { }") == 1);
+    CHECK(stmtErrors("for (i64 i = 0; i < n; i += 1) { }") == 1);
     CHECK(stmtDump("while (n > 0) { n -<- 1; }") == "(expr (repeat (while (chain n > 0)) (block (-<- n 1))))");
     CHECK(stmtErrors("while (n > 0) { n -<- 1; }") == 1);
     CHECK(stmtDump("repeat (x in xs) { }") == "(expr (repeat (for x xs) (block)))");
@@ -1093,13 +1093,13 @@ TEST_CASE("Parser: chunk", "[parser][stmt]") {
 // checks inferred, annotated, and capture closures
 TEST_CASE("Parser: closures", "[parser][expr]") {
     CHECK(parseDump("(acc, x) -> { acc + x * rate -| }") == "(fn (acc x) (block (-| (+ acc (* x rate)))))");
-    CHECK(parseDump("(a :: int, b :: int) -> (r :: int) { a * b -| }") == "(fn (a:int b:int) -> (r:int) (block (-| (* a b))))");
+    CHECK(parseDump("(a :: i64, b :: i64) -> (r :: i64) { a * b -| }") == "(fn (a:i64 b:i64) -> (r:i64) (block (-| (* a b))))");
     CHECK(parseDump("() -> { }") == "(fn () (block))");
     CHECK(parseDump("(x) -> () { }") == "(fn (x) -> () (block))");
     CHECK(parseDump("[factor] (x) -> { x * factor -| }") == "(fn [factor] (x) (block (-| (* x factor))))");
-    CHECK(parseDump("[(x :: int) -> (r :: int) { x + 1 -| }, g]") == "(pack (fn (x:int) -> (r:int) (block (-| (+ x 1)))) g)");
+    CHECK(parseDump("[(x :: i64) -> (r :: i64) { x + 1 -| }, g]") == "(pack (fn (x:i64) -> (r:i64) (block (-| (+ x 1)))) g)");
     CHECK(parseDump("((acc, x) -> { acc + x * rate -| }, 0)[[1, 2, 3]]") == "(fold (fn (acc x) (block (-| (+ acc (* x rate))))) 0 (pack 1 2 3))");
-    CHECK(parseDump("(x :: int {x >= 0}) -> { }") == "(fn (x:(refine int (chain x >= 0))) (block))");
+    CHECK(parseDump("(x :: i64 {x >= 0}) -> { }") == "(fn (x:(refine i64 (chain x >= 0))) (block))");
     CHECK(parseKind("(x) -> { x -| }") == ExprKind::Closure);
     CHECK(stmtDump("let step <- (acc, x) -> { acc + x * rate -| };") == "(let step <- (fn (acc x) (block (-| (+ acc (* x rate))))))");
     CHECK(parseErrors("[x <- 1] (y) -> { }") == 1);
@@ -1209,11 +1209,11 @@ TEST_CASE("Parser: statement error recovery", "[parser][stmt]") {
 
 // checks functions: generics, refinements, wit obligations, operator names, externs, and nesting
 TEST_CASE("Parser: functions", "[parser][decl]") {
-    CHECK(stmtDump("let () -> start -> (code :: int) { 0 -| }") == "(fn-decl start () -> (code:int) (block (-| 0)))");
-    CHECK(stmtDump("let (x :: int) -> inc -> (r :: int) { x + 1 -| }") == "(fn-decl inc (x:int) -> (r:int) (block (-| (+ x 1))))");
-    CHECK(stmtDump("let (a :: int, b :: int <- a + 1) -> f -> () { }") == "(fn-decl f (a:int b:int<-(+ a 1)) -> () (block))");
-    CHECK(stmtDump("let (a :: int {a >= 0}, b :: int {b > 0}) -> divmod -> (q :: int, r :: int {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }")
-        == "(fn-decl divmod (a:(refine int (chain a >= 0)) b:(refine int (chain b > 0))) -> (q:int r:(refine int (&& (chain 0 <= r < b) (= a (+ (* q b) r))))) (block (-| (pack (/ a b) (% a b)))))");
+    CHECK(stmtDump("let () -> start -> (code :: i64) { 0 -| }") == "(fn-decl start () -> (code:i64) (block (-| 0)))");
+    CHECK(stmtDump("let (x :: i64) -> inc -> (r :: i64) { x + 1 -| }") == "(fn-decl inc (x:i64) -> (r:i64) (block (-| (+ x 1))))");
+    CHECK(stmtDump("let (a :: i64, b :: i64 <- a + 1) -> f -> () { }") == "(fn-decl f (a:i64 b:i64<-(+ a 1)) -> () (block))");
+    CHECK(stmtDump("let (a :: i64 {a >= 0}, b :: i64 {b > 0}) -> divmod -> (q :: i64, r :: i64 {0 <= r < b && a = q * b + r}) { [a / b, a % b] -| }")
+        == "(fn-decl divmod (a:(refine i64 (chain a >= 0)) b:(refine i64 (chain b > 0))) -> (q:i64 r:(refine i64 (&& (chain 0 <= r < b) (= a (+ (* q b) r))))) (block (-| (pack (/ a b) (% a b)))))");
     CHECK(stmtDump("let [T :: Ord] (a :: T, b :: T) -> max -> (m :: T) { }") == "(fn-decl max [T::Ord] (a:T b:T) -> (m:T) (block))");
     CHECK(stmtDump("let [T, A :: Allocator & Default <- Global] () -> list_new -> (l :: List[T, A]) { }")
         == "(fn-decl list_new [T A::Allocator&Default<-Global] () -> (l:(List T A)) (block))");
@@ -1224,38 +1224,38 @@ TEST_CASE("Parser: functions", "[parser][decl]") {
     CHECK(stmtDump("let (a :: T, b :: T) -> == -> (r :: bool) { }") == "(fn-decl == (a:T b:T) -> (r:bool) (block))");
     CHECK(stmtDump("let (g :: peek mut Graph) -> grow -> () wit {node_count(g) >= node_count(old g)} { }")
         == "(fn-decl grow (g:(peek (mut@value Graph))) -> () (wit (chain (call node_count g) >= (call node_count (old g)))) (block))");
-    CHECK(stmtDump("let (fd :: i32, buf :: peek arr[char], n :: i64u) -> write -> (r :: i64);") == "(fn-decl write (fd:i32 buf:(peek (arr char)) n:i64u) -> (r:i64) no-body)");
+    CHECK(stmtDump("let (fd :: i32, buf :: peek arr[ascii], n :: i64u) -> write -> (r :: i64);") == "(fn-decl write (fd:i32 buf:(peek (arr ascii)) n:i64u) -> (r:i64) no-body)");
     CHECK(stmtDump("let (s :: peek Shape) -> area -> (a :: f64) { let (r :: f64) -> sq -> (o :: f64) { r * r -| } 0.0 -| }")
         == "(fn-decl area (s:(peek Shape)) -> (a:f64) (block (fn-decl sq (r:f64) -> (o:f64) (block (-| (* r r)))) (-| 0.0)))");
-    CHECK(stmtErrors("let (a :: int) -> f -> (r :: int) { a -| }") == 0);
-    CHECK(stmtErrors("let (a :: int) -> 5 -> (r :: int) { }") == 1);
-    CHECK(stmtErrors("let (a :: int) -> && -> (r :: int) { }") == 1);
-    CHECK(stmtErrors("let (a :: int) -> f -> r :: int { }") > 0);
+    CHECK(stmtErrors("let (a :: i64) -> f -> (r :: i64) { a -| }") == 0);
+    CHECK(stmtErrors("let (a :: i64) -> 5 -> (r :: i64) { }") == 1);
+    CHECK(stmtErrors("let (a :: i64) -> && -> (r :: i64) { }") == 1);
+    CHECK(stmtErrors("let (a :: i64) -> f -> r :: i64 { }") > 0);
 }
 
 // checks every form of type definition
 TEST_CASE("Parser: type definitions", "[parser][decl]") {
     CHECK(stmtDump("type NodeId <- i64u;") == "(type NodeId newtype i64u)");
-    CHECK(stmtDump("type Wrapper <- Foo[int];") == "(type Wrapper newtype (Foo int))");
-    CHECK(stmtDump("type Percent <- int {p : 0 <= p <= 100};") == "(type Percent refinement (refine int p : (chain 0 <= p <= 100)))");
+    CHECK(stmtDump("type Wrapper <- Foo[i64];") == "(type Wrapper newtype (Foo i64))");
+    CHECK(stmtDump("type Percent <- i64 {p : 0 <= p <= 100};") == "(type Percent refinement (refine i64 p : (chain 0 <= p <= 100)))");
     CHECK(stmtDump("type Point <- [x :: f64, y :: f64];") == "(type Point product (record x:f64 y:f64))");
     CHECK(stmtDump("type Pos <- [x :: f64, y :: f64] {p : p.x >= 0.0};") == "(type Pos product (refine (record x:f64 y:f64) p : (chain (. p x) >= 0.0)))");
     CHECK(stmtDump("type Shape <- Circle[f64] | Rect[f64, f64];") == "(type Shape sum (Circle f64) (Rect f64 f64))");
     CHECK(stmtDump("type Dir <- N | E | S | W;") == "(type Dir enum N E S W)");
     CHECK(stmtDump("type Maybe[T] <- Some[T] | None;") == "(type Maybe [T] sum (Some T) None)");
-    CHECK(stmtDump("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: int) ];")
-        == "(type Ord [T] protocol (fn-decl cmp (a:(peek T) b:(peek T)) -> (r:int) no-body))");
+    CHECK(stmtDump("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];")
+        == "(type Ord [T] protocol (fn-decl cmp (a:(peek T) b:(peek T)) -> (r:i64) no-body))");
     CHECK(stmtDump("type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T) ];")
         == "(type Num [T] protocol (fn-decl + (a:T b:T) -> (r:T) no-body) (fn-decl - (a:T) -> (r:T) no-body))");
-    CHECK(stmtDump("type Spaceship[T] <- [ let (a :: peek T, b :: peek T) -> <=> -> (r :: int) ];")
-        == "(type Spaceship [T] protocol (fn-decl <=> (a:(peek T) b:(peek T)) -> (r:int) no-body))");
+    CHECK(stmtDump("type Spaceship[T] <- [ let (a :: peek T, b :: peek T) -> <=> -> (r :: i64) ];")
+        == "(type Spaceship [T] protocol (fn-decl <=> (a:(peek T) b:(peek T)) -> (r:i64) no-body))");
     CHECK(stmtDump("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= l.data.len() && written(l.data) == [0, ..., <l.count]};")
         == "(type List [T A::Allocator<-Global] product (refine (record data:(arr [A] (mut@elems T)) count:i64u) l : "
            "(&& (chain (. l count) <= (call (. (. l data) len))) (== (call written (. l data)) (range 0 ... <(. l count))))))");
     CHECK(stmtDump("type Map[K :: Ord, V] <- [keys :: arr[K], vals :: arr[V]];") == "(type Map [K::Ord V] product (record keys:(arr K) vals:(arr V)))");
     CHECK(stmtErrors("type Bad <- Foo | std.Bar;") == 1);
     CHECK(stmtErrors("type Bad <- Foo | Bar[3];") == 1);
-    CHECK(stmtErrors("type Bad <- int") == 1);
+    CHECK(stmtErrors("type Bad <- i64") == 1);
 }
 
 // checks export and import lists, including field exports
@@ -1282,12 +1282,12 @@ TEST_CASE("Parser: attributes", "[parser][decl]") {
 // checks that a reference program using most of the language parses as a whole program
 TEST_CASE("Parser: a reference program", "[parser][decl]") {
     const char* src =
-        "type Percent <- int {p : 0 <= p <= 100};\n"
+        "type Percent <- i64 {p : 0 <= p <= 100};\n"
         "type Shape   <- Circle[f64] | Rect[f64, f64];\n"
         "type Vec2    <- [x :: f64, y :: f64];\n"
         "let (a :: Vec2, b :: Vec2) -> + -> (r :: Vec2) { [a.x + b.x, a.y + b.y] -| }\n"
         "let (a :: Vec2, b :: Vec2) -> <+> -> (r :: Vec2) { a + b -| }\n"
-        "let (n :: int) -> clamp -> (p :: Percent) {\n"
+        "let (n :: i64) -> clamp -> (p :: Percent) {\n"
         "    match (n) {\n"
         "        [..., <0]     -> { 0 -| }\n"
         "        [0, ..., 100] -> { n -| }        # Z3 proves 0 <= n <= 100: no cast needed\n"
@@ -1300,20 +1300,20 @@ TEST_CASE("Parser: a reference program", "[parser][decl]") {
         "        Rect[w, h] -> { w * h -| }\n"
         "    } -|\n"
         "}\n"
-        "let (a :: int {a >= 0}, b :: int {b > 0})\n"
+        "let (a :: i64 {a >= 0}, b :: i64 {b > 0})\n"
         "    -> divmod\n"
-        "    -> (q :: int, r :: int {0 <= r < b && a = q * b + r}) {\n"
+        "    -> (q :: i64, r :: i64 {0 <= r < b && a = q * b + r}) {\n"
         "    [a / b, a % b] -|\n"
         "}\n"
-        "let (x :: bool, y :: bool) -> describe -> (code :: int) {\n"
+        "let (x :: bool, y :: bool) -> describe -> (code :: i64) {\n"
         "    match ([x, y]) {\n"
         "        [true,  true ] -> { 3 -| }\n"
         "        [true,  false] -> { 2 -| }\n"
         "        [false, _    ] -> { 0 -| }\n"
         "    } -|\n"
         "}\n"
-        "let (x :: int) -> inc -> (r :: int) { x + 1 -| }\n"
-        "let (x :: int) -> double -> (r :: int) { x * 2 -| }\n"
+        "let (x :: i64) -> inc -> (r :: i64) { x + 1 -| }\n"
+        "let (x :: i64) -> double -> (r :: i64) { x * 2 -| }\n"
         "let (acc :: [f64, f64, f64], x :: f64) -> moments -> (r :: [f64, f64, f64]) {\n"
         "    [acc[0] + 1.0, acc[1] + x, acc[2] + x * x] -|\n"
         "}\n";
@@ -1330,7 +1330,7 @@ TEST_CASE("Parser: a module header", "[parser][decl]") {
         "export [List, list_new, push, Result[dist, prev]];\n"
         "import [Allocator] <- std.mem;\n"
         "import [Raw] <- std.unsafe;\n"
-        "@extern(\"c\") let (fd :: i32, buf :: peek arr[char], n :: i64u) -> write -> (r :: i64);\n"
+        "@extern(\"c\") let (fd :: i32, buf :: peek arr[ascii], n :: i64u) -> write -> (r :: i64);\n"
         "let LIMIT <- 4096;\n"
         "wit {Vec2 :: Ord};\n";
     CHECK(stmtErrors(src) == 0);
@@ -1339,7 +1339,7 @@ TEST_CASE("Parser: a module header", "[parser][decl]") {
         "(export List list_new push (Result dist prev))\n"
         "(import Allocator <- std.mem)\n"
         "(import Raw <- std.unsafe)\n"
-        "(@extern \"c\" (fn-decl write (fd:i32 buf:(peek (arr char)) n:i64u) -> (r:i64) no-body))\n"
+        "(@extern \"c\" (fn-decl write (fd:i32 buf:(peek (arr ascii)) n:i64u) -> (r:i64) no-body))\n"
         "(let LIMIT <- 4096)\n"
         "(wit Vec2 :: Ord)");
 }

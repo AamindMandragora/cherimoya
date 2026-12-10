@@ -1,16 +1,16 @@
 # checks views
 
 # writes through an input that's a view
-let (n :: peek mut int) -> bump -> () { n +<- 1; }
+let (n :: peek mut i64) -> bump -> () { n +<- 1; }
 # yields a view of one of its inputs
-let (a :: arr[int], b :: arr[int]) -> longest -> (r :: peek arr[int]) {
+let (a :: arr[i64], b :: arr[i64]) -> longest -> (r :: peek arr[i64]) {
     match (a.len() >= b.len()) {
         true -> { a -| longest }
         false -> { b -| longest }
     }
 }
 # reads a borrowed array
-let (xs :: arr[int]) -> total -> (r :: int) {
+let (xs :: arr[i64]) -> total -> (r :: i64) {
     let sum :: mut <- 0;
     let i :: mut i64u <- 0;
     repeat (i < xs.len()) {
@@ -20,7 +20,7 @@ let (xs :: arr[int]) -> total -> (r :: int) {
     sum -|
 }
 # replaces what an input view of an owning type holds
-let (r :: peek mut arr[int]) -> renew -> () { r <- arr[int]([9, 9]); }
+let (r :: peek mut arr[i64]) -> renew -> () { r <- arr[i64]([9, 9]); }
 # a length the program only knows at run time
 let two :: mut i64u <- 2;
 
@@ -53,8 +53,8 @@ let () -> outParameter -> () {
 # views of elements, written through
 @test
 let () -> elementView -> () {
-    let grid <- arr[two, mut arr[mut int]](arr[two, mut int](1));
-    let row :: peek arr[mut int] <- grid[1];
+    let grid <- arr[two, mut arr[mut i64]](arr[two, mut i64](1));
+    let row :: peek arr[mut i64] <- grid[1];
     row[0] <- 5;
     assert (grid[1][0] = 5);
     let cell :: peek mut <- grid[0][1];
@@ -65,16 +65,16 @@ let () -> elementView -> () {
 # a view of an element sees what replaces it
 @test
 let () -> viewSeesReplacement -> () {
-    let grid <- arr[two, mut arr[mut int]](arr[two, mut int](1));
+    let grid <- arr[two, mut arr[mut i64]](arr[two, mut i64](1));
     let row :: peek <- grid[1];
-    grid[1] <- arr[int]([4, 5, 6]);
+    grid[1] <- arr[i64]([4, 5, 6]);
     assert (row.len() = 3 && row[2] = 6);
 }
 
 # a view of what a pointer points at
 @test
 let () -> pointerView -> () {
-    let p <- ptr[mut int](3);
+    let p <- ptr[mut i64](3);
     let v :: peek mut <- p[];
     v <- 8;
     assert (p[] = 8);
@@ -83,8 +83,8 @@ let () -> pointerView -> () {
 # a function yielding a view of one of its inputs
 @test
 let () -> yieldsAView -> () {
-    let one <- arr[int]([1]);
-    let two <- arr[int]([2, 3]);
+    let one <- arr[i64]([1]);
+    let two <- arr[i64]([2, 3]);
     let long :: peek <- longest(one, two);
     assert (long.len() = 2 && total(long) = 5);
     assert (total(longest(two, one)) = 5);
@@ -93,7 +93,7 @@ let () -> yieldsAView -> () {
 # an input view of an owning type, replaced whole
 @test
 let () -> writtenWhole -> () {
-    let xs :: mut <- arr[int]([1]);
+    let xs :: mut <- arr[i64]([1]);
     renew(xs);
     assert (xs == [9, 9]);
 }
@@ -101,7 +101,7 @@ let () -> writtenWhole -> () {
 # an unscoped binding moved into another
 @test
 let () -> unscopedBinding -> () {
-    let buf :: unscoped arr[int] <- arr[int]([4, 5]);
+    let buf :: unscoped arr[i64] <- arr[i64]([4, 5]);
     let kept <- buf;
     assert (total(kept) = 9);
 }
