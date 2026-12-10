@@ -378,3 +378,49 @@ match (x) {
             operand: (identifier)
             operand: (integer)))
         body: (block)))))
+
+================================================================================
+nan and typed arm patterns
+================================================================================
+
+# nan matches the float that isn't a number, and an arm's name, a set-builder's too, says its own type like a destructured one
+match (x) {
+    nan -> { }
+    n :: peek mut -> { }
+    [a :: mut, _] -> { }
+    [m :: peek mut : m > 0] -> { }
+}
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (comment)
+  (expressionStatement
+    (matchExpression
+      subject: (identifier)
+      arm: (matchArm
+        pattern: (nan)
+        body: (block))
+      arm: (matchArm
+        pattern: (typedPattern
+          name: (identifier)
+          type: (modeType
+            type: (qualifiedType)))
+        body: (block))
+      arm: (matchArm
+        pattern: (packPattern
+          (typedPattern
+            name: (identifier)
+            type: (qualifiedType))
+          (wildcard))
+        body: (block))
+      arm: (matchArm
+        pattern: (setBuilderPattern
+          binder: (typedPattern
+            name: (identifier)
+            type: (modeType
+              type: (qualifiedType)))
+          predicate: (chainExpression
+            operand: (identifier)
+            operand: (integer)))
+        body: (block)))))

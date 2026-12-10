@@ -74,6 +74,8 @@ public:
 class FloatLiteralExpr : public Expr {
 public:
     std::string_view literal;
+    // nan, which only a NaN-carrying float holds, and which has no digits to read
+    bool isNan = false;
     FloatLiteralExpr(std::string_view l, Span s) : Expr(ExprKind::FloatLiteral, s), literal(l) {}
 };
 

@@ -36,6 +36,7 @@ inline const std::unordered_map<std::string_view, TokenKind>& keywordTable() {
         {"true",      TokenKind::KwTrue},
         {"false",     TokenKind::KwFalse},
         {"indet",     TokenKind::KwIndet},
+        {"nan",       TokenKind::KwNan},
 
         // signed trapping integers
         {"i8",    TokenKind::TypeName},

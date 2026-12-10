@@ -265,7 +265,7 @@ inline Array semanticTokens(const Document& document) {
     for (auto& token : document.tokens) {
         Span span{token.loc, token.loc + token.text.size()};
         auto kind = static_cast<int>(token.kind);
-        if (kind >= static_cast<int>(TokenKind::KwLet) && kind <= static_cast<int>(TokenKind::KwIndet)) {
+        if (kind >= static_cast<int>(TokenKind::KwLet) && kind <= static_cast<int>(TokenKind::KwNan)) {
             pieces.push_back({span, TokenType::Keyword, 0});
         } else if (token.kind == TokenKind::TypeName) {
             pieces.push_back({span, TokenType::Type, 0});
@@ -366,6 +366,7 @@ inline std::string keywordHelp(std::string_view keyword) {
         {"true", "One of the two `bool` values, or a `tool`'s or `fool`'s highest."},
         {"false", "One of the two `bool` values, or a `tool`'s or `fool`'s lowest."},
         {"indet", "The `tool` value between `false` and `true`, which says a question isn't decided."},
+        {"nan", "Not a number, which only a NaN-carrying float, like `f64n`, holds. As a pattern, it matches every NaN."},
     };
     auto found = help.find(keyword);
     return found == help.end() ? "" : found->second;

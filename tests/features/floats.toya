@@ -127,18 +127,18 @@ let () -> truncateUnsignedAboveMinusOne -> () {
 @test
 let () -> nanBelowEverything -> () {
     let zero :: f64n <- 0.0;
-    let nan <- same(zero) / zero;
+    let notANumber <- same(zero) / zero;
     let low :: f64n <- -1000000.0;
-    assert (nan < low);
-    assert (!(low < nan));
+    assert (notANumber < low);
+    assert (!(low < notANumber));
 }
 
 # a NaN is == itself
 @test
 let () -> nanEqualsItself -> () {
     let zero :: f64n <- 0.0;
-    let nan <- same(zero) / zero;
-    assert (nan == nan);
+    let notANumber <- same(zero) / zero;
+    assert (notANumber == notANumber);
 }
 
 # -0.0 is == 0.0 but not = it

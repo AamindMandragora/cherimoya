@@ -2313,6 +2313,10 @@
           "name": "boolean"
         },
         {
+          "type": "SYMBOL",
+          "name": "nan"
+        },
+        {
           "type": "SEQ",
           "members": [
             {
@@ -4381,6 +4385,10 @@
           "name": "boolean"
         },
         {
+          "type": "SYMBOL",
+          "name": "nan"
+        },
+        {
           "type": "SEQ",
           "members": [
             {
@@ -6393,6 +6401,10 @@
           "name": "boolean"
         },
         {
+          "type": "SYMBOL",
+          "name": "nan"
+        },
+        {
           "type": "SEQ",
           "members": [
             {
@@ -8297,6 +8309,10 @@
         {
           "type": "SYMBOL",
           "name": "boolean"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "nan"
         },
         {
           "type": "SEQ",
@@ -10667,6 +10683,10 @@
         }
       ]
     },
+    "nan": {
+      "type": "STRING",
+      "value": "nan"
+    },
     "identifier": {
       "type": "PATTERN",
       "value": "[A-Za-z_][A-Za-z0-9_]*"
@@ -12837,8 +12857,17 @@
           "type": "FIELD",
           "name": "pattern",
           "content": {
-            "type": "SYMBOL",
-            "name": "_pattern"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_pattern"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "typedPattern"
+              }
+            ]
           }
         },
         {
@@ -13206,6 +13235,10 @@
         {
           "type": "SYMBOL",
           "name": "boolean"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "nan"
         },
         {
           "type": "SYMBOL",
@@ -13932,8 +13965,17 @@
           "type": "FIELD",
           "name": "binder",
           "content": {
-            "type": "SYMBOL",
-            "name": "_patternName"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_patternName"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "typedPattern"
+              }
+            ]
           }
         },
         {
@@ -15077,6 +15119,10 @@
       {
         "type": "STRING",
         "value": "indet"
+      },
+      {
+        "type": "STRING",
+        "value": "nan"
       },
       {
         "type": "STRING",

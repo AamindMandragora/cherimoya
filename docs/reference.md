@@ -583,24 +583,38 @@ match {
 
 **Patterns** (every one is written like an expression):
 
-- literals, including negated numbers, and `_`
+- literals, including negated numbers, and `_`. `nan` matches every NaN, and only a NaN-carrying float's match takes it.
 - binders, visible only in their own arm. A bare name is a binder unless it names a payload-free variant.
 - variants with nested patterns, like `Some[['0', ..., '9']]`
-- packs and tuples: `[true, _]`, `[a, b]`
+- packs: `[true, _]`, `[a, [b, 'x']]`, which match a tuple's or a fixed array's elements one by one, and an array on the heap with as many elements as the pack has, `[]`, `[a]`, `[a, b]`. A pack of the wrong length for a tuple or a fixed array is an error.
 - records: `[x <- 0, y <- py]`
-- inclusive, exclusive, and one-sided ranges
-- set-builder predicates such as `[x : x % 2 = 0]`, which subsume guard clauses
+- ranges, which match the values the range has: inclusive, exclusive, and one-sided, of the subject's type. A strided range matches only its members, so `[0, 2, ..., 254]` matches the even bytes. A float range never has NaN.
+- set-builder predicates such as `[x : x % 2 = 0 && x > 0]`, which name the subject for their predicates, each a `bool`, and match when every one holds. They subsume guard clauses.
+
+**A binder's type** goes after its name, like a destructured name's, in a pack, as the whole pattern, or as a set-builder's name, `[x :: mut : x > 0]`:
+
+- a bare name borrows what it matches, and can't be written.
+- `n :: peek` views its part of the subject, and `n :: peek mut` writes through to it, which needs the subject to be a mutable place. A view of a value that isn't a place is an error, as in a `let`.
+- `n :: mut` is a mutable copy, which can't copy something that owns memory, since the copy would share it with the subject: `cherimoya requires 'xs' to view what it matches to be mutable, please declare it as 'xs :: peek mut', since it holds memory the subject owns`.
+- `n :: i64` says the part's type, which has to be the type the part has.
+- assigning to a name that isn't `mut` asks for `mut` where the name is, in front of the type it says: `cherimoya requires 'x' to be mutable to assign to it, please declare it as 'x :: mut i64' in its pattern`.
+
+A tuple's parts are as writable as the tuple all the way in, so a `mut` tuple's array can be written, through `t[0][1] <- 2` or a `peek mut` binder.
 
 Integers, floats, characters, runes, and `fool`s are all valid subjects, with literal patterns that adapt to the subject's type. An array of bytes is too, with string patterns, which match an array of the same length and bytes, whatever the subject's length, and need a catch-all like a number does. A string that can never match a fixed subject, since their lengths differ, is a warning.
 
-**Exhaustiveness.** An incomplete match is an error (a case goes unhandled), with a fix that adds `_ -> { }`: `cherimoya requires a match on 'i64' to cover every value, please add a '_ -> { ... }' arm`.
+**Exhaustiveness.** An incomplete match is an error (a case goes unhandled). The compiler finds the first value no arm matches and asks for an arm for it, with a fix that adds it: `cherimoya requires a match on 'arr[2, bool]' to cover every value, please add an arm for '[false, false]'`. When the arms only name single values, or nothing, the missing value is just "everything else", so it asks for `_ -> { }`: `cherimoya requires a match on 'i64' to cover every value, please add a '_ -> { ... }' arm`.
 
-- **When it applies:** a match must be complete whenever a missing case would matter: a match on a number, character, or `fool` always needs a catch-all (`_` or a binder) or ranges that cover its domain, and any match whose value is used must be complete. A subjectless match whose value is void, like the guard form, needs no `_`.
-- **Sums and booleans:** variant coverage, including across packs. `true` and `false` together cover a `bool`.
-- **Ranges:** interval arithmetic over the subject's domain. Refinements narrow the domain, so a `Percent` only needs 0 through 100 covered.
+- **When it applies:** a match must be complete whenever a missing case would matter: a match on a number, character, `fool`, array, or tuple always needs a catch-all (`_` or a binder) or patterns that cover its domain, and any match whose value is used must be complete. A subjectless match whose value is void, like the guard form, needs no `_`.
+- **How:** usefulness over the arms, column by column, through packs nested to any depth. Each type's values are split into pieces every pattern covers all or none of.
+- **Booleans:** `true` and `false` together cover a `bool`, and with `indet` a `tool`.
+- **Integers, characters, and `fool`s:** intervals over the subject's domain, which for a `rune` leaves out the surrogates and for a `fool` is its 256 steps. Strided ranges cover by residue, so evens and odds together cover every integer, for strides whose least common multiple is at most 64.
+- **Floats:** intervals from -inf to inf, or to ±448 for E4M3, with each end in or out. A NaN-carrying float also needs `nan` or a catch-all. A strided float range covers nothing.
+- **Arrays on the heap** need a catch-all, since no set of lengths covers every array.
+- **Sums:** variant coverage, including across packs. Refinements narrow the domain, so a `Percent` only needs 0 through 100 covered.
 - **Set-builder patterns:** need Z3, and until Z3 can decide them they need `_`.
 - A pattern the compiler can't reason about covers nothing.
-- **Unreachable arms** after full coverage are a warning, with a note at the covering arm and a fix that removes them.
+- **Unreachable arms** are a warning. An arm the arms before it already cover is warned about on its own, with a fix that removes it: `cherimoya never reaches this arm, since the arms before it match every value it does`. Once the arms cover everything, the arms after are warned about once, with a note at a catch-all that covers it and a fix that removes them all. A pattern that has an error of its own isn't warned about too.
 
 **Payload ownership:** matching a temporary moves its payloads into the arm, and matching a place views them as `peek`. A handle moved in some arms is moved after the match, and each arm that didn't move it frees it at its end.
 
@@ -1025,7 +1039,7 @@ An integer type is three facts, spelled in its name: width (8 to 128), signed or
 
 ### 5.6 Floats
 
-A float type is an encoding and whether it's NaN-free. The plain name is NaN-free and an `n` makes it NaN-carrying. `f64` is `f64` and prints as `f64`.
+A float type is an encoding and whether it's NaN-free. The plain name is NaN-free and an `n` makes it NaN-carrying.
 
 | Types | Encoding | Notes |
 |---|---|---|
@@ -1041,6 +1055,8 @@ A float type is an encoding and whether it's NaN-free. The plain name is NaN-fre
 - **NaN-free floats** trap on any operation that would make a NaN (0/0, inf - inf, 0 * inf, square root of a negative): `trap at line 2: 'x / x' made a NaN, which f64 can't hold`. Infinities are numbers, so `1.0 / 0.0` is +inf. The check is one `fcmp uno` plus a never-taken branch, elided where Z3 proves it can't fire and absent in the unsafe tier. NaN-free floats get no fast-math flags, so the checks survive optimization. Negation flips the sign bit and isn't checked.
 - **NaN-carrying floats** use IEEE arithmetic, and their deep equality and orderings use the total order: every NaN sits below every number (including -inf), all NaNs are equal, and `-0.0 == +0.0`. `a < b` is "a is NaN and b isn't, or a is less", `a <= b` is "a is NaN, or b isn't and a is at most b", and `a == b` is "both are NaN, or they're equal". Where Z3 proves an operand non-NaN, the comparison is a plain `fcmp`.
 - **Shallow equality** compares bits for every float.
+
+**`nan`** is the float that isn't a number. It takes the expected float type, which has to be NaN-carrying, and is `f64n` otherwise: `cherimoya requires 'nan' to be a NaN-carrying float, please use 'f64n' instead of 'f64', since 'f64' never holds NaN`. As a pattern, it matches every NaN.
 
 **Literals** take the expected float type, and are `f64` otherwise. A value past the type's largest finite value is an error: `cherimoya requires 65536.0 to fit in 'f16', please use a wider type`. An integer literal stands for a float when the float holds it exactly: `cherimoya requires 2049 to be exact in 'f16', please write it as a float literal or use a wider type`. When the two sides of an operator are literals of different kinds, the float side decides, so `1 + 2.5` is an `f64`. Constants are built in their type's own encoding, rounding to nearest even.
 

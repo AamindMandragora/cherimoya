@@ -4,6 +4,7 @@
 #include <deque>
 #include <unordered_set>
 #include "cfg.hpp"
+#include "coverage.hpp"
 #include "context.hpp"
 #include "operators.hpp"
 #include "scope.hpp"
@@ -133,8 +134,10 @@ class Sema {
     static constexpr uint64_t stackLimit = 4096;
     // the length every arr[n, T](...) is made with, keyed by its callee, where a lone name in the brackets reaches sema as a type, so sema makes the name it stands for and keeps it here
     std::unordered_map<const Expr*, Expr*> lengths;
-    // every name a destructuring binds, which says it's mut in its pattern
+    // every name a destructuring or a match arm binds, which says it's mut in its pattern
     std::unordered_set<const Symbol*> destructured;
+    // the type a name in a pattern says, which S040's fix makes mutable in place
+    std::unordered_map<const Symbol*, const Type*> patternTypes;
     // the type each destructured name says it has, resolved once, and the types those say each element of a pack bound right there has, where a name with none leaves its element to itself
     std::unordered_map<const Type*, SemaType*> binderTypes;
     std::unordered_map<const Expr*, std::vector<SemaType*>> packHints;
@@ -531,6 +534,7 @@ class Sema {
         if (const Expr* literal = literalOf(e)) {
             long double value = 0;
             if (literal->kind == ExprKind::FloatLiteral) {
+                if (static_cast<const FloatLiteralExpr&>(*literal).isNan) return std::nullopt;
                 value = floatLiteralValue(static_cast<const FloatLiteralExpr&>(*literal).literal);
             } else {
                 auto whole = intLiteralValue(static_cast<const IntLiteralExpr&>(*literal).literal);
@@ -694,19 +698,19 @@ class Sema {
         return {};
     }
 
-    // adds a catch-all arm before a match's closing brace: on a line of its own, one level in from the brace, when the brace is alone on its line, and right before it otherwise
-    std::vector<Fix> catchAllArm(const MatchExpr& m) {
+    // adds an arm for what a match misses, a catch-all unless something more specific is given, before its closing brace: on a line of its own, one level in from the brace, when the brace is alone on its line, and right before it otherwise
+    std::vector<Fix> missingArm(const MatchExpr& m, const std::string& pattern = "_") {
         std::string_view text = engine.getManager().text();
         size_t brace = m.span.end - 1;
         if (m.span.length() == 0 || text[brace] != '}') return {};
         size_t lineStart = brace;
         while (lineStart > 0 && (text[lineStart - 1] == ' ' || text[lineStart - 1] == '\t')) lineStart--;
-        std::string title = "Add a '_ -> { }' arm";
+        std::string title = "Add a '" + pattern + " -> { }' arm";
         if (lineStart == 0 || text[lineStart - 1] == '\n') {
             std::string indent(text.substr(lineStart, brace - lineStart));
-            return {{title, {insertion(lineStart, indent + "    _ -> { }\n")}}};
+            return {{title, {insertion(lineStart, indent + "    " + pattern + " -> { }\n")}}};
         }
-        return {{title, {insertion(brace, "_ -> { } ")}}};
+        return {{title, {insertion(brace, pattern + " -> { } ")}}};
     }
 
     // checks a predicate and requires it to be a bool
@@ -1217,6 +1221,7 @@ class Sema {
                 isView = isPartView;
                 Symbol* symbol = makeSymbol(binder.name.text, SymbolKind::Binding, type, levels, binder.span, !isView);
                 destructured.insert(symbol);
+                if (binder.type) patternTypes[symbol] = binder.type.get();
                 if (isView) {
                     symbol->isView = true;
                     facts.views[symbol] = *viewed;
@@ -1252,7 +1257,7 @@ class Sema {
                         continue;
                     }
                     // a tuple's parts are as writable as it is, and an array's as its elements
-                    std::vector<bool> part = place;
+                    std::vector<bool> part = tuple ? tuplePart(place, tuple->elements[i]) : place;
                     if (array && !part.empty()) part.erase(part.begin());
                     std::optional<std::vector<Path>> paths = viewed;
                     if (paths) {
@@ -1384,6 +1389,11 @@ class Sema {
     }
 
     // what of a place can be written, itself first and then each level in, the way a binding's mutability says, or everything for a value that isn't a place, which is a copy nothing else sees
+    // how writable a tuple's part is: a tuple has one level of its own, so its parts are as writable as it is all the way in
+    std::vector<bool> tuplePart(const std::vector<bool>& levels, SemaType* part) {
+        return std::vector<bool>(mutabilityOf(nullptr, part).size(), !levels.empty() && levels[0]);
+    }
+
     std::vector<bool> placeLevels(const Expr& e) {
         if (e.kind == ExprKind::Ann) return placeLevels(*static_cast<const AnnExpr&>(e).expr);
         if (e.kind == ExprKind::Identifier && static_cast<const IdentifierExpr&>(e).decl) return static_cast<const IdentifierExpr&>(e).decl->mutability;
@@ -1394,7 +1404,9 @@ class Sema {
             return levels;
         }
         if (e.kind == ExprKind::Index) {
-            auto levels = placeLevels(*static_cast<const IndexExpr&>(e).object);
+            auto& index = static_cast<const IndexExpr&>(e);
+            auto levels = placeLevels(*index.object);
+            if (index.object->type && asTuple(index.object->type)) return tuplePart(levels, e.type);
             if (!levels.empty()) levels.erase(levels.begin());
             return levels;
         }
@@ -1612,98 +1624,198 @@ class Sema {
         }
     }
 
-    // checks one arm's pattern against the subject's type, declaring what it binds, and returns whether it matches every value
-    bool checkPattern(Pattern& p, SemaType* subject) {
+    // where an arm's pattern is in the subject, when the subject is a place: the paths a view of it views, and how writable it is, level by level
+    struct PartPlace {
+        std::optional<std::vector<Path>> paths;
+        std::vector<bool> levels;
+    };
+
+    // the place of a pack pattern's part, one step further in, where an array's elements are a level less writable than the array, and a tuple's parts are as writable as it is
+    PartPlace partOf(const PartPlace& at, size_t index, SemaType* whole, SemaType* type) {
+        PartPlace part = at;
+        if (part.paths) {
+            for (auto& path : *part.paths) path.steps.push_back(PathStep{false, index});
+        }
+        if (asTuple(whole)) {
+            part.levels = tuplePart(at.levels, type);
+        } else if (!part.levels.empty()) {
+            part.levels.erase(part.levels.begin());
+        }
+        return part;
+    }
+
+    // checks one arm's pattern against the subject's type, declaring what it binds: a name borrows what it matches, or views it with peek, or copies it with mut, a pack matches a tuple's or an array's elements, a range the values it has, and a set-builder the values its predicates hold for
+    void checkPattern(Pattern& p, SemaType* subject, const PartPlace& at) {
+        bool isPoisonedSubject = isPoisoned(subject);
         switch (p.kind) {
             case PatternKind::Wildcard:
-                return true;
-            case PatternKind::Binder: {
-                auto& binder = static_cast<BinderPattern&>(p);
-                // a binder borrows the subject, which whoever holds it still frees
-                binder.decl = makeSymbol(binder.name.text, SymbolKind::Binding, subject, {false}, binder.span, false);
-                scope->insert(binder.decl);
-                return true;
-            }
+            case PatternKind::Error:
+                return;
+            case PatternKind::Binder:
+                bindArm(static_cast<BinderPattern&>(p), subject, at);
+                return;
             case PatternKind::Literal: {
                 auto type = checkExpr(*static_cast<LiteralPattern&>(p).literal, subject);
                 // a string matches an array of bytes of any length, which it does by length and then its bytes, where a fixed subject of another length never does
                 if (asArray(type) && asArray(subject) && asArray(type)->element == asArray(subject)->element && type != subject) {
                     engine.printWarning(codes::patternNeverMatches, "cherimoya never matches this arm, since the subject holds " + std::to_string(asArray(subject)->size) + " elements and this pattern " + std::to_string(asArray(type)->size), p.span);
-                    return false;
+                    return;
                 }
-                if (isComparableArrays(subject, type)) return false;
-                if (!isPoisoned(subject) && !isPoisoned(type) && type != subject) {
+                if (isComparableArrays(subject, type)) return;
+                if (!isPoisonedSubject && !isPoisoned(type) && type != subject) {
                     engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got '" + type->toString() + "' instead", p.span);
                 }
-                return false;
+                return;
             }
             case PatternKind::Guard:
                 expectBool(*static_cast<GuardPattern&>(p).cond, "a guard");
-                return false;
+                return;
             case PatternKind::Variant:
                 unsupported(codes::variantPatterns, "variant patterns", p.span);
-                return false;
-            case PatternKind::Pack:
-                unsupported(codes::packPatterns, "pack patterns", p.span);
-                return false;
-            case PatternKind::Range:
-                unsupported(codes::rangePatterns, "range patterns", p.span);
-                return false;
-            case PatternKind::SetBuilder:
-                unsupported(codes::setBuilderPatterns, "set-builder patterns", p.span);
-                return false;
-            default:
-                return false;
+                return;
+            // a pack matches a tuple's elements or a fixed array's, or an array on the heap with as many as it has
+            case PatternKind::Pack: {
+                auto& pack = static_cast<PackPattern&>(p);
+                TupleSemaType* tuple = asTuple(subject);
+                ArraySemaType* array = asArray(subject);
+                HandleSemaType* heap = asHeapArray(subject);
+                if (isPoisonedSubject) {
+                    for (auto& elem : pack.elems) checkPattern(*elem.pattern, context.semaError, PartPlace{});
+                    return;
+                }
+                size_t count = tuple ? tuple->elements.size() : array ? array->size : pack.elems.size();
+                if ((!tuple && !array && !heap) || pack.elems.size() != count) {
+                    engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got a pack of " + std::to_string(pack.elems.size()) + " instead", p.span);
+                    for (auto& elem : pack.elems) checkPattern(*elem.pattern, context.semaError, PartPlace{});
+                    return;
+                }
+                for (size_t i = 0; i < pack.elems.size(); i++) {
+                    if (pack.elems[i].name) {
+                        unsupported(codes::namedPacks, "named packs", tokSpan(*pack.elems[i].name));
+                        continue;
+                    }
+                    SemaType* part = tuple ? tuple->elements[i] : array ? array->element : heap->element;
+                    checkPattern(*pack.elems[i].pattern, part, partOf(at, i, subject, part));
+                }
+                return;
+            }
+            // a range matches the values it has, so it's a range of the subject's type
+            case PatternKind::Range: {
+                auto& range = *static_cast<RangePattern&>(p).range;
+                bool isRangeable = !isPoisonedSubject && (asInt(subject) || asFloat(subject) || isCharacter(subject) || isFool(subject));
+                if (!isRangeable) {
+                    checkExpr(range, context.semaError);
+                    if (!isPoisonedSubject) engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got a range instead", p.span);
+                    return;
+                }
+                SemaType* wanted = context.rangeType(subject);
+                SemaType* type = checkExpr(range, wanted);
+                if (!isPoisoned(type) && type != wanted) engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got '" + type->toString() + "' instead", p.span);
+                return;
+            }
+            // a set-builder's name is like any name an arm binds, for its predicates to decide
+            case PatternKind::SetBuilder: {
+                auto& builder = static_cast<SetBuilderPattern&>(p);
+                bindArm(*builder.binder, subject, at);
+                for (auto& predicate : builder.predicates) expectBool(*predicate, "a set-builder's predicate");
+                return;
+            }
         }
     }
 
-    // checks a match: each arm is a target of its own whose value goes to the match, and the arms have to cover every value that the match needs, which for now means a catch-all, or both true and false on a bool
+    // declares a name an arm binds: it borrows what it matches, or views it with peek, which writes through with peek mut when the subject's place is mutable, or is a mutable copy with mut, which can only copy what owns nothing
+    void bindArm(BinderPattern& binder, SemaType* subject, const PartPlace& at) {
+        std::string name(binder.name.text);
+        const Type* written = binder.type.get();
+        SemaType* declared = binderType(binder);
+        if (declared && !isPoisoned(declared) && !isPoisoned(subject) && !isCompatible(declared, subject)) mismatch(declared, subject, binder.type->span);
+        auto levels = mutabilityOf(written, subject);
+        bool isView = modeOf(written) == TokenKind::KwPeek;
+        if (isView && !at.paths && !isPoisoned(subject)) {
+            engine.printError(codes::viewOfPlace, "cherimoya requires a view to be of a place, please bind the value first and view the binding", binder.span);
+            isView = false;
+        }
+        if (!isView && !levels.empty() && levels[0] && owns(subject) && !isPoisoned(subject)) {
+            engine.printError(codes::matchCopyOwns, "cherimoya requires '" + name + "' to view what it matches to be mutable, please declare it as '" + name + " :: peek mut', since it holds memory the subject owns", binder.span);
+        }
+        Symbol* symbol = makeSymbol(binder.name.text, SymbolKind::Binding, subject, levels, binder.span, false);
+        if (isView) {
+            symbol->isView = true;
+            facts.views[symbol] = *at.paths;
+            for (size_t i = 0; i < levels.size(); i++) {
+                if (!levels[i] || (i < at.levels.size() && at.levels[i])) continue;
+                engine.printError(codes::viewWritable, "cherimoya requires what '" + name + "' views to be mutable to write it through '" + name + "', please make it mutable or view it with 'peek'", binder.span);
+                break;
+            }
+            if (levels[0] && owns(subject)) {
+                for (auto& path : *at.paths) escaped.insert(path.root);
+            }
+        }
+        binder.decl = symbol;
+        scope->insert(symbol);
+        destructured.insert(symbol);
+        if (written) patternTypes[symbol] = written;
+        if (!written && !isPoisoned(subject)) inferred.push_back(symbol);
+    }
+
+    // checks a match: each arm is a target of its own whose value goes to the match, and the arms have to cover every value when a missing one would matter, which coverage works out arm by arm, warning about an arm no value reaches
     SemaType* checkMatch(MatchExpr& m) {
         auto subject = m.subject ? checkExpr(*m.subject) : nullptr;
         targets.push_back(Target{TargetKind::Match, labelOf(m.name), nullptr, nullptr, {}, false, m.span, {}, nullptr});
         if (m.name) labels.push_back({m.span, m.name->text});
-        bool covered = false;
-        bool seenTrue = false;
-        bool seenIndet = false;
-        bool seenFalse = false;
-        const MatchArm* catchAll = nullptr;
-        bool warned = false;
+        bool isPoisonedSubject = subject && isPoisoned(subject);
+        // where the subject is, when it's a place, which an arm's view views
+        PartPlace at;
+        if (m.subject && !isPoisonedSubject) {
+            at.paths = pathsOf(*m.subject);
+            if (at.paths) at.levels = placeLevels(*m.subject);
+        }
+        Coverage coverage({context.semaBool, context.semaTool, context.semaAscii, context.semaRune, context.semaFool}, [this](const Expr& e) { return constantOf(e); }, isPoisonedSubject ? nullptr : subject);
+        std::optional<size_t> completedAt;
+        bool isWarnedAll = false;
         for (size_t i = 0; i < m.arms.size(); i++) {
             auto& arm = m.arms[i];
-            if (covered && !warned) {
-                std::vector<Note> notes;
-                if (catchAll) notes.push_back({"this arm matches every value", catchAll->pattern->span});
-                // every arm from here on is just as unreachable, so the fix removes them all
-                Fix fix{"Remove the arms that never run", {}};
-                for (size_t j = i; j < m.arms.size(); j++) fix.edits.push_back(removal(engine.getManager().text(), m.arms[j].span));
-                engine.printWarning(codes::unreachableArm, "cherimoya never reaches this arm, since the arms before it match every value", arm.pattern->span, notes, {fix});
-                warned = true;
-            }
             SemaType* type = nullptr;
             inScope(arm.span, [&] {
-                bool all = checkPattern(*arm.pattern, subject ? subject : context.semaError);
-                if (all && !covered) catchAll = &arm;
-                if (arm.pattern->kind == PatternKind::Literal) {
-                    auto& literal = *static_cast<LiteralPattern&>(*arm.pattern).literal;
-                    if (literal.kind == ExprKind::BoolLiteral) {
-                        auto& value = static_cast<BoolLiteralExpr&>(literal);
-                        (value.isIndet ? seenIndet : value.literal ? seenTrue : seenFalse) = true;
+                size_t errors = engine.errorCount();
+                checkPattern(*arm.pattern, subject ? subject : context.semaError, at);
+                // a pattern with an error already has its own message, which is all it needs
+                bool isWrong = engine.errorCount() > errors;
+                bool isUseful = coverage.add(*arm.pattern);
+                if (!isUseful && !isPoisonedSubject && !isWrong && !isWarnedAll) {
+                    if (completedAt) {
+                        // every arm from here on is just as unreachable, so the fix removes them all
+                        std::vector<Note> notes;
+                        auto& complete = m.arms[*completedAt];
+                        bool isCatchAll = complete.pattern->kind == PatternKind::Wildcard || complete.pattern->kind == PatternKind::Binder;
+                        if (isCatchAll) notes.push_back({"this arm matches every value", complete.pattern->span});
+                        Fix fix{"Remove the arms that never run", {}};
+                        for (size_t j = i; j < m.arms.size(); j++) fix.edits.push_back(removal(engine.getManager().text(), m.arms[j].span));
+                        engine.printWarning(codes::unreachableArm, "cherimoya never reaches this arm, since the arms before it match every value", arm.pattern->span, notes, {fix});
+                        isWarnedAll = true;
+                    } else {
+                        engine.printWarning(codes::unreachableArm, "cherimoya never reaches this arm, since the arms before it match every value it does", arm.pattern->span, {},
+                            {{"Remove the arm", {removal(engine.getManager().text(), arm.span)}}});
                     }
                 }
-                covered = covered || all || (subject == context.semaBool && seenTrue && seenFalse) || (subject == context.semaTool && seenTrue && seenFalse && seenIndet);
+                if (!completedAt && coverage.isComplete()) completedAt = i;
                 type = checkBlock(*arm.body, TargetKind::Arm);
             });
             contribute(targets.back(), type, arm.body->span);
         }
+        bool isCovered = completedAt.has_value();
         // a match that covers every value has no way past its arms, which the control-flow graph needs to know
-        if (covered) facts.covered.insert(&m);
+        if (isCovered) facts.covered.insert(&m);
         auto target = targets.back();
         targets.pop_back();
-        if (covered || (subject && isPoisoned(subject))) return finish(target, false, "this match");
+        if (isCovered || isPoisonedSubject) return finish(target, false, "this match");
         bool yieldsValue = target.yielded != nullptr && target.yielded != context.semaVoid && !isPoisoned(target.yielded);
-        if (isNumeric(subject) || isCharacter(subject) || subject == context.semaFool || asArray(subject) || asHeapArray(subject) || yieldsValue) {
+        if (isNumeric(subject) || isCharacter(subject) || subject == context.semaFool || asArray(subject) || asHeapArray(subject) || asTuple(subject) || yieldsValue) {
             std::string what = subject ? "a match on '" + subject->toString() + "'" : "a match that yields a value";
-            engine.printError(codes::matchCovers, "cherimoya requires " + what + " to cover every value, please add a '_ -> { ... }' arm", Span{m.span.start, m.span.start + 5}, {}, catchAllArm(m));
+            // the value it misses, when that's more than a catch-all, is the arm it asks for
+            std::string missed = coverage.missing().value_or("_");
+            std::string ask = missed == "_" ? "please add a '_ -> { ... }' arm" : "please add an arm for '" + missed + "'";
+            engine.printError(codes::matchCovers, "cherimoya requires " + what + " to cover every value, " + ask, Span{m.span.start, m.span.start + 5}, {}, missingArm(m, missed));
             return context.semaError;
         }
         return finish(target, true, "this match");
@@ -1867,6 +1979,8 @@ class Sema {
 
     // the type a level of what a type holds has to be written as so it can be written: arr[2, arr[3, i64]] at level 1 is arr[2, arr[3, mut i64]], and ptr[i64] at level 0 is ptr[mut i64]
     std::string writableAt(SemaType* type, size_t level) {
+        // a tuple's parts are as writable as the tuple, so it's the tuple that's mut
+        if (asTuple(type)) return "mut " + type->toString();
         SemaType* element = elementOf(type);
         if (!element) return type->toString();
         std::string head = asArray(type) ? "arr[" + std::to_string(asArray(type)->size) + ", " : asPointer(type) ? "ptr[" : "arr[";
@@ -1898,8 +2012,9 @@ class Sema {
             return type;
         }
         checkLooped(place);
-        auto& levels = symbol->mutability;
-        if (isPoisoned(type) || (depth < levels.size() && levels[depth])) return type;
+        // what the place lets be written, which goes through a tuple's parts at the tuple's own level
+        auto levels = placeLevels(place);
+        if (isPoisoned(type) || (!levels.empty() && levels[0])) return type;
         std::string name(symbol->name);
         // what holds the place, depth - 1 levels in, says whether it's elements or a pointer's value
         SemaType* holder = symbol->type;
@@ -2044,10 +2159,21 @@ class Sema {
                 {{"Make '" + name + "' mutable", {insertion(symbol->span.end, " :: mut")}}});
             return type;
         }
-        // a destructured name says it's mut where it's named in its pattern
+        // a name in a pattern says it's mut where it's named, in front of the type it already says, or after peek
         if (destructured.count(symbol)) {
-            engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please declare it as '" + name + " :: mut' in its pattern", place.span, {{"'" + name + "' is declared here", symbol->span}},
-                {{"Make '" + name + "' mutable", {insertion(symbol->span.end, " :: mut")}}});
+            std::string declared = name + " :: mut";
+            std::vector<Edit> edits{insertion(symbol->span.end, " :: mut")};
+            auto said = patternTypes.find(symbol);
+            if (said != patternTypes.end()) {
+                Span span = said->second->span;
+                std::string text(engine.getManager().text().substr(span.start, span.length()));
+                bool isPeek = text.rfind("peek", 0) == 0;
+                text = isPeek ? "peek mut" + text.substr(4) : "mut " + text;
+                declared = name + " :: " + text;
+                edits = {{span, text}};
+            }
+            engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please declare it as '" + declared + "' in its pattern", place.span, {{"'" + name + "' is declared here", symbol->span}},
+                {{"Make '" + name + "' mutable", edits}});
             return type;
         }
         auto fix = symbol->kind == SymbolKind::Param && !isPoisoned(type) ? "declare it as '" + name + " :: mut " + type->toString() + "'" : "declare it with 'let " + name + " :: mut <- ...;'";
@@ -2162,8 +2288,19 @@ class Sema {
         return integer;
     }
 
-    // types a float literal, adapting to the expected type when that's a float and defaulting to float otherwise, and checks that it's at most the type's largest value, so a literal never quietly rounds to the largest value or to infinity
+    // types a float literal, adapting to the expected type when that's a float and defaulting to f64 otherwise, and checks that it's at most the type's largest value, so a literal never quietly rounds to the largest value or to infinity, where nan is only ever a NaN-carrying float, f64n unless another is expected
     SemaType* floatLiteral(FloatLiteralExpr& literal, SemaType* expected, bool negated, Span span) {
+        if (literal.isNan) {
+            FloatSemaType* floating = asFloat(expected);
+            if (floating && floating->isNanFree) {
+                std::string carrying = floating->toString() + "n";
+                engine.printError(codes::nanFree, "cherimoya requires 'nan' to be a NaN-carrying float, please use '" + carrying + "' instead of '" + floating->toString() + "', since '" + floating->toString() + "' never holds NaN", span);
+                literal.type = context.semaError;
+                return context.semaError;
+            }
+            literal.type = floating ? floating : context.floatType("f64n");
+            return literal.type;
+        }
         // a fool literal is a truth value from 0 to 1, which rounds to the nearest of its 256 steps
         if (expected == context.semaFool) {
             long double value = floatLiteralValue(literal.literal);

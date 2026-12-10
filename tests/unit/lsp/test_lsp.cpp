@@ -380,6 +380,12 @@ TEST_CASE("LSP: destructured hints", "[lsp]") {
     for (auto& hint : hints) labels.push_back(stringOf(hint, "label"));
     CHECK(labels == std::vector<std::string>{":: i64", ":: bool"});
     CHECK(hints[1].getAsObject()->getObject("position")->getInteger("character") == static_cast<int64_t>(offsetOf(text, "isOn") + 4));
+    // an arm's names get one too, unless they say their type
+    std::string arms = "let (t :: [i64, bool]) -> f -> () { match (t) { [n, b :: bool] -> { } } }";
+    Document matched("file:///t.moya", arms);
+    labels.clear();
+    for (auto& hint : inlayHints(matched, Span{0, arms.size()})) labels.push_back(stringOf(hint, "label"));
+    CHECK(labels == std::vector<std::string>{":: i64"});
 }
 
 // checks that completion offers only what's visible, with names of the type the position wants first

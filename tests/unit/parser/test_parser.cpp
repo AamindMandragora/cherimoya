@@ -269,7 +269,7 @@ static std::string dumpPattern(const Pattern& p) {
         case PatternKind::Range: {
             auto& r = static_cast<const RangePattern&>(p);
             std::string s = "(range";
-            for (auto& el : r.elems) {
+            for (auto& el : r.range->elems) {
                 s += " ";
                 if (!el.value) { s += "..."; continue; }
                 if (el.marker) s += std::string(el.marker->text);
@@ -279,7 +279,7 @@ static std::string dumpPattern(const Pattern& p) {
         }
         case PatternKind::SetBuilder: {
             auto& sb = static_cast<const SetBuilderPattern&>(p);
-            std::string s = "(set " + std::string(sb.binder.text);
+            std::string s = "(set " + dumpPattern(*sb.binder);
             for (auto& pr : sb.predicates) s += " " + dumpExpr(*pr);
             return s + ")";
         }
@@ -1030,6 +1030,9 @@ TEST_CASE("Parser: match", "[parser][stmt]") {
     CHECK(stmtDump("let p <- match (n % 2) { 0 -> { 1 -| } _ -> { 2 -| } };")
         == "(let p <- (match (% n 2) (0 -> (block (-| 1))) (_ -> (block (-| 2)))))");
     CHECK(stmtDump("match (x) { [x : x % 2 = 0] -> { } }") == "(expr (match x ((set x (= (% x 2) 0)) -> (block))))");
+    CHECK(stmtDump("match (x) { [x :: mut : x > 0] -> { } }") == "(expr (match x ((set x:(mut@value) (chain x > 0)) -> (block))))");
+    // an arm's name says its own type, as a pack's names do, and nan is a float literal
+    CHECK(stmtDump("match (x) { n :: mut -> { } [a :: peek, _] -> { } nan -> { } }") == "(expr (match x (n:(mut@value) -> (block)) ((pack a:(peek) _) -> (block)) (nan -> (block))))");
     CHECK(stmtErrors("match { x -> { } }") == 1);
     CHECK(stmtErrors("match (x) { 1 { } }") > 0);
 }

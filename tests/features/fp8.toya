@@ -73,26 +73,26 @@ let () -> fromInt -> () {
 @test
 let () -> nanBelowEverything -> () {
     let zero :: f8e4m3n <- 0.0;
-    let nan <- same(zero) / zero;
+    let notANumber <- same(zero) / zero;
     let low :: f8e4m3n <- -448.0;
-    assert (nan < low);
+    assert (notANumber < low);
 }
 
 # a NaN is == itself
 @test
 let () -> nanEqualsItself -> () {
     let zero :: f8e4m3n <- 0.0;
-    let nan <- same(zero) / zero;
-    assert (nan == nan);
+    let notANumber <- same(zero) / zero;
+    assert (notANumber == notANumber);
 }
 
 # a NaN-carrying f8 overflows into a NaN
 @test
 let () -> overflowIntoNan -> () {
     let zero :: f8e4m3n <- 0.0;
-    let nan <- same(zero) / zero;
+    let notANumber <- same(zero) / zero;
     let overflowed <- same(448.0) * 2;
-    assert (overflowed == nan);
+    assert (overflowed == notANumber);
 }
 
 # -0.0 is == 0.0 but not = it

@@ -1271,6 +1271,9 @@ TEST_CASE("Sema: destructuring", "[sema]") {
     CHECK(semaCodes("let [a, b] :: mut <- [1, true]; let () -> f -> () { a <- 2; }") == std::vector<std::string>{"S106"});
     CHECK(firstMessage("let [a, b] <- [1, true]; let () -> f -> () { a <- 2; }") == "cherimoya requires 'a' to be mutable to assign to it, please declare it as 'a :: mut' in its pattern");
     CHECK(fixed("let [a, b] <- [1, true]; let () -> f -> () { a <- 2; }") == "let [a :: mut, b] <- [1, true]; let () -> f -> () { a <- 2; }");
+    // a name that says its type keeps it, made mutable in front
+    CHECK(firstMessage("let [a :: i8, b] <- [1, true]; let () -> f -> () { a <- 2; }") == "cherimoya requires 'a' to be mutable to assign to it, please declare it as 'a :: mut i8' in its pattern");
+    CHECK(fixed("let [a :: i8, b] <- [1, true]; let () -> f -> () { a <- 2; }") == "let [a :: mut i8, b] <- [1, true]; let () -> f -> () { a <- 2; }");
     // the whole moves into its parts, and a view's parts stay views of it
     CHECK(semaErrors("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), true]; let [a, b] <- t; let c <- t; }") == 1);
     CHECK(semaErrors("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), true]; let [a :: peek, b :: peek] <- t; let c <- t[1]; }") == 0);
@@ -1283,4 +1286,48 @@ TEST_CASE("Sema: destructuring", "[sema]") {
     // a loop's binder takes each element apart
     CHECK(semaErrors("let () -> f -> (n :: i64) { let total :: mut <- 0; repeat ([i, isOn]) <- [[1, true], [2, false]] { total +<- i; } total -| }") == 0);
     CHECK(semaCodes("let () -> f -> () { repeat ([i, c] :: mut) <- [[1, true]] { } }") == std::vector<std::string>{"S106"});
+}
+
+TEST_CASE("Sema: patterns", "[sema]") {
+    // packs, ranges, strides, and nan cover what they name, and the missing value is shown as the arm to add
+    CHECK(semaErrors("let (a :: bool, b :: bool) -> f -> (r :: i64) { match ([a, b]) { [true, _] -> { 1 -| } [false, true] -> { 2 -| } [false, false] -> { 3 -| } } -| }") == 0);
+    CHECK(firstMessage("let (a :: bool, b :: bool) -> f -> (r :: i64) { match ([a, b]) { [true, _] -> { 1 -| } [false, true] -> { 2 -| } } -| }") == "cherimoya requires a match on 'arr[2, bool]' to cover every value, please add an arm for '[false, false]'");
+    CHECK(fixed("let (b :: bool) -> f -> (r :: i64) { match (b) { true -> { 1 -| } } -| }") == "let (b :: bool) -> f -> (r :: i64) { match (b) { true -> { 1 -| } false -> { } } -| }");
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match (n) { [..., <0] -> { 0 -| } 0 -> { 1 -| } [>0, ...] -> { 2 -| } } -| }") == 0);
+    CHECK(firstMessage("let (n :: i64) -> f -> (r :: i64) { match (n) { [..., <0] -> { 0 -| } [>0, ...] -> { 2 -| } } -| }") == "cherimoya requires a match on 'i64' to cover every value, please add an arm for '0'");
+    CHECK(semaErrors("let (n :: i8u) -> f -> (r :: i64) { match (n) { [0, 2, ..., 254] -> { 0 -| } [1, 3, ..., 255] -> { 1 -| } } -| }") == 0);
+    CHECK(firstMessage("let (n :: i8u) -> f -> (r :: i64) { match (n) { [0, 3, ..., 255] -> { 0 -| } [1, 4, ..., 255] -> { 1 -| } } -| }") == "cherimoya requires a match on 'i8u' to cover every value, please add an arm for '2'");
+    CHECK(firstMessage("let (x :: f64n) -> f -> (r :: i64) { match (x) { [..., <0.0] -> { 0 -| } [0.0, ...] -> { 1 -| } } -| }") == "cherimoya requires a match on 'f64n' to cover every value, please add an arm for 'nan'");
+    CHECK(semaErrors("let (x :: f64) -> f -> (r :: i64) { match (x) { [..., <0.0] -> { 0 -| } [0.0, ...] -> { 1 -| } } -| }") == 0);
+    CHECK(semaCodes("let (x :: f64) -> f -> (r :: i64) { match (x) { nan -> { 0 -| } _ -> { 1 -| } } -| }") == std::vector<std::string>{"S107"});
+    // single numbers alone ask for a catch-all, as they always did
+    CHECK(firstMessage("let (n :: i64) -> f -> (r :: i64) { match (n) { 1 -> { 0 -| } } -| }") == "cherimoya requires a match on 'i64' to cover every value, please add a '_ -> { ... }' arm");
+    // an arm the ones before it already cover is warned about on its own, with every arm after a complete match removed together
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: i64) { match (n) { [0, ..., 9] -> { 0 -| } 5 -> { 1 -| } _ -> { 2 -| } } -| }") == std::vector<std::string>{"W003"});
+    CHECK(firstMessage("let (n :: i64) -> f -> (r :: i64) { match (n) { [0, ..., 9] -> { 0 -| } 5 -> { 1 -| } _ -> { 2 -| } } -| }") == "cherimoya never reaches this arm, since the arms before it match every value it does");
+    CHECK(firstMessage("let (b :: bool) -> f -> (r :: i64) { match (b) { true -> { 0 -| } false -> { 1 -| } _ -> { 2 -| } } -| }") == "cherimoya never reaches this arm, since the arms before it match every value");
+    // a pattern of the wrong shape or type is its own error, without a warning on top
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: i64) { match (n) { [1, 2] -> { 0 -| } true -> { 1 -| } _ -> { 2 -| } } -| }") == std::vector<std::string>{"S032", "S032"});
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: i64) { match (n) { ['a', ..., 'z'] -> { 0 -| } _ -> { 1 -| } } -| }") == std::vector<std::string>{"S025"});
+    // a set-builder's predicates are bools, and its name is the subject
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match (n) { [x : x % 2 = 0] -> { x -| } _ -> { 0 -| } } -| }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match (n) { [x : x + 1] -> { x -| } _ -> { 0 -| } } -| }") == 1);
+    // a set-builder's name says its own type like any name an arm binds
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: i64) { match (n) { [x :: mut : x > 0] -> { x +<- 1; x -| } _ -> { 0 -| } } -| }") == 0);
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: i64) { match (n) { [x : x > 0] -> { x +<- 1; x -| } _ -> { 0 -| } } -| }") == std::vector<std::string>{"S040"});
+    CHECK(fixed("let (n :: i64) -> f -> () { match (n) { x -> { x <- 1; } } }") == "let (n :: i64) -> f -> () { match (n) { x :: mut -> { x <- 1; } } }");
+    CHECK(fixed("let (t :: [i64, bool]) -> f -> () { match (t) { [x :: i64, _] -> { x <- 1; } } }") == "let (t :: [i64, bool]) -> f -> () { match (t) { [x :: mut i64, _] -> { x <- 1; } } }");
+    CHECK(semaCodes("let () -> f -> () { let t <- [1, true]; match (t) { [[x :: peek mut : x > 0], _] -> { } _ -> { } } }") == std::vector<std::string>{"S023"});
+    // an arm's names say their own types: peek views a place, peek mut writes through a mutable one, and mut copies what owns nothing
+    CHECK(semaErrors("let () -> f -> () { let t :: mut <- [1, true]; match (t) { [n :: peek mut, _] -> { n <- 2; } } }") == 0);
+    CHECK(semaCodes("let () -> f -> () { let t <- [1, true]; match (t) { [n :: peek mut, _] -> { n <- 2; } } }") == std::vector<std::string>{"S023"});
+    CHECK(semaCodes("let () -> f -> () { match (5) { n :: peek -> { } } }") == std::vector<std::string>{"S015"});
+    CHECK(semaErrors("let () -> f -> () { let t <- [1, true]; match (t) { [n :: mut, _] -> { n <- 2; } } }") == 0);
+    CHECK(semaCodes("let () -> f -> () { let t <- [1, true]; match (t) { [n, _] -> { n <- 2; } } }") == std::vector<std::string>{"S040"});
+    CHECK(semaErrors("let () -> f -> () { match (5) { n :: mut -> { n <- 2; } } }") == 0);
+    CHECK(semaCodes("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), 1]; match (t) { [xs :: mut, _] -> { } } }") == std::vector<std::string>{"S108"});
+    CHECK(semaCodes("let () -> f -> () { match ([1, true]) { [n :: bool, _] -> { } } }") == std::vector<std::string>{"S025"});
+    // a tuple's parts are as writable as the tuple, all the way in
+    CHECK(semaErrors("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t :: mut <- [make(2), 1]; t[0][1] <- 2; }") == 0);
+    CHECK(firstMessage("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), 1]; t[0][1] <- 2; }") == "cherimoya requires the elements of 't' to be mutable to assign to them, please declare it as 'mut [arr[i64], i64]'");
 }

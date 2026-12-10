@@ -9,6 +9,7 @@
 (integer) @number
 (float) @number
 (boolean) @boolean
+(nan) @number
 (string) @string
 (character) @string
 (escapeSequence) @string.escape

@@ -7,6 +7,8 @@
 #include "diagnostics.hpp"
 
 class Expr;
+class RangeExpr;
+class Type;
 struct Symbol;
 
 enum class PatternKind {
@@ -74,25 +76,19 @@ public:
     PackPattern(std::vector<PackPatternElem> e, Span s) : Pattern(PatternKind::Pack, s), elems(std::move(e)) {}
 };
 
-// a range pattern element is ... (no value) or an endpoint with an optional exclusivity marker
-struct RangePatternElem {
-    std::unique_ptr<Expr> value;
-    std::optional<Token> marker;
-};
-
-// range patterns hold their raw elements like range expressions do: [0, ..., 100], [..., <0], [>100, ...]
+// range patterns hold the range they're written as, which sema checks and codegen makes like any range, and asks whether it has the value: [0, ..., 100], [..., <0], [>100, ...]
 class RangePattern : public Pattern {
 public:
-    std::vector<RangePatternElem> elems;
-    RangePattern(std::vector<RangePatternElem> e, Span s) : Pattern(PatternKind::Range, s), elems(std::move(e)) {}
+    std::unique_ptr<RangeExpr> range;
+    RangePattern(std::unique_ptr<RangeExpr> r, Span s) : Pattern(PatternKind::Range, s), range(std::move(r)) {}
 };
 
-// set-builder patterns hold the binder and the predicates it must satisfy: [x : x % 2 = 0]
+// set-builder patterns hold the name they give the value, which can say its own type like any name a pattern binds, and the predicates it must satisfy: [x : x % 2 = 0], [x :: i8 : x > 0]
 class SetBuilderPattern : public Pattern {
 public:
-    Token binder;
+    std::unique_ptr<BinderPattern> binder;
     std::vector<std::unique_ptr<Expr>> predicates;
-    SetBuilderPattern(Token b, std::vector<std::unique_ptr<Expr>> p, Span s) : Pattern(PatternKind::SetBuilder, s), binder(b), predicates(std::move(p)) {}
+    SetBuilderPattern(std::unique_ptr<BinderPattern> b, std::vector<std::unique_ptr<Expr>> p, Span s) : Pattern(PatternKind::SetBuilder, s), binder(std::move(b)), predicates(std::move(p)) {}
 };
 
 // guard patterns are the (condition) arms of a subjectless match

@@ -88,6 +88,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -302,6 +306,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -446,6 +454,10 @@
           "named": true
         },
         {
+          "type": "nan",
+          "named": true
+        },
+        {
           "type": "oldExpression",
           "named": true
         },
@@ -582,6 +594,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -1093,6 +1109,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -1309,6 +1329,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -1510,6 +1534,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -1719,6 +1747,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "pack",
             "named": true
           },
@@ -1844,6 +1876,10 @@
         },
         {
           "type": "methodExpression",
+          "named": true
+        },
+        {
+          "type": "nan",
           "named": true
         },
         {
@@ -1979,6 +2015,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -2227,6 +2267,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -2357,6 +2401,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -2478,6 +2526,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -2641,6 +2693,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -2793,6 +2849,10 @@
           "named": true
         },
         {
+          "type": "nan",
+          "named": true
+        },
+        {
           "type": "oldExpression",
           "named": true
         },
@@ -2929,6 +2989,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -3484,6 +3548,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -3617,6 +3685,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -3755,6 +3827,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -3947,6 +4023,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -4152,6 +4232,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -4321,6 +4405,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -4466,6 +4554,10 @@
           },
           {
             "type": "namedType",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -4687,6 +4779,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -4805,6 +4901,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "pack",
             "named": true
           },
@@ -4881,6 +4981,10 @@
           },
           {
             "type": "intrinsic",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -5044,6 +5148,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -5134,6 +5242,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "negativeLiteral",
             "named": true
           },
@@ -5155,6 +5267,10 @@
           },
           {
             "type": "string",
+            "named": true
+          },
+          {
+            "type": "typedPattern",
             "named": true
           },
           {
@@ -5300,6 +5416,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -5434,6 +5554,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "pack",
             "named": true
           },
@@ -5495,6 +5619,10 @@
           },
           {
             "type": "intrinsic",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -5621,6 +5749,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -5893,6 +6025,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -6043,6 +6179,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -6126,6 +6266,10 @@
           },
           {
             "type": "intrinsic",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -6321,6 +6465,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -6471,6 +6619,10 @@
           "named": true
         },
         {
+          "type": "nan",
+          "named": true
+        },
+        {
           "type": "oldExpression",
           "named": true
         },
@@ -6547,6 +6699,10 @@
         },
         {
           "type": "namedPattern",
+          "named": true
+        },
+        {
+          "type": "nan",
           "named": true
         },
         {
@@ -6682,6 +6838,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -6888,6 +7048,10 @@
           "named": true
         },
         {
+          "type": "nan",
+          "named": true
+        },
+        {
           "type": "oldExpression",
           "named": true
         },
@@ -6960,6 +7124,10 @@
         },
         {
           "type": "intrinsic",
+          "named": true
+        },
+        {
+          "type": "nan",
           "named": true
         },
         {
@@ -7091,6 +7259,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -7239,6 +7411,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -7451,6 +7627,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -7589,6 +7769,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -7720,6 +7904,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -7867,6 +8055,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -8005,6 +8197,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -8136,6 +8332,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -8358,6 +8558,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -8542,6 +8746,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -8676,6 +8884,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -8753,6 +8965,10 @@
           },
           {
             "type": "intrinsic",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -8882,6 +9098,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -8982,6 +9202,10 @@
           {
             "type": "parenthesizedPattern",
             "named": true
+          },
+          {
+            "type": "typedPattern",
+            "named": true
           }
         ]
       },
@@ -9071,6 +9295,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -9344,6 +9572,10 @@
         },
         {
           "type": "namedType",
+          "named": true
+        },
+        {
+          "type": "nan",
           "named": true
         },
         {
@@ -9636,6 +9868,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -9799,6 +10035,10 @@
           },
           {
             "type": "intrinsic",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -9972,6 +10212,10 @@
             "named": true
           },
           {
+            "type": "nan",
+            "named": true
+          },
+          {
             "type": "oldExpression",
             "named": true
           },
@@ -10133,6 +10377,10 @@
           },
           {
             "type": "methodExpression",
+            "named": true
+          },
+          {
+            "type": "nan",
             "named": true
           },
           {
@@ -11056,6 +11304,10 @@
   {
     "type": "mut",
     "named": false
+  },
+  {
+    "type": "nan",
+    "named": true
   },
   {
     "type": "old",

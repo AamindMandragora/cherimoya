@@ -120,7 +120,7 @@ const KEYWORDS = [
   'unscoped', 'peek', 'mut', 'ptr', 'arr', 'addr',
   'take', 'swap', 'replace',
   'wit', 'assert', 'old',
-  'true', 'false', 'indet',
+  'true', 'false', 'indet', 'nan',
 ];
 
 // every built-in type spelling, which lexes as a TypeName in src/lexer/keywords.hpp
@@ -144,7 +144,7 @@ const FAMILIES = [
 
 // what an expression can start with, cheri's null denotations, each tagged with what a family might leave out, where a name can come after the token that tells the scanner an expression starts there, so it can report if (
 const atoms = ($) => [
-  ['literal', $.integer], ['literal', $.float], ['literal', $.string], ['literal', $.character], ['literal', $.boolean],
+  ['literal', $.integer], ['literal', $.float], ['literal', $.string], ['literal', $.character], ['literal', $.boolean], ['literal', $.nan],
   ['name', seq(optional($._expressionStart), $.identifier)], ['name', $.intrinsic], ['name', $.wildcard], ['name', $.methodExpression],
   ['paren', $.parenthesizedExpression], ['paren', $.annotationExpression], ['paren', $.foldExpression],
   ['plainClosure', alias($._plainClosure, $.closure)],
@@ -582,6 +582,9 @@ module.exports = grammar({
     // the bool literals, and tool's third value
     boolean: (_) => choice('true', 'false', 'indet'),
 
+    // the float that isn't a number, which only a NaN-carrying float holds
+    nan: (_) => 'nan',
+
     // names, where _ alone is a wildcard and not a name
     identifier: (_) => /[A-Za-z_][A-Za-z0-9_]*/,
 
@@ -705,7 +708,7 @@ module.exports = grammar({
     ),
 
     // pattern -> { body }
-    matchArm: ($) => seq(field('pattern', $._pattern), '->', field('body', $.block)),
+    matchArm: ($) => seq(field('pattern', choice($._pattern, $.typedPattern)), '->', field('body', $.block)),
 
     // an arm of a subjectless match, (condition) -> { body } or _ -> { body }
     _guardArm: ($) => seq(field('pattern', choice($.guardPattern, $.wildcard)), '->', field('body', $.block)),
@@ -743,6 +746,7 @@ module.exports = grammar({
       $.integer,
       $.float,
       $.boolean,
+      $.nan,
       $.string,
       $.character,
       $.negativeLiteral,
@@ -788,7 +792,7 @@ module.exports = grammar({
     // a pack pattern for tuples, decision tables, and records: [true, _], [x <- 0, y <- py]
     packPattern: ($) => bracketedList(choice($._pattern, $.namedPattern, $.typedPattern)),
 
-    // a destructured name with its own type, q :: mut, r :: i8
+    // a destructured name or an arm's with its own type, q :: mut, r :: i8, n :: peek mut
     typedPattern: ($) => seq(field('name', $.identifier), '::', field('type', $._type)),
 
     // a pack pattern element a name and <- in front of it name
@@ -796,11 +800,11 @@ module.exports = grammar({
 
     // a range pattern, written like a range: [0, ..., 100], [..., <0], [>100, ...]
     rangePattern: ($) => rangeBody($),
-
+    // a set-builder, a lone binder, which can say its type, and the filters it has to pass: [x : x % 2 = 0], [x :: i8 : x > 0]
     // a set-builder, a lone binder and the filters it has to pass: [x : x % 2 = 0]
     setBuilderPattern: ($) => seq(
       '[',
-      field('binder', $._patternName),
+      field('binder', choice($._patternName, $.typedPattern)),
       ':',
       field('predicate', $._stopLevel11),
       repeat(seq('&&', field('predicate', $._stopLevel11))),

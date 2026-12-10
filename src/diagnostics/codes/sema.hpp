@@ -110,11 +110,11 @@ inline constexpr Code destructuring{"N010", "3.2"};
 inline constexpr Code loopHeaderValue{"N011", "3.8"};
 // a variant pattern, which sums bring
 inline constexpr Code variantPatterns{"N012", "3.6"};
-// a pack pattern, which decision tables use
+// retired once pack patterns were built, and kept so the code is never given out again
 inline constexpr Code packPatterns{"N013", "3.6"};
-// a range pattern
+// retired once range patterns were built, and kept so the code is never given out again
 inline constexpr Code rangePatterns{"N014", "3.6"};
-// a set-builder pattern
+// retired once set-builder patterns were built, and kept so the code is never given out again
 inline constexpr Code setBuilderPatterns{"N015", "3.6"};
 // a for-each loop
 inline constexpr Code forEachLoops{"N016", "3.8"};
@@ -290,6 +290,10 @@ inline constexpr Code destructureShape{"S104", "3.2"};
 inline constexpr Code bindingPattern{"S105", "3.2"};
 // a destructured name says its own type, in the pattern
 inline constexpr Code destructureType{"S106", "3.2"};
+// nan where a NaN-free float is wanted, which can never hold it
+inline constexpr Code nanFree{"S107", "5.6"};
+// a mutable copy an arm binds of what owns memory, which would share it with the subject
+inline constexpr Code matchCopyOwns{"S108", "3.6"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
 // retired once tuples were built, and kept so the code is never given out again

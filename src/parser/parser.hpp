@@ -668,19 +668,21 @@ class Parser {
                 return std::make_unique<PackPattern>(std::move(elems), span);
             }
             case ExprKind::Range: {
-                std::vector<RangePatternElem> elems;
-                for (auto& el : static_cast<RangeExpr&>(*e).elems) elems.push_back({std::move(el.value), el.marker});
-                return std::make_unique<RangePattern>(std::move(elems), span);
+                std::unique_ptr<RangeExpr> range(static_cast<RangeExpr*>(e.release()));
+                return std::make_unique<RangePattern>(std::move(range), span);
             }
-            // a set-builder, with a lone binder head and only filter clauses
+            // a set-builder, with a lone name as its head, which can say its type, and only filter clauses
             case ExprKind::Compr: {
                 auto& compr = static_cast<ComprExpr&>(*e);
                 bool filters = std::all_of(compr.clauses.begin(), compr.clauses.end(), [](const ComprClause& cl) { return cl.pattern == nullptr; });
-                if (compr.head->kind != ExprKind::Identifier || !filters) break;
-                auto& identifier = static_cast<IdentifierExpr&>(*compr.head);
+                Expr& head = *compr.head;
+                bool isName = head.kind == ExprKind::Identifier || (head.kind == ExprKind::Ann && static_cast<AnnExpr&>(head).expr->kind == ExprKind::Identifier);
+                if (!isName || !filters) break;
+                std::unique_ptr<Pattern> named = toPattern(std::move(compr.head));
+                std::unique_ptr<BinderPattern> binder(static_cast<BinderPattern*>(named.release()));
                 std::vector<std::unique_ptr<Expr>> predicates;
                 for (auto& cl : compr.clauses) predicates.push_back(std::move(cl.expr));
-                return std::make_unique<SetBuilderPattern>(Token(TokenKind::Identifier, identifier.name, identifier.span.start), std::move(predicates), span);
+                return std::make_unique<SetBuilderPattern>(std::move(binder), std::move(predicates), span);
             }
             case ExprKind::Error:
                 return std::make_unique<ErrorPattern>(span);
@@ -829,7 +831,7 @@ class Parser {
                 expect(codes::matchArm, TokenKind::RParen, "')' after the guard in '(condition) -> { body }'");
                 pattern = std::make_unique<GuardPattern>(std::move(cond), Span{armStart, prevEnd()});
             } else {
-                pattern = parsePattern();
+                pattern = parsePattern(true);
                 if (subject == nullptr && pattern->kind != PatternKind::Wildcard && pattern->kind != PatternKind::Error) {
                     engine.printError(codes::subjectlessArm, "cherimoya requires a subjectless match's arms to be '(condition)' or '_', please write '(condition) -> { body }'", pattern->span);
                 }
@@ -1411,8 +1413,16 @@ public:
     }
 
     // parses a pattern, written like an expression and then reinterpreted, where a top-level <- ends it
-    std::unique_ptr<Pattern> parsePattern() {
-        return toPattern(withArrowStops(true, [&] { return parseExpr(0); }));
+    std::unique_ptr<Pattern> parsePattern(bool isArm = false) {
+        auto pattern = toPattern(withArrowStops(true, [&] { return parseExpr(0); }));
+        // a name an arm binds says its own type after it, like a pack's names do, where a let's type comes after its whole pattern instead
+        if (isArm && pattern->kind == PatternKind::Binder && peek().kind == TokenKind::ColonColon) {
+            advance();
+            auto& binder = static_cast<BinderPattern&>(*pattern);
+            binder.type = parseType();
+            binder.span = Span{binder.span.start, prevEnd()};
+        }
+        return pattern;
     }
 
     // parses statements up to end or the end of the file, where a stray closing bracket, which recovery leaves in place, is skipped once it's been reported
@@ -1528,6 +1538,12 @@ public:
             case TokenKind::KwFalse:
                 left = std::make_unique<BoolLiteralExpr>(false, tokSpan(tok));
                 break;
+            case TokenKind::KwNan: {
+                auto nan = std::make_unique<FloatLiteralExpr>(tok.text, tokSpan(tok));
+                nan->isNan = true;
+                left = std::move(nan);
+                break;
+            }
             case TokenKind::KwIndet: {
                 auto indet = std::make_unique<BoolLiteralExpr>(false, tokSpan(tok));
                 indet->isIndet = true;

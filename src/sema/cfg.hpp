@@ -258,6 +258,30 @@ class Ownership {
         for (auto& [path, isMove] : harms->second) add(harm({path}, isMove, call.span));
     }
 
+    // the expressions an arm's pattern runs to test the subject: a guard, a range's ends, and a set-builder's predicates, in each part of a pack
+    void tested(Pattern& pattern) {
+        switch (pattern.kind) {
+            case PatternKind::Guard:
+                expr(*static_cast<GuardPattern&>(pattern).cond);
+                return;
+            case PatternKind::Range:
+                expr(*static_cast<RangePattern&>(pattern).range);
+                return;
+            // a set-builder's name starts viewing the subject before its predicates read it
+            case PatternKind::SetBuilder: {
+                auto& builder = static_cast<SetBuilderPattern&>(pattern);
+                bind(*builder.binder);
+                for (auto& predicate : builder.predicates) expr(*predicate);
+                return;
+            }
+            case PatternKind::Pack:
+                for (auto& elem : static_cast<PackPattern&>(pattern).elems) tested(*elem.pattern);
+                return;
+            default:
+                return;
+        }
+    }
+
     // the names a pattern binds start viewing what they view, and the ones that own something join the scope that frees them, where a pack binds each of its elements' names in order
     void bind(Pattern& pattern) {
         if (pattern.kind == PatternKind::Pack) {
@@ -378,11 +402,13 @@ class Ownership {
         for (auto& arm : m.arms) {
             size_t armBlock = newBlock();
             size_t next = newBlock();
-            if (arm.pattern->kind == PatternKind::Guard) expr(*static_cast<GuardPattern&>(*arm.pattern).cond);
+            tested(*arm.pattern);
             bool isCatchAll = arm.pattern->kind == PatternKind::Wildcard || arm.pattern->kind == PatternKind::Binder;
             link(current, armBlock, nullptr, arm.span);
             if (!isCatchAll) link(current, next, nullptr, arm.span);
             current = armBlock;
+            // a name that views part of the subject starts viewing it as the arm starts
+            bind(*arm.pattern);
             exits.push_back({TargetKind::Arm, std::nullopt, after, scopes.size(), nullptr, 0});
             body(arm.body->stmts, after, Span{arm.body->span.end - 1, arm.body->span.end});
             exits.pop_back();

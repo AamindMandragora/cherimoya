@@ -188,9 +188,11 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S104](S104.md) | A destructuring has a name for every value |
 | [S105](S105.md) | A binding's pattern matches every value |
 | [S106](S106.md) | A destructured name says its own type |
+| [S107](S107.md) | `nan` is a NaN-carrying float |
+| [S108](S108.md) | A mutable copy in an arm owns nothing |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
-| [W003](W003.md) | An arm after ones that match every value never runs |
+| [W003](W003.md) | An arm the arms before it cover never runs |
 | [W004](W004.md) | A .toya file with no test runs nothing |
 | [N001](N001.md) | Types that aren't built in aren't supported yet |
 | [N002](N002.md) | Allocators aren't supported yet |
@@ -204,9 +206,9 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N010](N010.md) | Destructuring isn't supported yet (retired) |
 | [N011](N011.md) | A value out of a loop with a header isn't supported yet |
 | [N012](N012.md) | Variant patterns aren't supported yet |
-| [N013](N013.md) | Pack patterns aren't supported yet |
-| [N014](N014.md) | Range patterns aren't supported yet |
-| [N015](N015.md) | Set-builder patterns aren't supported yet |
+| [N013](N013.md) | Pack patterns aren't supported yet (retired) |
+| [N014](N014.md) | Range patterns aren't supported yet (retired) |
+| [N015](N015.md) | Set-builder patterns aren't supported yet (retired) |
 | [N016](N016.md) | For-each loops aren't supported yet (retired) |
 | [N017](N017.md) | Extra operators aren't supported yet |
 | [N018](N018.md) | Protocol assertions aren't supported yet |

@@ -88,7 +88,7 @@ public:
     // the significand's bits including the implicit leading one, and the largest finite value, which literals are checked against
     unsigned precision;
     long double max;
-    // the name the type is written with, where f64 prints as float, its alias
+    // the name the type is written with, like f64 or f32n
     std::string name;
     FloatSemaType(FloatFormat f, bool nf, unsigned p, long double m, std::string n) : SemaType(SemaTypeKind::Float), format(f), isNanFree(nf), precision(p), max(m), name(std::move(n)) {}
     std::string toString() const override {

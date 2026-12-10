@@ -10,7 +10,7 @@ Each commit has a design doc, `commit_N.M.md`, where `N` is the concept it chang
 4. **Tests**.
 5. **Current Limitations**.
 
-The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: patterns (5.3), records, sums and protocols (6.1, 6.2), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
+The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: records, sums and protocols (6.1, 6.2), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
 
 ## The Pipeline
 
@@ -91,7 +91,7 @@ The pipeline itself, from tokens to the first executable.
 
 - [5.1](commit_5.1.md) Ranges, For-Each Loops and Slices
 - [5.2](commit_5.2.md) Tuples, Destructuring and Several Outputs
-- 5.3 Range, pack and set-builder patterns, and intervals
+- [5.3](commit_5.3.md) Range, Pack and Set-Builder Patterns, and Intervals
 - Planned: comprehensions, folds and loops whose headers yield values; dictionaries
 
 ### 6. Types

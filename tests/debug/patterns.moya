@@ -1,0 +1,21 @@
+# gdb: break patterns.moya:16
+# gdb: run
+# gdb: print n
+# gdb: print c
+# gdb: print x
+# expect: $1 = 3
+# expect: $2 = 120 'x'
+# expect: $3 = 4
+# checks that the names an arm binds, in a pack and a set-builder, are variables gdb shows
+
+let () -> start -> (code :: i64) {
+    let t <- [true, [3, 'x']];
+    let total <- match (t) {
+        [true, [n, c]] -> {
+            let x <- match (n + 1) { [y : y % 2 = 0] -> { y -| } _ -> { 0 -| } };
+            n + x -|
+        }
+        _ -> { 0 -| }
+    };
+    total - 7 -|
+}

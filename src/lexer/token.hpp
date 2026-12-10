@@ -24,8 +24,8 @@ enum class TokenKind {
     KwTake, KwSwap, KwReplace,
     // verification keywords
     KwWit, KwAssert, KwOld,
-    // the bool literals, and tool's third value
-    KwTrue, KwFalse, KwIndet,
+    // the bool literals, tool's third value, and the NaN a NaN-carrying float can hold
+    KwTrue, KwFalse, KwIndet, KwNan,
     // flow: <- -> -|
     LArrow, RArrow, Yield,
     // pipes: |> <|

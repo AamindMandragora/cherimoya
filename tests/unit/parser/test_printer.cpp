@@ -420,10 +420,10 @@ public:
                 return s + "]";
             }
             case PatternKind::Range:
-                return "[" + rangeElems(static_cast<const RangePattern&>(p).elems, depth) + "]";
+                return "[" + rangeElems(static_cast<const RangePattern&>(p).range->elems, depth) + "]";
             case PatternKind::SetBuilder: {
                 auto& sb = static_cast<const SetBuilderPattern&>(p);
-                std::string s = "[" + std::string(sb.binder.text) + " : ";
+                std::string s = "[" + pattern(*sb.binder, depth) + " : ";
                 for (size_t i = 0; i < sb.predicates.size(); i++) s += (i ? " && " : "") + clause(*sb.predicates[i], depth, true);
                 return s + "]";
             }

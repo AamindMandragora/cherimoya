@@ -1554,6 +1554,12 @@ class Codegen {
 
     // emits a float literal as a constant in its type's encoding, rounding to nearest even, where a hex, octal, or binary literal is first turned into a hex float with an exponent, which APFloat reads exactly: 0o7.4 is 0x3cp-3
     llvm::Value* emitFloatLiteral(FloatLiteralExpr& literal) {
+        // nan is a quiet NaN, which is 0x7F in either FP8 encoding
+        if (literal.isNan) {
+            FloatSemaType& type = *asFloat(literal.type);
+            if (isFp8(type)) return irbuilder.getInt8(0x7F);
+            return llvm::ConstantFP::getNaN(lower(literal.type));
+        }
         auto [radix, digits] = literalDigits(literal.literal);
         std::string text = digits;
         if (radix != 10) {
@@ -2243,10 +2249,103 @@ class Codegen {
         }
     }
 
+    // tests a value against a pattern, branching to fail when it doesn't match and going on in a new block when it does: a literal compares, nan asks whether it's a NaN, a guard and a set-builder's predicates are their own conditions, a range has the value or not, and a pack tests its length on the heap and then each part
+    void testPattern(Pattern& pattern, llvm::Value* value, llvm::Value* address, SemaType* type, TokenKind equality, llvm::BasicBlock* fail) {
+        llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
+        auto check = [&](llvm::Value* cond) {
+            llvm::BasicBlock* pass = llvm::BasicBlock::Create(context, "match.pass", f);
+            irbuilder.CreateCondBr(cond, pass, fail);
+            irbuilder.SetInsertPoint(pass);
+        };
+        switch (pattern.kind) {
+            case PatternKind::Literal: {
+                Expr& literal = *static_cast<LiteralPattern&>(pattern).literal;
+                if (literal.kind == ExprKind::FloatLiteral && static_cast<FloatLiteralExpr&>(literal).isNan) {
+                    FloatSemaType& floating = *asFloat(type);
+                    llvm::Value* wide = isFp8(floating) ? widen(value, floating) : value;
+                    check(irbuilder.CreateFCmpUNO(wide, wide));
+                    return;
+                }
+                check(compareAny(equality, value, type, emitExpr(literal), literal.type));
+                return;
+            }
+            case PatternKind::Guard:
+                check(withTemporaries([&] { return emitExpr(*static_cast<GuardPattern&>(pattern).cond); }));
+                return;
+            case PatternKind::Range: {
+                auto& range = *static_cast<RangePattern&>(pattern).range;
+                check(rangeHas(emitExpr(range), *asRange(range.type), value));
+                return;
+            }
+            // the set-builder's name holds the value, or its address when it's a view, before its predicates read it
+            case PatternKind::SetBuilder: {
+                auto& builder = static_cast<SetBuilderPattern&>(pattern);
+                bindArm(*builder.binder, value, address, type);
+                for (auto& predicate : builder.predicates) check(withTemporaries([&] { return emitExpr(*predicate); }));
+                return;
+            }
+            case PatternKind::Pack: {
+                auto& elems = static_cast<PackPattern&>(pattern).elems;
+                if (HandleSemaType* heap = asHeapArray(type)) {
+                    check(irbuilder.CreateICmpEQ(irbuilder.CreateExtractValue(value, {1}), irbuilder.getInt64(elems.size())));
+                    llvm::Value* data = irbuilder.CreateExtractValue(value, {0});
+                    llvm::Type* element = lower(heap->element);
+                    for (size_t i = 0; i < elems.size(); i++) {
+                        llvm::Value* partAddress = irbuilder.CreateGEP(element, data, irbuilder.getInt64(i));
+                        testPattern(*elems[i].pattern, irbuilder.CreateLoad(element, partAddress), partAddress, heap->element, equality, fail);
+                    }
+                    return;
+                }
+                TupleSemaType* tuple = asTuple(type);
+                for (size_t i = 0; i < elems.size(); i++) {
+                    SemaType* part = tuple ? tuple->elements[i] : asArray(type)->element;
+                    llvm::Value* partAddress = nullptr;
+                    if (address && tuple) partAddress = irbuilder.CreateStructGEP(lower(type), address, static_cast<unsigned>(i));
+                    if (address && !tuple) partAddress = irbuilder.CreateGEP(lower(type), address, {irbuilder.getInt64(0), irbuilder.getInt64(i)});
+                    testPattern(*elems[i].pattern, irbuilder.CreateExtractValue(value, {static_cast<unsigned>(i)}), partAddress, part, equality, fail);
+                }
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
+    // binds the names an arm's pattern binds: a name holds its part's value, or its part's address when it's a view, where an array on the heap's parts are where its handle points
+    void bindArm(Pattern& pattern, llvm::Value* value, llvm::Value* address, SemaType* type) {
+        if (pattern.kind == PatternKind::Binder) {
+            Symbol* symbol = static_cast<BinderPattern&>(pattern).decl;
+            if (symbol) irbuilder.CreateStore(symbol->isView ? address : value, makeSlot(symbol));
+            return;
+        }
+        if (pattern.kind != PatternKind::Pack) return;
+        auto& elems = static_cast<PackPattern&>(pattern).elems;
+        HandleSemaType* heap = asHeapArray(type);
+        TupleSemaType* tuple = asTuple(type);
+        for (size_t i = 0; i < elems.size(); i++) {
+            unsigned at = static_cast<unsigned>(i);
+            SemaType* partType = heap ? heap->element : tuple ? tuple->elements[i] : asArray(type)->element;
+            llvm::Value* partAddress = nullptr;
+            llvm::Value* part = nullptr;
+            if (heap) {
+                partAddress = irbuilder.CreateGEP(lower(heap->element), irbuilder.CreateExtractValue(value, {0}), irbuilder.getInt64(i));
+                part = irbuilder.CreateLoad(lower(heap->element), partAddress);
+            } else {
+                part = irbuilder.CreateExtractValue(value, {at});
+                if (address && tuple) partAddress = irbuilder.CreateStructGEP(lower(type), address, at);
+                if (address && !tuple) partAddress = irbuilder.CreateGEP(lower(type), address, {irbuilder.getInt64(0), irbuilder.getInt64(i)});
+            }
+            bindArm(*elems[i].pattern, part, partAddress, partType);
+        }
+    }
+
     // emits a match as a chain of tests where each arm checks its pattern and either runs its body or falls to the next arm's test, and every arm shares the match's end and result so a bare yield and -| match land in the same spot
     llvm::Value* emitMatch(MatchExpr& match) {
         llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
-        llvm::Value* subject = match.subject ? emitExpr(*match.subject) : nullptr;
+        // a subject whose arms view its parts is found where it is, so they can hold their addresses
+        bool isViewed = match.subject && std::any_of(match.arms.begin(), match.arms.end(), [&](const MatchArm& arm) { return bindsView(*arm.pattern); });
+        llvm::Value* address = isViewed ? placeAddress(*match.subject) : nullptr;
+        llvm::Value* subject = isViewed ? irbuilder.CreateLoad(lower(match.subject->type), address) : match.subject ? emitExpr(*match.subject) : nullptr;
         // a literal pattern compares deeply by default, so floats compare by value, or shallowly with match (=, x), so floats compare bit for bit
         TokenKind equality = match.equality && match.equality->kind == TokenKind::Eq ? TokenKind::Eq : TokenKind::EqEq;
         llvm::BasicBlock* end = llvm::BasicBlock::Create(context, "match.end", f);
@@ -2255,30 +2354,13 @@ class Codegen {
         for (auto& arm : match.arms) {
             llvm::BasicBlock* body = llvm::BasicBlock::Create(context, "match.arm", f);
             llvm::BasicBlock* next = llvm::BasicBlock::Create(context, "match.next", f);
-            // the test: catch-alls always run their body, literals compare, and guards are their own condition
-            switch (arm.pattern->kind) {
-                case PatternKind::Wildcard:
-                case PatternKind::Binder:
-                    irbuilder.CreateBr(body);
-                    break;
-                case PatternKind::Literal: {
-                    Expr& literal = *static_cast<LiteralPattern&>(*arm.pattern).literal;
-                    llvm::Value* matched = compareAny(equality, subject, match.subject->type, emitExpr(literal), literal.type);
-                    irbuilder.CreateCondBr(matched, body, next);
-                    break;
-                }
-                case PatternKind::Guard: {
-                    llvm::Value* cond = withTemporaries([&] { return emitExpr(*static_cast<GuardPattern&>(*arm.pattern).cond); });
-                    irbuilder.CreateCondBr(cond, body, next);
-                    break;
-                }
-                default:
-                    llvm_unreachable("sema rejected every other pattern");
-            }
-            // the body: a binder holds the subject's value, then the statements run as their own scope
+            // the test, which goes on to the next arm's the moment any part of the pattern fails
+            testPattern(*arm.pattern, subject, address, match.subject ? match.subject->type : nullptr, equality, next);
+            irbuilder.CreateBr(body);
+            // the body: the names the pattern binds hold what they matched, then the statements run as their own scope
             irbuilder.SetInsertPoint(body);
             if (debug) debug->enterScope(arm.body->span);
-            if (arm.pattern->kind == PatternKind::Binder) irbuilder.CreateStore(subject, makeSlot(static_cast<BinderPattern&>(*arm.pattern).decl));
+            if (match.subject) bindArm(*arm.pattern, subject, address, match.subject->type);
             exits.push_back(Exit{TargetKind::Arm, std::nullopt, end, result, temporaries.size(), nullptr, nullptr});
             emitStmts(arm.body->stmts);
             if (!irbuilder.GetInsertBlock()->getTerminator()) dropAll(sema.dropsAt(&arm.body->stmts));
@@ -2408,6 +2490,7 @@ class Codegen {
             auto& elems = static_cast<const PackPattern&>(pattern).elems;
             return std::any_of(elems.begin(), elems.end(), [&](const PackPatternElem& elem) { return bindsView(*elem.pattern); });
         }
+        if (pattern.kind == PatternKind::SetBuilder) return bindsView(*static_cast<const SetBuilderPattern&>(pattern).binder);
         if (pattern.kind != PatternKind::Binder) return false;
         Symbol* symbol = static_cast<const BinderPattern&>(pattern).decl;
         return symbol && symbol->isView;
