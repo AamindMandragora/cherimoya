@@ -137,6 +137,7 @@ The pipeline itself, from tokens to the first executable.
 - [12.12](commit_12.12.md) The Spec, the Reference and the Book
 - [12.13](commit_12.13.md) Error Codes
 - 12.14 Agent tooling: `--diagnostics=json` and SARIF, test results as JSON, and `cheri guide` by topic or reference section
+- [12.15](commit_12.15.md) File Icons
 - Planned: `cheri fmt`, `cheri doc`, `cheri bench`, a REPL with a JIT, custard (the package manager), hot reload
 
 ### 13. Proofs

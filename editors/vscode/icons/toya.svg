@@ -19,11 +19,9 @@
       </g>
     </mask>
   </defs>
-  <g fill="#69ad52">
+  <g fill="#d99a2b">
     <path d="M14.5 8.5C14.1 5.7 14.6 3.5 16 1.5l2.1 1.2c-1.1 1.8-1.4 3.4-.9 5.9Z" />
     <path d="M16.6 4.3C21.5 2.7 25.6 5.4 28 9.1c-4.4-.6-8.7-1.2-11.4-4.8Z" />
     <path d="M15.5 7.6C8.4 7.1 4.2 11.2 4.8 16.8c.6 5.5 5.4 10.7 11.2 13.2 5.8-2.5 10.6-7.7 11.2-13.2.6-5.6-3.6-9.7-10.7-9.2Z" mask="url(#skin)" />
   </g>
-  <circle cx="24.5" cy="24.5" r="7" fill="#2f6f3e" />
-  <path d="M21.2 24.6l2.3 2.3 4.4-4.6" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

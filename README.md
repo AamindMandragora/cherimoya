@@ -175,7 +175,7 @@ add-auto-load-safe-path ~/projects
 
 ## Editor Support
 
-`editors/vscode/` is a VS Code extension that runs `cheri lsp` for every `.moya` and `.toya` file, gives them a cherimoya icon, with a check on a `.toya`, and puts a Run test lens above every test. To build and install it:
+`editors/vscode/` is a VS Code extension that runs `cheri lsp` for every `.moya` and `.toya` file, gives them a cherimoya icon, green for a `.moya`, amber for a `.toya`, and purple for a `.poya`, and puts a Run test lens above every test. To build and install it:
 
 ```
 cd editors/vscode
@@ -204,7 +204,7 @@ Then set `cherimoya.compilerPath` to your `build/cheri`, unless `cheri` is on yo
 }
 ```
 
-where the `lsp` part is only needed when `cheri` isn't on your path, and needs its arguments, since Zed starts a binary its settings name with exactly the arguments they give.
+where the `lsp` part is only needed when `cheri` isn't on your path, and needs its arguments, since Zed starts a binary its settings name with exactly the arguments they give. The extension also has an icon theme, Cherimoya, with the same icons as VS Code, chosen with `icon theme: toggle`.
 
 Any other editor that speaks the Language Server Protocol can start `cheri lsp` the same way.
 

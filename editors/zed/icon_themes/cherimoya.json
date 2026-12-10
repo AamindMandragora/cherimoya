@@ -1,0 +1,47 @@
+{
+  "$schema": "https://zed.dev/schema/icon_themes/v0.3.0.json",
+  "name": "Cherimoya",
+  "author": "AamindMandragora",
+  "themes": [
+    {
+      "name": "Cherimoya",
+      "appearance": "dark",
+      "file_suffixes": {
+        "moya": "moya",
+        "toya": "toya",
+        "poya": "poya"
+      },
+      "file_icons": {
+        "moya": {
+          "path": "./icons/moya.svg"
+        },
+        "toya": {
+          "path": "./icons/toya.svg"
+        },
+        "poya": {
+          "path": "./icons/poya.svg"
+        }
+      }
+    },
+    {
+      "name": "Cherimoya Light",
+      "appearance": "light",
+      "file_suffixes": {
+        "moya": "moya",
+        "toya": "toya",
+        "poya": "poya"
+      },
+      "file_icons": {
+        "moya": {
+          "path": "./icons/moya.svg"
+        },
+        "toya": {
+          "path": "./icons/toya.svg"
+        },
+        "poya": {
+          "path": "./icons/poya.svg"
+        }
+      }
+    }
+  ]
+}

@@ -45,6 +45,20 @@
                     "light": "./icons/toya.svg",
                     "dark": "./icons/toya.svg"
                 }
+            },
+            {
+                "id": "cherimoya-proofs",
+                "aliases": [
+                    "Cherimoya Proofs"
+                ],
+                "extensions": [
+                    ".poya"
+                ],
+                "configuration": "./language-configuration.json",
+                "icon": {
+                    "light": "./icons/poya.svg",
+                    "dark": "./icons/poya.svg"
+                }
             }
         ],
         "taskDefinitions": [
