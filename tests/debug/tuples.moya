@@ -1,0 +1,24 @@
+# dwarf: DW_AT_name	("[i64, f64, bool]")
+# gdb: break tuples.moya:23
+# gdb: run
+# gdb: print t
+# gdb: print nested
+# gdb: print q
+# gdb: print r
+# gdb: print hello
+# expect: $1 = {7, 2.5, true}
+# expect: $2 = {{1, 97 'a'}, 3}
+# expect: $3 = 3
+# expect: $4 = 2
+# expect: $5 = {"hi", 255}
+# checks how gdb shows a tuple: its elements in order, padded the way the program lays them out, where a destructured name is a variable of its own
+
+let (a :: i64, b :: i64) -> divmod -> (q :: i64, r :: i64) { [a / b, a % b] -| }
+
+let () -> start -> (code :: i64) {
+    let t <- [7, 2.5, true];
+    let nested <- [[(1 :: i8), 'a'], 3];
+    let [q, r] <- divmod(17, 5);
+    let hello <- ["hi", (255 :: i8u)];
+    0 -|
+}

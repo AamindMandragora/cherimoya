@@ -47,7 +47,15 @@ class DebugInfo {
         return {static_cast<unsigned>(line + 1), static_cast<unsigned>(offset - lineStarts[line] + 1)};
     }
 
-    // a value's debug type: integers by their sign, fixed arrays as their elements, a range as its fields, handles as pointers, an array on the heap as its address and length, bool and characters as themselves, a fool as fixed-point with a scale of 1/255, so gdb prints 179 as 0.702, the floats a debugger decodes as floats, and FP8, bfloat16, and f128, which gdb would decode wrong, as their raw bits, which the embedded printers decode, where void and never have none
+    // how a debug type is aligned in bits: what it says, or for an array, its elements', and otherwise its size, the way x86-64 aligns a scalar
+    uint64_t alignOf(llvm::DIType* type) {
+        if (type->getAlignInBits()) return type->getAlignInBits();
+        auto* composite = llvm::dyn_cast<llvm::DICompositeType>(type);
+        if (composite && composite->getTag() == llvm::dwarf::DW_TAG_array_type) return alignOf(composite->getBaseType());
+        return std::max<uint64_t>(8, type->getSizeInBits());
+    }
+
+    // a value's debug type: integers by their sign, fixed arrays as their elements, a tuple as its elements, a range as its fields, handles as pointers, an array on the heap as its address and length, bool and characters as themselves, a fool as fixed-point with a scale of 1/255, so gdb prints 179 as 0.702, the floats a debugger decodes as floats, and FP8, bfloat16, and f128, which gdb would decode wrong, as their raw bits, which the embedded printers decode, where void and never have none
     llvm::DIType* typeOf(SemaType* type) {
         auto found = types.find(type);
         if (found != types.end()) return found->second;
@@ -67,6 +75,21 @@ class DebugInfo {
             llvm::DIType* element = typeOf(array->element);
             auto subscripts = builder.getOrCreateArray({builder.getOrCreateSubrange(0, static_cast<int64_t>(array->size))});
             made = builder.createArrayType(array->size * element->getSizeInBits(), 0, element, subscripts);
+        } else if (auto tuple = asTuple(type)) {
+            // a tuple is a structure of its elements, each at the next offset its alignment allows, which the embedded printers show the way it's written
+            std::vector<llvm::Metadata*> members;
+            uint64_t offset = 0;
+            uint64_t widest = 8;
+            for (size_t i = 0; i < tuple->elements.size(); i++) {
+                llvm::DIType* element = typeOf(tuple->elements[i]);
+                uint64_t align = alignOf(element);
+                widest = std::max(widest, align);
+                offset = (offset + align - 1) / align * align;
+                members.push_back(builder.createMemberType(file, std::to_string(i), file, 0, element->getSizeInBits(), static_cast<uint32_t>(align), offset, llvm::DINode::FlagZero, element));
+                offset += element->getSizeInBits();
+            }
+            uint64_t size = (offset + widest - 1) / widest * widest;
+            made = builder.createStructType(file, name, file, 0, size, static_cast<uint32_t>(widest), llvm::DINode::FlagZero, nullptr, builder.getOrCreateArray(members));
         } else if (auto view = asView(type)) {
             // a view in a signature is the address of what it views
             made = builder.createReferenceType(llvm::dwarf::DW_TAG_reference_type, typeOf(view->viewed), 64);

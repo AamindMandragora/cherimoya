@@ -94,17 +94,17 @@ inline constexpr Code allocators{"N002", "4.9"};
 inline constexpr Code witMode{"N003", "3.2"};
 // a mode on anything but an input, a binding, or an output
 inline constexpr Code modePosition{"N004", "4.1"};
-// a tuple type
+// retired once tuple types were built, and kept so the code is never given out again
 inline constexpr Code tupleTypes{"N005", "2.10"};
 // a record type
 inline constexpr Code recordTypes{"N006", "2.10"};
-// a function with more than one output
+// a view among a function's several outputs, which a tuple can't hold yet
 inline constexpr Code multipleOutputs{"N007", "6.1"};
 // a function named by an operator, which overloads it
 inline constexpr Code operatorOverloading{"N008", "5.3"};
 // a function with generic parameters
 inline constexpr Code genericFunctions{"N009", "5.4"};
-// a binding whose pattern takes a value apart
+// retired once destructuring was built, and kept so the code is never given out again
 inline constexpr Code destructuring{"N010", "3.2"};
 // a value yielded out of a loop with a header, which will make the loop a Maybe
 inline constexpr Code loopHeaderValue{"N011", "3.8"};
@@ -282,9 +282,17 @@ inline constexpr Code negativeIndex{"S100", "2.9"};
 inline constexpr Code sliceMoved{"S101", "2.9"};
 // a type named the way another language names it, like int, u8, double, or string, or a name cherimoya used to have, like boolf
 inline constexpr Code typeHabit{"S102", "5.5"};
+// a tuple's elements have different types, so which one an index reads has to be known when the program compiles
+inline constexpr Code tupleIndex{"S103", "2.10"};
+// a destructuring pattern has as many names as what it takes apart has values
+inline constexpr Code destructureShape{"S104", "3.2"};
+// a binding's pattern matches every value, so it's names, _, and packs of them
+inline constexpr Code bindingPattern{"S105", "3.2"};
+// a destructured name says its own type, in the pattern
+inline constexpr Code destructureType{"S106", "3.2"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
-// a pack's elements share one type until tuples come
+// retired once tuples were built, and kept so the code is never given out again
 inline constexpr Code packTuple{"N035", "2.10"};
 // a slice that skips elements or counts down
 inline constexpr Code stridedSlice{"N036", "2.9"};

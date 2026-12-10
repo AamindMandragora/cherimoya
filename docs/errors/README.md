@@ -184,6 +184,10 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S100](S100.md) | The last element is xs[xs.len() - 1] |
 | [S101](S101.md) | A slice is never moved |
 | [S102](S102.md) | A type named the way another language names it |
+| [S103](S103.md) | A tuple's index is known when the program compiles |
+| [S104](S104.md) | A destructuring has a name for every value |
+| [S105](S105.md) | A binding's pattern matches every value |
+| [S106](S106.md) | A destructured name says its own type |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm after ones that match every value never runs |
@@ -192,12 +196,12 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N002](N002.md) | Allocators aren't supported yet |
 | [N003](N003.md) | wit values aren't supported yet |
 | [N004](N004.md) | A mode anywhere but on an input, a binding, or an output isn't supported yet |
-| [N005](N005.md) | Tuple types aren't supported yet |
+| [N005](N005.md) | Tuple types aren't supported yet (retired) |
 | [N006](N006.md) | Record types aren't supported yet |
-| [N007](N007.md) | More than one output isn't supported yet |
+| [N007](N007.md) | A view among several outputs isn't supported yet |
 | [N008](N008.md) | Operator overloading isn't supported yet |
 | [N009](N009.md) | Generic functions aren't supported yet |
-| [N010](N010.md) | Destructuring isn't supported yet |
+| [N010](N010.md) | Destructuring isn't supported yet (retired) |
 | [N011](N011.md) | A value out of a loop with a header isn't supported yet |
 | [N012](N012.md) | Variant patterns aren't supported yet |
 | [N013](N013.md) | Pack patterns aren't supported yet |
@@ -222,7 +226,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N032](N032.md) | Closures aren't supported yet |
 | [N033](N033.md) | Moving out of an element or a pointer isn't built yet |
 | [N034](N034.md) | A test with inputs or outputs isn't built yet |
-| [N035](N035.md) | Packs whose elements have different types aren't supported yet |
+| [N035](N035.md) | Packs whose elements have different types aren't supported yet (retired) |
 | [N036](N036.md) | Strided slices aren't supported yet |
 | [N037](N037.md) | Slicing a range isn't supported yet |
 | [N038](N038.md) | Yielding a slice out of a function isn't supported yet |

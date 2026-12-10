@@ -363,6 +363,23 @@ TEST_CASE("LSP: outline", "[lsp]") {
     REQUIRE(outline[1].getAsObject()->getArray("children")->size() == 1);
     CHECK(stringOf((*outline[1].getAsObject()->getArray("children"))[0], "name") == "g");
     CHECK(stringOf(outline[2], "name") == "h");
+    // a destructuring puts each of its names in the outline
+    Document destructured("file:///t.moya", "let [q, [r, _]] <- [1, [true, 2.5]];");
+    auto names = documentSymbols(destructured);
+    REQUIRE(names.size() == 2);
+    CHECK(stringOf(names[0], "name") == "q");
+    CHECK(stringOf(names[1], "name") == "r");
+}
+
+// checks that each name a destructuring binds without a type gets its type as a hint, right after it
+TEST_CASE("LSP: destructured hints", "[lsp]") {
+    std::string text = "let [q, r :: i8, [isOn, _]] <- [1, 2, [true, 'a']];";
+    Document document("file:///t.moya", text);
+    auto hints = inlayHints(document, Span{0, text.size()});
+    std::vector<std::string> labels;
+    for (auto& hint : hints) labels.push_back(stringOf(hint, "label"));
+    CHECK(labels == std::vector<std::string>{":: i64", ":: bool"});
+    CHECK(hints[1].getAsObject()->getObject("position")->getInteger("character") == static_cast<int64_t>(offsetOf(text, "isOn") + 4));
 }
 
 // checks that completion offers only what's visible, with names of the type the position wants first

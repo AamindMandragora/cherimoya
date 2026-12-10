@@ -354,10 +354,12 @@ let variance <- m[2] / m[0] - mean * mean;
 
 ### 2.10 Packs, tuples, and records
 
-- **A pack is `[a, b, c]`.** A homogeneous pack is an `arr[N, T]` and a tuple `[T, T, ...]` at once, with identical layout. A heterogeneous pack like `[1, 2.0]` is a tuple only.
-- **Element types** of a homogeneous pack are picked the way an operator picks its operands': the element type the context expects, else the first element that isn't a literal, else a float literal's type. `let xs :: arr[3, i8] <- [1, 2, 3];` makes three `i8`s, `[1, x]` takes `x`'s type, and `[1, 2.5]` is floats. An empty pack takes its type from where it goes: `([] :: arr[0, i64])`.
-- **Element access** is `t[i]`. For a heterogeneous tuple the index must be comptime, so the element type is known.
-- **Tuple types** are written `[i64, f64]`.
+- **A pack is `[a, b, c]`.** A homogeneous pack is an `arr[N, T]`, and `[T, T, ...]` is the same type spelled as a tuple, so `[i64, i64]` is `arr[2, i64]`. A heterogeneous pack like `[1, true]` is a tuple, `[i64, bool]`, laid out as a struct of its elements in order.
+- **Element types** come from where the pack goes. An array expected there gives every element its type, converting literals, so `let xs :: arr[3, i8] <- [1, 2, 3];` makes three `i8`s and `let ys :: arr[2, f64] <- [1, 2.5];` two floats. A tuple expected there gives each element its own: `let t :: [i8, f32] <- [1, 2];`. With nothing expected, nothing converts: each element has its own type, so `[1, 2.5]` is `[i64, f64]`, `[1, x]` with an `i8` `x` is `[i64, i8]`, and `[1, 2]` is `arr[2, i64]`. An empty pack takes its type from where it goes: `([] :: arr[0, i64])`.
+- **Element access** is `t[i]`. For a tuple the index must be known when the program compiles, a literal or a constant, so the element type is known: `cherimoya requires a tuple's index to be known when the program compiles, please write a number, like 't[0]', since its elements have different types` (S103). An index past the end is S075, as for a fixed array.
+- **Tuple types** are written `[i64, f64]`, and `[]` is the same type as `()`.
+- **Equality:** tuples compare with `=`, `!=`, `==`, and `!==`, element by element. Nothing orders them until `Ord` arrives with protocols.
+- **Ownership:** a tuple owns what its elements own, so one holding an `arr[T]` moves, and is freed element by element.
 - **A named pack** `[x <- 1.0, y <- 2.0]` is an anonymous record, typed structurally, with type `[x :: f64, y :: f64]`. `::` only ever introduces a type, so record values always use `<-`. Fields are accessed with `.x` and by position with `[0]`. Inside a pack, `name <- value` is always a named element, even when the value is a pack which is a construction when `name` is a type.
 - **Record fields** can have defaults, the way inputs do.
 - **A pack containing views** (such as `[peek A, peek B]`) is peek-like (4.7).
@@ -442,6 +444,9 @@ let x :: mut i64 <- 5;                       # mutable binding
 let x :: mut <- 5;                           # qualifier only, type inferred
 let v :: arr[16, mut i64] <- _;               # uninitialized (4.8)
 let [q, r] <- divmod(17, 5);                 # destructuring a pack
+let [q :: mut, r :: i64] <- divmod(17, 5);   # each name says its own type
+let [[a, b], _] <- nested;                   # nested, with a part discarded
+let [xs :: peek, n] <- pair;                 # a view of one part, a copy of the other
 ```
 
 - **Every binding needs an initializer,** and `_` explicitly means uninitialized, which needs an annotation, since there's nothing to infer from, and `mut` (on the elements, for an array), since assigning later is the only way it gets a value. A missing initializer gets a fix that adds `<- _`.
@@ -452,6 +457,12 @@ let [q, r] <- divmod(17, 5);                 # destructuring a pack
 - **Shadowing:** an inner scope may shadow an outer name, with a warning. Redeclaring a name in the same scope is an error, with a note at the first declaration.
 - **`wit` bindings:** `let n0 :: wit <- nodeCount(g);` creates a verifier-only value. It may appear only in `wit`, `assert`, and refinement contexts, never flows into runtime values, and costs nothing at run time.
 - **Top-level bindings** are globals (6.4).
+
+**Destructuring.** A pack pattern takes a tuple or a fixed array apart, binding each of its values to a name.
+- **Shape:** the pattern has a name or `_` for every value, and packs nest: `cherimoya expected 2 names to take apart '[i64, bool]', got 3 instead` (S104). Only names, `_`, and packs of them can be bound, since a binding always binds; a literal in the pattern is S105, which points at `match`.
+- **Types:** each name says its own type, whether it's `mut`, and whether it's a view, in the pattern, `[q :: mut, r :: i8, s :: peek]`. A type after the whole pattern is S106, with a fix that rewrites the pattern, `[g, h] :: mut` into `[g :: mut, h :: mut]` and `[a :: mut, b] :: peek` into `[a :: peek mut, b :: peek]`. The types a pattern says guide a pack written right there, so in `let [r :: i8, b] <- [1, true];` the `1` is an `i8`. Assigning to a name that isn't `mut` is S040, with a fix that adds `:: mut` in the pattern.
+- **Ownership:** the whole moves into its parts, so it can't be used afterwards, and a part bound to `_` is freed right there.
+- **Views:** `xs :: peek` makes a name a view of its part, which follows the peek rules (4.7), and `n :: peek mut` writes through to the part when the whole is `mut`. When any name views its part, the whole stays where it is, so the other names copy theirs, which they can only do for parts that own nothing (N033 otherwise, until `take`).
 
 ### 3.3 Assignment and expression statements
 
@@ -633,7 +644,7 @@ repeat ([i, x]) <- enumerate(xs) { }   # pack pattern binder
 - **For-each versus while:** `(binder) <-` is for-each, and a parenthesized expression without `<-` is a while condition, which must be a `bool`.
 - **Sources:** a range or an array, fixed, on the heap, or a slice, until `Iterable` arrives, evaluated once. Over a range, the binder is each element's value. Over an array, it's a view of each element, and `(x :: mut)` writes through it, which needs `arr[mut T]`. Replacing the looped array in the body is an error, while writing its elements is fine.
 - **Habits:** `for x in xs`, C's `for`, `while`, `break;`, and `continue;` are errors with fixes to `repeat`, `-| repeat`, `-| x`, and `-| ()`.
-- **Pack-pattern binders** destructure each element, and every name a pattern binds is a continue target.
+- **Pack-pattern binders** destructure each element: over a range, each name is its part's value, and over an array, each name views its part of the element, so `([n :: mut, _])` writes through it. Each name says its own type, as in a `let` (3.2).
 - **A bare `-|` in the body** leaves the loop, the same as `-| repeat`.
 - **Counters cost nothing extra:** a counter binder used only as a yield target or in `wit` invariants costs nothing at run time.
 
@@ -818,6 +829,7 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 
 - Assigning to a moved binding makes it hold a value again, and assigning to one that still holds a value frees that value first.
 - A handle made and never bound, like `arr[n, i64]().len()` or the argument in `total(arr[n, i64]())`, is freed at the end of its statement.
+- **Destructuring** moves the whole into its parts, and frees any part bound to `_` (3.2).
 - **Elements:** moving out of an element, `let p <- ps[0];`, is an error, since it would leave a hole the array frees. `take(ps[0])` does it (3.11).
 - **Top-level bindings** can't be moved, since any function can use them at any time: `cherimoya requires 'table' to be owned by a function to move it, please use it in place, since every function can use it`.
 - **Binders** borrow the subject they match, like an input, so moving one is `cherimoya requires 'b' to be owned to move it, please move what it matched instead`.
@@ -1110,7 +1122,7 @@ let [generics] (inputs) -> name -> (outputs) wit {obligations} { body }
 
 - **Inputs** are `(name :: Type {refinement} <- default, ...)`, or `()` for none. Every input has a type.
 - **Outputs** are named, `(name :: Type {refinement}, ...)`, or `()` for void. The names exist for contracts and documentation, and values are produced by yields. One output gives the function that output's type. A function's type is written `(i64, i64) : bool`.
-- **Multiple outputs** are yielded as a pack: `[q, r] -|`.
+- **Multiple outputs** are yielded as a pack, `[q, r] -|`, so the function yields a tuple of their types, `[i64, i64]` (which is `arr[2, i64]`), which a call's caller takes apart: `let [q, r] <- divmod(17, 5);`. A `peek` output among several isn't supported yet (N007).
 - **Qualifiers on output types** decide placement for what flows into them: `(e :: Maybe[unscoped ptr[Expr]])`.
 - **The name slot** holds an identifier or any overloadable operator (5.3).
 - **The optional `wit { }`** holds function-level obligations, and later termination measures.
@@ -1353,7 +1365,7 @@ this side is 'i64'
 | `-g` | every function by its source name, the line of every instruction, every binding and input with its type, and every scope |
 | `-gline-tables-only` | function names and lines, for breakpoints and backtraces |
 
-Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `fool` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[i64] of 3 = {1, 2, 3}`, and show ranges the way they're written, with their real last element, `range[i64] = [0, 2, ..., 8]`.
+Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `fool` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[i64] of 3 = {1, 2, 3}`, show ranges the way they're written, with their real last element, `range[i64] = [0, 2, ..., 8]`, and show a tuple, a struct named like `[i64, f64, bool]`, by its elements, `{7, 2.5, true}`.
 
 ### 14.3 Editors
 

@@ -10,7 +10,7 @@ Each commit has a design doc, `commit_N.M.md`, where `N` is the concept it chang
 4. **Tests**.
 5. **Current Limitations**.
 
-The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: tuples and patterns (5.2, 5.3), records, sums and protocols (6.1, 6.2), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
+The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: patterns (5.3), records, sums and protocols (6.1, 6.2), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
 
 ## The Pipeline
 
@@ -90,13 +90,13 @@ The pipeline itself, from tokens to the first executable.
 ### 5. Collections
 
 - [5.1](commit_5.1.md) Ranges, For-Each Loops and Slices
-- 5.2 Tuples and destructuring
+- [5.2](commit_5.2.md) Tuples, Destructuring and Several Outputs
 - 5.3 Range, pack and set-builder patterns, and intervals
 - Planned: comprehensions, folds and loops whose headers yield values; dictionaries
 
 ### 6. Types
 
-- 6.1 Records, sums (`Maybe[T]`, `Maybe[T, E]`), enums, type definitions, multiple outputs, full exhaustiveness, and `T` and `Some[T]` converting to each other and to `Maybe[T]` where one is expected
+- 6.1 Records, sums (`Maybe[T]`, `Maybe[T, E]`), enums, type definitions, full exhaustiveness, and `T` and `Some[T]` converting to each other and to `Maybe[T]` where one is expected
 - 6.2 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels, and `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 

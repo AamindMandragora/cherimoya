@@ -395,6 +395,13 @@ class Parser {
         } else {
             elem.value = parseNested();
         }
+        // an element can say its type, which in a pattern is how a destructured name says it's mut or what it holds, [q :: mut, r :: i8]
+        if (peek().kind == TokenKind::ColonColon && elem.value) {
+            advance();
+            auto type = parseType();
+            Span annotated{elem.value->span.start, prevEnd()};
+            elem.value = std::make_unique<AnnExpr>(std::move(elem.value), std::move(type), annotated);
+        }
         if (peek().kind == TokenKind::RArrow) {
             engine.printError(codes::mapArrow, "cherimoya uses a pack of pairs for a map instead of '->' as follows: [[key, value], [key, value]]", tokSpan(peek()));
             advance();
@@ -633,6 +640,15 @@ class Parser {
             }
             case ExprKind::Wildcard:
                 return std::make_unique<WildcardPattern>(span);
+            // a name with its type, q :: mut or r :: i8, which a destructured name carries itself
+            case ExprKind::Ann: {
+                auto& annotated = static_cast<AnnExpr&>(*e);
+                if (annotated.expr->kind != ExprKind::Identifier) break;
+                auto& identifier = static_cast<IdentifierExpr&>(*annotated.expr);
+                auto binder = std::make_unique<BinderPattern>(Token(TokenKind::Identifier, identifier.name, identifier.span.start), span);
+                binder->type = std::move(annotated.annotation);
+                return binder;
+            }
             case ExprKind::Identifier: {
                 auto& identifier = static_cast<IdentifierExpr&>(*e);
                 return std::make_unique<BinderPattern>(Token(TokenKind::Identifier, identifier.name, span.start), span);

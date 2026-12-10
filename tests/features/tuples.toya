@@ -1,0 +1,87 @@
+# checks tuples, several outputs, and destructuring
+
+# divides with a quotient and a remainder, yielded together
+let (a :: i64, b :: i64) -> divmod -> (q :: i64, r :: i64) { [a / b, a % b] -| }
+# halves a number and says whether it was odd, two outputs of different types
+let (n :: i64) -> half -> (h :: i64, isOdd :: bool) { [n / 2, n % 2 = 1] -| }
+# makes an array on the heap, so a tuple can own one
+let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](i64(n)) -| }
+
+# a pack of different types is a tuple, whose elements are read by an index known when the program compiles
+@test
+let () -> reading -> () {
+    let t <- [7, 2.5, true, 'c'];
+    assert (t[0] = 7 && t[1] = 2.5 && t[2] && t[3] = 'c');
+}
+
+# several outputs are taken apart where they're bound
+@test
+let () -> outputs -> () {
+    let [q, r] <- divmod(17, 5);
+    let [h, isOdd] <- half(7);
+    assert (q = 3 && r = 2 && h = 3 && isOdd);
+}
+
+# a destructured name says it's mut itself, and nested packs take nested values apart
+@test
+let () -> patterns -> () {
+    let [q :: mut, _] <- divmod(17, 5);
+    q +<- 1;
+    let [[a, b], c] <- [[1, 'b'], 2.5];
+    assert (q = 4 && a = 1 && b = 'b' && c = 2.5);
+}
+
+# a tuple is equal to another when every element is
+@test
+let () -> equality -> () {
+    let t <- [1, true];
+    assert (t = [1, true] && t != [1, false] && t == [1, true] && [2.5, 'a'] != [2.5, 'b']);
+}
+
+# the whole moves into its parts, and a part bound to _ is freed right there
+@test
+let () -> owning -> () {
+    let t <- [make(3), true];
+    let [xs, isSet] <- t;
+    let [_, n] <- [make(4), 5];
+    assert (xs[2] = 3 && isSet && n = 5);
+}
+
+# a name that says peek views its part, and writes it when it's mut
+@test
+let () -> views -> () {
+    let t :: mut <- [make(2), 1];
+    let [xs :: peek, n :: peek mut] <- t;
+    n <- 9;
+    assert (xs[0] = 2 && t[1] = 9);
+}
+
+# beside a view, the whole stays where it is, so a name that doesn't view copies its part
+@test
+let () -> copies -> () {
+    let t :: mut <- [make(2), 1];
+    let [xs :: peek, n :: mut] <- t;
+    n <- 9;
+    assert (xs[1] = 2 && n = 9 && t[1] = 1);
+}
+
+# a pack nothing gives a type has each element its own, and an array's type converts them
+@test
+let () -> ownTypes -> () {
+    let t <- [1, 2.5];
+    let xs :: arr[2, f64] <- [1, 2.5];
+    assert (t[0] = 1 && xs[0] = 1.0);
+}
+
+# a loop's binder takes each element apart
+@test
+let () -> loops -> () {
+    let total :: mut <- 0;
+    repeat ([n, isOn]) <- [[1, true], [2, false], [4, true]] {
+        match (isOn) {
+            true -> { total +<- n; }
+            false -> { }
+        }
+    }
+    assert (total = 5);
+}

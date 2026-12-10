@@ -133,6 +133,13 @@ class Sema {
     static constexpr uint64_t stackLimit = 4096;
     // the length every arr[n, T](...) is made with, keyed by its callee, where a lone name in the brackets reaches sema as a type, so sema makes the name it stands for and keeps it here
     std::unordered_map<const Expr*, Expr*> lengths;
+    // every name a destructuring binds, which says it's mut in its pattern
+    std::unordered_set<const Symbol*> destructured;
+    // the type each destructured name says it has, resolved once, and the types those say each element of a pack bound right there has, where a name with none leaves its element to itself
+    std::unordered_map<const Type*, SemaType*> binderTypes;
+    std::unordered_map<const Expr*, std::vector<SemaType*>> packHints;
+    // the element every index into a tuple reads, which sema folded, since its elements have different types
+    std::unordered_map<const Expr*, uint64_t> tupleIndices;
     // every fixed array passed to an input that borrows an arr[T], which lends it as one, its elements where they are and their count
     std::unordered_set<const Expr*> lent;
     std::deque<std::unique_ptr<Expr>> madeNames;
@@ -465,8 +472,18 @@ class Sema {
                 }
                 return inner;
             }
-            case TypeKind::Tuple:
-                return unsupported(codes::tupleTypes, "tuple types", t.span);
+            // [i64, f64] is a tuple, [i64, i64] is arr[2, i64], the same type spelled as a tuple, and [] is ()
+            case TypeKind::Tuple: {
+                std::vector<SemaType*> elements;
+                for (auto& element : static_cast<const TupleType&>(t).elems) {
+                    SemaType* resolved = resolveType(*element);
+                    if (!resolved || isPoisoned(resolved)) return context.semaError;
+                    elements.push_back(resolved);
+                }
+                // the empty tuple holds nothing, which is what () is
+                if (elements.empty()) return context.semaVoid;
+                return context.tupleType(elements);
+            }
             case TypeKind::Record:
                 return unsupported(codes::recordTypes, "record types", t.span);
             default:
@@ -712,7 +729,24 @@ class Sema {
     // turns a function's outputs into the type it yields: () is void, and one output is that output's type
     SemaType* outputType(const FnDecl& fn) {
         if (fn.outputs.empty()) return context.semaVoid;
-        if (fn.outputs.size() > 1) return unsupported(codes::multipleOutputs, "multiple outputs", fn.span);
+        // several outputs are yielded as a pack, [q, r] -|, so the function yields a tuple of their types
+        if (fn.outputs.size() > 1) {
+            std::vector<SemaType*> elements;
+            for (auto& output : fn.outputs) {
+                if (!output.type) {
+                    engine.printError(codes::signatureTyped, "cherimoya requires every output to have a type, please write '" + std::string(output.name.text) + " :: i64'", tokSpan(output.name));
+                    return context.semaError;
+                }
+                modeOwner = "output";
+                habitSpan = Span{output.name.loc, output.type->span.end};
+                SemaType* type = resolveType(*output.type);
+                habitSpan.reset();
+                if (!type || isPoisoned(type)) return context.semaError;
+                if (modeOf(output.type.get()) == TokenKind::KwPeek) return unsupported(codes::multipleOutputs, "a view among several outputs", output.type->span);
+                elements.push_back(type);
+            }
+            return context.tupleType(elements);
+        }
         auto& output = fn.outputs[0];
         if (!output.type) {
             engine.printError(codes::signatureTyped, "cherimoya requires every output to have a type, please write '" + std::string(output.name.text) + " :: i64'", tokSpan(output.name));
@@ -891,14 +925,17 @@ class Sema {
                 scope->insert(param);
                 if (p.type) checkRefinements(*p.type, param);
             }
-            // outputs are only visible to contracts, so they get a scope the body never sees, and only a single output has a type of its own
+            // outputs are only visible to contracts, so they get a scope the body never sees, where each of several outputs is its element of the tuple the function yields
             inScope(fn.span, [&] {
-                for (auto& o : fn.outputs) {
+                TupleSemaType* yielded = asTuple(signature->returns);
+                ArraySemaType* uniform = asArray(signature->returns);
+                for (size_t i = 0; i < fn.outputs.size(); i++) {
+                    auto& o = fn.outputs[i];
                     if (o.fallback) {
                         size_t from = o.type ? o.type->span.end : tokSpan(o.name).end;
                         engine.printError(codes::outputDefault, "cherimoya requires defaults to be on a function's inputs, please remove '<- " + textOf(o.fallback->span) + "'", o.fallback->span, {}, {{"Remove the default", {{{from, o.fallback->span.end}, ""}}}});
                     }
-                    auto type = fn.outputs.size() == 1 ? unview(signature->returns) : context.semaError;
+                    SemaType* type = fn.outputs.size() == 1 ? unview(signature->returns) : yielded ? yielded->elements[i] : uniform ? uniform->element : context.semaError;
                     auto output = makeSymbol(o.name.text, SymbolKind::Param, type, {false}, tokSpan(o.name), false);
                     scope->insert(output);
                     if (o.type) checkRefinements(*o.type, output);
@@ -955,6 +992,7 @@ class Sema {
                 if (!isWritable) engine.printError(codes::uninitializedBindingMutable, "cherimoya requires an uninitialized binding to be mutable, please write 'let x :: mut i64 <- _;'", let.span);
             }
         } else {
+            if (let.pattern->kind == PatternKind::Pack) hintPack(*let.pattern, *let.init);
             auto init = checkExpr(*let.init, declared);
             if (declared == nullptr) {
                 type = init;
@@ -971,7 +1009,7 @@ class Sema {
         }
         if (let.pattern->kind == PatternKind::Wildcard) return;
         if (let.pattern->kind != PatternKind::Binder) {
-            unsupported(codes::destructuring, "destructuring", let.pattern->span);
+            destructure(let, type);
             return;
         }
         auto& binder = static_cast<BinderPattern&>(*let.pattern);
@@ -1051,6 +1089,183 @@ class Sema {
             if (isUnstrided(*let.init)) unstridedBindings.insert(symbol);
         }
         if (!let.type && !isPoisoned(type)) inferred.push_back(symbol);
+    }
+
+    // takes a let's value apart into the names its pattern binds, which own their parts, where the whole is moved into them and a part bound to _ is freed with the statement, unless a name views its part, [xs :: peek, n], which leaves the whole where it is, so the other names copy theirs
+    void destructure(LetStmt& let, SemaType* type) {
+        // each name says its own type, so a type on the whole is reported, and a bare mode or mut on it is then given to each name, so nothing after it cascades
+        const Type* shared = nullptr;
+        if (let.type) {
+            misplacedType(*let.pattern, *let.type);
+            bool isBareMode = let.type->kind == TypeKind::Mode && !static_cast<const ModeType&>(*let.type).inner;
+            bool isBareMut = let.type->kind == TypeKind::Qualified && !static_cast<const QualifiedType&>(*let.type).inner;
+            if (isBareMode || isBareMut) shared = let.type.get();
+        }
+        if (let.init->kind == ExprKind::Wildcard) {
+            engine.printError(codes::bindingPattern, "cherimoya requires a value to take apart, please give the destructuring one", let.init->span);
+            return;
+        }
+        bool isView = hasViews(*let.pattern, shared);
+        std::optional<std::vector<Path>> viewed;
+        if (isView && !isPoisoned(type)) {
+            viewed = pathsOf(*let.init);
+            if (!viewed) engine.printError(codes::viewOfPlace, "cherimoya requires a view to be of a place, please bind the value first and view the binding", let.init->span);
+            if (viewed && owner == 0) {
+                engine.printError(codes::topLevelView, "cherimoya requires the names in '" + textOf(let.pattern->span) + "' to be in a function to be views, please view them where they're used, since a top-level binding lives as long as the program", let.span);
+                viewed = std::nullopt;
+            }
+        }
+        if (!isView) consume(*let.init);
+        if (isPoisoned(type)) return;
+        bindParts(*let.pattern, type, viewed, isView ? placeLevels(*let.init) : std::vector<bool>{}, false, shared);
+    }
+
+    // whether a name in a pattern views its part, x :: peek, or every name does, when peek was written on the whole
+    bool hasViews(const Pattern& pattern, const Type* shared) {
+        if (pattern.kind == PatternKind::Pack) {
+            auto& elems = static_cast<const PackPattern&>(pattern).elems;
+            return std::any_of(elems.begin(), elems.end(), [&](const PackPatternElem& elem) { return hasViews(*elem.pattern, shared); });
+        }
+        if (pattern.kind != PatternKind::Binder) return false;
+        auto& binder = static_cast<const BinderPattern&>(pattern);
+        return modeOf(binder.type.get()) == TokenKind::KwPeek || modeOf(shared) == TokenKind::KwPeek;
+    }
+
+    // the type a destructured name says it has, resolved the first time it's asked for, or null when it says none, like a bare mut
+    SemaType* binderType(const BinderPattern& binder) {
+        if (!binder.type) return nullptr;
+        auto found = binderTypes.find(binder.type.get());
+        if (found != binderTypes.end()) return found->second;
+        // a name's type is a binding's, so it can say peek
+        modeOwner = "binding";
+        SemaType* resolved = resolveType(*binder.type);
+        modeOwner = "";
+        return binderTypes[binder.type.get()] = resolved;
+    }
+
+    // gives a pack bound right where it's destructured the types its names say, so in let [r :: i8, b] <- [1, true], the 1 is an i8, where nested packs get their own
+    void hintPack(Pattern& pattern, Expr& init) {
+        if (pattern.kind != PatternKind::Pack || init.kind != ExprKind::Pack) return;
+        auto& elems = static_cast<PackPattern&>(pattern).elems;
+        auto& values = static_cast<PackExpr&>(init).elems;
+        if (elems.size() != values.size()) return;
+        std::vector<SemaType*> hints;
+        bool isHinted = false;
+        for (size_t i = 0; i < elems.size(); i++) {
+            Pattern& part = *elems[i].pattern;
+            SemaType* hint = part.kind == PatternKind::Binder ? binderType(static_cast<BinderPattern&>(part)) : nullptr;
+            if (hint && isPoisoned(hint)) hint = nullptr;
+            hintPack(part, *values[i].value);
+            isHinted = isHinted || hint;
+            hints.push_back(hint);
+        }
+        if (isHinted) packHints[&init] = hints;
+    }
+
+    // reports a type written on a whole destructuring, [g, h] :: mut, with the pattern rewritten so each name says it, [g :: mut, h :: mut], where a tuple's types go to its names in order
+    void misplacedType(const Pattern& pattern, const Type& type) {
+        std::optional<std::string> rewritten;
+        if (pattern.kind == PatternKind::Pack) {
+            auto& elems = static_cast<const PackPattern&>(pattern).elems;
+            const TupleType* tuple = type.kind == TypeKind::Tuple ? &static_cast<const TupleType&>(type) : nullptr;
+            bool isBareMode = (type.kind == TypeKind::Mode && !static_cast<const ModeType&>(type).inner) || (type.kind == TypeKind::Qualified && !static_cast<const QualifiedType&>(type).inner);
+            if ((isBareMode || (tuple && tuple->elems.size() == elems.size())) && !elems.empty()) {
+                std::string text = "[";
+                for (size_t i = 0; i < elems.size(); i++) {
+                    auto& part = *elems[i].pattern;
+                    auto* binder = part.kind == PatternKind::Binder ? &static_cast<const BinderPattern&>(part) : nullptr;
+                    // a name that already says mut or its type keeps it, behind a peek written on the whole: [a :: mut, b] :: peek is [a :: peek mut, b :: peek]
+                    bool isPeekOver = binder && binder->type && type.kind == TypeKind::Mode && modeOf(binder->type.get()) == TokenKind::Error;
+                    if (isPeekOver) {
+                        text += (i ? ", " : "") + std::string(binder->name.text) + " :: " + textOf(type.span) + " " + textOf(binder->type->span);
+                        continue;
+                    }
+                    text += (i ? ", " : "") + textOf(part.span);
+                    if (binder && !binder->type) text += " :: " + textOf(tuple ? tuple->elems[i]->span : type.span);
+                }
+                rewritten = text + "]";
+            }
+        }
+        std::string fixed = rewritten ? *rewritten : "[q :: mut, r]";
+        std::string message = "cherimoya requires each destructured name to say its own type, please write it in the pattern, like '" + fixed + "'";
+        if (!rewritten) {
+            engine.printError(codes::destructureType, message, type.span);
+            return;
+        }
+        engine.printError(codes::destructureType, message, type.span, {}, {{"Write the type in the pattern", {{Span{pattern.span.start, type.span.end}, fixed}}}});
+    }
+
+    // declares the names a pattern binds in a value of a type: a name takes the whole, _ nothing, and a pack takes apart a tuple or a fixed array of as many values, where a view's names view their parts, which go on from what the whole views, and are only as writable as what they view
+    void bindParts(Pattern& pattern, SemaType* type, const std::optional<std::vector<Path>>& viewed, const std::vector<bool>& place, bool isElement = false, const Type* shared = nullptr) {
+        bool isView = viewed.has_value();
+        switch (pattern.kind) {
+            case PatternKind::Wildcard:
+            case PatternKind::Error:
+                return;
+            case PatternKind::Binder: {
+                auto& binder = static_cast<BinderPattern&>(pattern);
+                std::string name(binder.name.text);
+                const Type* written = binder.type ? binder.type.get() : shared;
+                SemaType* declared = binderType(binder);
+                if (declared && !isPoisoned(declared) && !isCompatible(declared, type)) mismatch(declared, type, binder.type->span);
+                auto levels = mutabilityOf(written, type);
+                // beside names that view their parts, the whole stays where it is, so a name that doesn't view copies its part, which it can only do when the part owns nothing
+                bool isPartView = isView && (isElement || modeOf(written) == TokenKind::KwPeek || modeOf(shared) == TokenKind::KwPeek);
+                if (isView && !isPartView && owns(type)) {
+                    unsupported(codes::moveOutOfElement, "moving a part out of what other names view", binder.span);
+                }
+                isView = isPartView;
+                Symbol* symbol = makeSymbol(binder.name.text, SymbolKind::Binding, type, levels, binder.span, !isView);
+                destructured.insert(symbol);
+                if (isView) {
+                    symbol->isView = true;
+                    facts.views[symbol] = *viewed;
+                    if (isElement) elementBinders.insert(symbol);
+                    for (size_t i = 0; i < levels.size(); i++) {
+                        if (!levels[i] || (i < place.size() && place[i])) continue;
+                        engine.printError(codes::viewWritable, "cherimoya requires what '" + name + "' views to be mutable to write it through '" + name + "', please make it mutable or view it with 'peek'", binder.span);
+                        break;
+                    }
+                    // a view that can replace an owning part could free what's there, so that can't live on the stack
+                    if (levels[0] && owns(type)) {
+                        for (auto& path : *viewed) escaped.insert(path.root);
+                    }
+                }
+                binder.decl = symbol;
+                scope->insert(symbol);
+                if (!binder.type && !isPoisoned(type)) inferred.push_back(symbol);
+                return;
+            }
+            case PatternKind::Pack: {
+                auto& pack = static_cast<PackPattern&>(pattern);
+                TupleSemaType* tuple = asTuple(type);
+                ArraySemaType* array = asArray(type);
+                uint64_t count = tuple ? tuple->elements.size() : array ? array->size : 0;
+                if ((!tuple && !array) || pack.elems.size() != count) {
+                    std::string what = tuple || array ? std::to_string(count) + " names to take apart '" + type->toString() + "'" : "a tuple or a fixed array to take apart";
+                    engine.printError(codes::destructureShape, "cherimoya expected " + what + ", got " + (tuple || array ? std::to_string(pack.elems.size()) : "'" + type->toString() + "'") + " instead", pattern.span);
+                    return;
+                }
+                for (size_t i = 0; i < pack.elems.size(); i++) {
+                    if (pack.elems[i].name) {
+                        unsupported(codes::namedPacks, "named packs", tokSpan(*pack.elems[i].name));
+                        continue;
+                    }
+                    // a tuple's parts are as writable as it is, and an array's as its elements
+                    std::vector<bool> part = place;
+                    if (array && !part.empty()) part.erase(part.begin());
+                    std::optional<std::vector<Path>> paths = viewed;
+                    if (paths) {
+                        for (auto& path : *paths) path.steps.push_back(PathStep{false, i});
+                    }
+                    bindParts(*pack.elems[i].pattern, tuple ? tuple->elements[i] : array->element, paths, part, isElement, shared);
+                }
+                return;
+            }
+            default:
+                engine.printError(codes::bindingPattern, "cherimoya requires a binding's pattern to match every value, please match it with 'match' instead, since a binding's pattern is names, '_', and packs of them", pattern.span);
+                return;
+        }
     }
 
     // the paths a place is, which is what a view of it views: a binding, or what a view views, and every index and pointer after it, or the inputs a call that yields a view could view, or nothing for a value that isn't a place, or a call whose view would be of one
@@ -1209,6 +1424,14 @@ class Sema {
         if (expected == context.intType("i8u") && actual == context.semaAscii) return true;
         if (asArray(expected) && asArray(actual)) return asArray(expected)->size == asArray(actual)->size && isWidening(asArray(expected)->element, asArray(actual)->element);
         if (asHandle(expected) && asHandle(actual)) return asHandle(expected)->handle == asHandle(actual)->handle && isWidening(asHandle(expected)->element, asHandle(actual)->element);
+        TupleSemaType* wanted = asTuple(expected);
+        TupleSemaType* given = asTuple(actual);
+        if (wanted && given && wanted->elements.size() == given->elements.size()) {
+            for (size_t i = 0; i < wanted->elements.size(); i++) {
+                if (!isWidening(wanted->elements[i], given->elements[i])) return false;
+            }
+            return true;
+        }
         return false;
     }
 
@@ -1712,8 +1935,20 @@ class Sema {
     // binds a for-each's binder to each element in turn: a range's is a value, and an array's is a view of the element, which (x :: mut) writes through
     void bindElement(RepeatExpr& r, SemaType* element) {
         if (r.binder->kind == PatternKind::Wildcard) return;
+        // a pack takes each element apart, which over an array views the element's parts
         if (r.binder->kind != PatternKind::Binder) {
-            unsupported(codes::destructuring, "destructuring", r.binder->span);
+            if (r.binderType) misplacedType(*r.binder, *r.binderType);
+            if (isPoisoned(element)) return;
+            if (asRange(r.source->type)) {
+                bindParts(*r.binder, element, std::nullopt, {});
+                return;
+            }
+            auto viewed = pathsOf(*r.source);
+            std::vector<Path> paths = viewed ? *viewed : std::vector<Path>{};
+            for (auto& path : paths) path.steps.push_back(PathStep{false, std::nullopt});
+            auto place = placeLevels(*r.source);
+            if (!place.empty()) place.erase(place.begin());
+            bindParts(*r.binder, element, paths, place, true);
             return;
         }
         auto& binder = static_cast<BinderPattern&>(*r.binder);
@@ -1804,8 +2039,14 @@ class Sema {
             engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please bind its value to a new name with 'let', since a range's elements are values", place.span, {{"'" + name + "' is declared here", symbol->span}});
             return type;
         }
-        if (elementBinders.count(symbol)) {
+        if (elementBinders.count(symbol) && !destructured.count(symbol)) {
             engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please declare it as '(" + name + " :: mut)'", place.span, {{"'" + name + "' is declared here", symbol->span}},
+                {{"Make '" + name + "' mutable", {insertion(symbol->span.end, " :: mut")}}});
+            return type;
+        }
+        // a destructured name says it's mut where it's named in its pattern
+        if (destructured.count(symbol)) {
+            engine.printError(codes::assignImmutable, "cherimoya requires '" + name + "' to be mutable to assign to it, please declare it as '" + name + " :: mut' in its pattern", place.span, {{"'" + name + "' is declared here", symbol->span}},
                 {{"Make '" + name + "' mutable", {insertion(symbol->span.end, " :: mut")}}});
             return type;
         }
@@ -2489,42 +2730,61 @@ class Sema {
         return lengthType(*range);
     }
 
-    // checks an array literal, [1, 2, 3], whose elements share one type, picked the way an operator picks its operands': the element type the context expects, else the first element that isn't a literal, else a float literal's, so [1, 2.5] is floats, where an empty one needs its type from where it goes
+    // checks a pack, [1, 2, 3], whose type is the one expected where it goes, an array or a tuple, which says each element's type, and otherwise each element's own, so [1, 2.5] is [i64, f64] and [1, 2] is arr[2, i64], with nothing converted, where an empty one needs its type from where it goes
     SemaType* checkPack(PackExpr& pack, SemaType* expected) {
         for (auto& e : pack.elems) {
             if (e.name) return unsupported(codes::namedPacks, "named packs", tokSpan(*e.name));
         }
-        // an array on the heap expected where the pack goes, like a borrowed input it's lent to, says the elements' type too
+        // a tuple expected where the pack goes says each element's type
+        if (TupleSemaType* tuple = asTuple(expected)) {
+            if (pack.elems.size() != tuple->elements.size()) {
+                engine.printError(codes::typeMismatch, "cherimoya expected " + std::to_string(tuple->elements.size()) + " values for '" + tuple->toString() + "', got " + std::to_string(pack.elems.size()) + " instead", pack.span);
+                return context.semaError;
+            }
+            bool isPoisonedPack = false;
+            for (size_t i = 0; i < pack.elems.size(); i++) {
+                SemaType* type = checkExpr(*pack.elems[i].value, tuple->elements[i]);
+                if (isPoisoned(type)) { isPoisonedPack = true; continue; }
+                if (!isCompatible(tuple->elements[i], type)) {
+                    mismatch(tuple->elements[i], type, pack.elems[i].value->span);
+                    isPoisonedPack = true;
+                }
+            }
+            if (isPoisonedPack) return context.semaError;
+            for (auto& e : pack.elems) consume(*e.value);
+            return tuple;
+        }
+        // an array expected where the pack goes, fixed or on the heap, like a borrowed input it's lent to, gives every element its type
         SemaType* element = asArray(expected) ? asArray(expected)->element : asHeapArray(expected) ? asHeapArray(expected)->element : nullptr;
-        bool isExpected = element != nullptr;
         if (pack.elems.empty()) {
-            if (isExpected) return context.arrayType(element, 0);
+            if (element) return context.arrayType(element, 0);
             engine.printError(codes::packEmptyType, "cherimoya requires an empty array's type to be known, please annotate it, like '([] :: arr[0, i64])'", pack.span);
             return context.semaError;
         }
-        for (auto& e : pack.elems) {
-            if (element == nullptr && !isLiteral(*e.value)) element = checkExpr(*e.value);
-        }
-        for (auto& e : pack.elems) {
-            if (element == nullptr && isFloatLiteral(*e.value)) element = checkExpr(*e.value);
-        }
-        if (element == nullptr) element = checkExpr(*pack.elems[0].value);
+        // a pack bound where it's destructured has each element of the type its name says
+        auto hinted = packHints.find(&pack);
+        std::vector<SemaType*> elements;
         bool isNever = false;
-        for (auto& e : pack.elems) {
-            auto type = e.value->type ? e.value->type : checkExpr(*e.value, element);
-            isNever = isNever || type == context.semaNever;
-            if (isCompatible(element, type) || isPoisoned(element)) continue;
-            if (isExpected) {
-                mismatch(element, type, e.value->span);
-            } else {
-                engine.printError(codes::packTuple, "cherimoya doesn't support packs whose elements have different types yet, which are tuples, please give every element the type '" + element->toString() + "'", e.value->span);
+        for (size_t i = 0; i < pack.elems.size(); i++) {
+            auto& value = *pack.elems[i].value;
+            SemaType* wanted = element ? element : hinted != packHints.end() ? hinted->second[i] : nullptr;
+            SemaType* type = checkExpr(value, wanted);
+            if (isPoisoned(type)) return context.semaError;
+            if (type == context.semaVoid) {
+                engine.printError(codes::bindingVoid, "cherimoya requires a pack's element to be a value, please write it as its own statement instead", value.span);
+                return context.semaError;
             }
-            return context.semaError;
+            if (element && !isCompatible(element, type)) {
+                mismatch(element, type, value.span);
+                return context.semaError;
+            }
+            isNever = isNever || type == context.semaNever;
+            elements.push_back(element ? element : type);
         }
-        if (isPoisoned(element)) return element;
         // a pack of handles holds them, so each one moves into it
         for (auto& e : pack.elems) consume(*e.value);
-        return isNever ? static_cast<SemaType*>(context.semaNever) : context.arrayType(element, pack.elems.size());
+        if (isNever) return context.semaNever;
+        return element ? context.arrayType(element, pack.elems.size()) : context.tupleType(elements);
     }
 
     // checks a slice, xs[a, ..., <b], a view of the elements of an array from a up to b, whose open ends are the array's own, and gives it as an arr[T] however the array holds them, where one that skips elements or counts down waits for strided slices
@@ -2607,6 +2867,21 @@ class Sema {
         auto array = asArray(object);
         auto heap = asHeapArray(object);
         auto range = asRange(object);
+        // a tuple's index picks the element, whose type is known only when the index is
+        if (TupleSemaType* tuple = asTuple(object)) {
+            if (index.args.size() != 1 || isPoisoned(positions[0])) return index.args.size() == 1 ? positions[0] : context.semaError;
+            auto value = fold(*index.args[0]);
+            if (!value) {
+                engine.printError(codes::tupleIndex, "cherimoya requires a tuple's index to be known when the program compiles, please write a number, like '" + textOf(index.object->span) + "[0]', since its elements have different types", index.args[0]->span);
+                return context.semaError;
+            }
+            if (*value >= tuple->elements.size()) {
+                engine.printError(codes::indexBounds, "cherimoya expected an index below " + std::to_string(tuple->elements.size()) + " into '" + textOf(index.object->span) + "', got " + std::to_string(*value) + " instead", index.args[0]->span);
+                return context.semaError;
+            }
+            tupleIndices[&index] = *value;
+            return tuple->elements[*value];
+        }
         if (!array && !heap && !range) {
             engine.printError(codes::indexArray, "cherimoya expected an array or a range before '[...]', got '" + object->toString() + "' instead", index.object->span);
             return context.semaError;
@@ -3011,6 +3286,9 @@ public:
         auto found = drops.find(site);
         return found == drops.end() ? none : found->second;
     }
+
+    // which element an index into a tuple reads
+    uint64_t tupleIndex(const Expr* e) const { return tupleIndices.at(e); }
 
     // whether an expression makes an owning value that nothing moves, which its statement frees once it's done with it
     bool isTemporary(const Expr* e) const { return temporaries.count(e) > 0; }

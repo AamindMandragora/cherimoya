@@ -154,6 +154,23 @@ class HeapArrayPrinter:
             element = (data + i).dereference()
             yield "[%d]" % i, int(element) if isByte else element
 
+# a tuple, as its elements in order, the way it's written
+class TuplePrinter:
+    def __init__(self, value):
+        self.value = value
+
+    def to_string(self):
+        return None
+
+    def display_hint(self):
+        return "array"
+
+    def children(self):
+        for i, field in enumerate(self.value.type.strip_typedefs().fields()):
+            element = self.value[field]
+            isByte = element.type.strip_typedefs().unqualified().name in BYTES
+            yield "[%d]" % i, int(element) if isByte else element
+
 # an address, as hex, with how many elements there are when it names an array on the heap
 class AddressPrinter:
     def __init__(self, value):
@@ -248,6 +265,8 @@ def lookup(value):
     stripped = value.type.strip_typedefs().unqualified()
     if (stripped.tag or name or "").startswith("addr["):
         return AddressPrinter(value)
+    if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("["):
+        return TuplePrinter(value)
     if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("range["):
         return RangePrinter(value, stripped.tag)
     if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("arr["):

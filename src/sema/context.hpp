@@ -15,6 +15,7 @@ class TypeContext {
     std::map<SemaType*, ViewSemaType*> viewTypes;
     std::map<SemaType*, AddressSemaType*> addressTypes;
     std::map<SemaType*, RangeSemaType*> rangeTypes;
+    std::map<std::vector<SemaType*>, TupleSemaType*> tupleTypes;
 
     // takes ownership of a new type and returns a pointer to it that stays valid as long as the context does
     template <typename T, typename... Args>
@@ -88,6 +89,16 @@ public:
     FloatSemaType* floatType(std::string_view name) {
         auto it = floats.find(std::string(name));
         return it == floats.end() ? nullptr : it->second;
+    }
+
+    // interns a tuple type keyed by its elements' types, where elements of one type make a fixed array instead, since [i64, i64] and arr[2, i64] are one type
+    SemaType* tupleType(const std::vector<SemaType*>& elements) {
+        if (!elements.empty() && std::all_of(elements.begin(), elements.end(), [&](SemaType* element) { return element == elements[0]; })) return arrayType(elements[0], elements.size());
+        auto it = tupleTypes.find(elements);
+        if (it != tupleTypes.end()) return it->second;
+        auto tuple = make<TupleSemaType>(elements);
+        tupleTypes.emplace(elements, tuple);
+        return tuple;
     }
 
     // interns a fixed array type keyed by its element type and size

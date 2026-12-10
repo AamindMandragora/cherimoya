@@ -258,21 +258,30 @@ class Ownership {
         for (auto& [path, isMove] : harms->second) add(harm({path}, isMove, call.span));
     }
 
+    // the names a pattern binds start viewing what they view, and the ones that own something join the scope that frees them, where a pack binds each of its elements' names in order
+    void bind(Pattern& pattern) {
+        if (pattern.kind == PatternKind::Pack) {
+            for (auto& elem : static_cast<PackPattern&>(pattern).elems) bind(*elem.pattern);
+            return;
+        }
+        if (pattern.kind != PatternKind::Binder) return;
+        Symbol* symbol = static_cast<BinderPattern&>(pattern).decl;
+        if (symbol == nullptr) return;
+        // a handle holding addresses keeps what they name in place and owns its memory too, so it's both
+        if (facts.views.count(symbol)) add(stepOf(Step::View, symbol, symbol->span));
+        if (isOwner(symbol) && !scopes.empty()) {
+            scopes.back().push_back(symbol);
+            add(stepOf(Step::Bind, symbol, symbol->span));
+        }
+    }
+
     // the steps a statement takes
     void stmt(Stmt& s) {
         switch (s.kind) {
             case StmtKind::Let: {
                 auto& let = static_cast<LetStmt&>(s);
                 if (let.init->kind != ExprKind::Wildcard) expr(*let.init);
-                if (let.pattern->kind != PatternKind::Binder) return;
-                Symbol* symbol = static_cast<BinderPattern&>(*let.pattern).decl;
-                if (symbol == nullptr) return;
-                // a handle holding addresses keeps what they name in place and owns its memory too, so it's both
-                if (facts.views.count(symbol)) add(stepOf(Step::View, symbol, symbol->span));
-                if (isOwner(symbol) && !scopes.empty()) {
-                    scopes.back().push_back(symbol);
-                    add(stepOf(Step::Bind, symbol, symbol->span));
-                }
+                bind(*let.pattern);
                 return;
             }
             // the place is found before the value, the way codegen does it, where writing a binding isn't a use of it, but writing through a view or into an element is
@@ -399,8 +408,7 @@ class Ownership {
         exits.push_back({TargetKind::Loop, r.name ? std::optional<std::string_view>(r.name->text) : std::nullopt, after, scopes.size(), &r, header});
         current = loop;
         // a binder that views an element starts viewing it at the top of every pass
-        const Symbol* binder = r.binder && r.binder->kind == PatternKind::Binder ? static_cast<BinderPattern&>(*r.binder).decl : nullptr;
-        if (binder && facts.views.count(binder)) add(stepOf(Step::View, binder, binder->span));
+        if (r.binder) bind(*r.binder);
         body(r.body->stmts, header, Span{r.body->span.end - 1, r.body->span.end}, true);
         exits.pop_back();
         current = after;

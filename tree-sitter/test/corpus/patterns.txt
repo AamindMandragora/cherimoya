@@ -260,6 +260,40 @@ let take <- 1;
     value: (integer)))
 
 ================================================================================
+destructured names with their own types
+================================================================================
+
+let [q :: mut, r :: i8] <- divmod(17, 5);
+repeat ([n, isOn :: mut]) <- xs { }
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (letStatement
+    pattern: (packPattern
+      (typedPattern
+        name: (identifier)
+        type: (qualifiedType))
+      (typedPattern
+        name: (identifier)
+        type: (namedType
+          name: (builtinType))))
+    value: (callExpression
+      callee: (identifier)
+      arguments: (argumentList
+        (integer)
+        (integer))))
+  (expressionStatement
+    (repeatExpression
+      pattern: (packPattern
+        (identifier)
+        (typedPattern
+          name: (identifier)
+          type: (qualifiedType)))
+      source: (identifier)
+      body: (block))))
+
+================================================================================
 patterns in loops and comprehensions
 ================================================================================
 

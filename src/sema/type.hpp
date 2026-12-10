@@ -13,6 +13,7 @@ enum class SemaTypeKind {
     View,
     Address,
     Range,
+    Tuple,
     Function,
     Error
 };
@@ -138,6 +139,23 @@ inline ArraySemaType* asArray(SemaType* type) {
     return type != nullptr && type->kind == SemaTypeKind::Array ? static_cast<ArraySemaType*>(type) : nullptr;
 }
 
+// a tuple holds values of different types side by side, [i64, f64], where one whose values all have one type is a fixed array instead, so [i64, i64] is arr[2, i64]
+class TupleSemaType : public SemaType {
+public:
+    std::vector<SemaType*> elements;
+    TupleSemaType(std::vector<SemaType*> e) : SemaType(SemaTypeKind::Tuple), elements(std::move(e)) {}
+    std::string toString() const override {
+        std::string text = "[";
+        for (size_t i = 0; i < elements.size(); i++) text += (i ? ", " : "") + elements[i]->toString();
+        return text + "]";
+    }
+};
+
+// the tuple type a sema type is, or null if it isn't one
+inline TupleSemaType* asTuple(SemaType* type) {
+    return type != nullptr && type->kind == SemaTypeKind::Tuple ? static_cast<TupleSemaType*>(type) : nullptr;
+}
+
 // a handle owns memory on the heap: an array's elements, as many as it was made with, or a pointer's one value, so arr[i64] is the elements' address and how many there are, and ptr[i64] is one i64's address, where like a fixed array's, whether what it holds can be written is the binding's business
 enum class HandleKind { Array, Pointer };
 class HandleSemaType : public SemaType {
@@ -170,10 +188,11 @@ inline SemaType* elementOf(SemaType* type) {
     return nullptr;
 }
 
-// checks whether a value of a type owns memory, which has to be freed exactly once, so it moves instead of copying: a handle, or a fixed array of anything that owns
+// checks whether a value of a type owns memory, which has to be freed exactly once, so it moves instead of copying: a handle, or a fixed array or a tuple of anything that owns
 inline bool owns(SemaType* type) {
     if (asHandle(type)) return true;
     if (ArraySemaType* array = asArray(type)) return owns(array->element);
+    if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [](SemaType* element) { return owns(element); });
     return false;
 }
 
@@ -230,6 +249,7 @@ inline bool holdsAddress(SemaType* type) {
     if (asAddress(type)) return true;
     if (ArraySemaType* array = asArray(type)) return holdsAddress(array->element);
     if (HandleSemaType* handle = asHandle(type)) return holdsAddress(handle->element);
+    if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [](SemaType* element) { return holdsAddress(element); });
     return false;
 }
 

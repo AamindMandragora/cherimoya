@@ -312,6 +312,9 @@ module.exports = grammar({
     [$.pack, $.tupleType],
     // let [ opens a function's generics or a pattern, which the ( after the ] settles, where a fallback after a generic parameter's <- reads like a named pattern element
     [$._patternBase, $.genericParameter],
+    // let [T :: Ord] starts a generic function and let [q :: i8, r] a destructuring, until ( or <- comes after it, and a pack in a generic parameter's default reads like a record type's fields
+    [$._type, $.genericParameter],
+    [$.typedPattern, $.recordField],
     [$._goAtom, $._patternBase, $.genericParameter],
     [$._argumentAtom, $._patternBase],
     [$._argumentAtom, $._patternName],
@@ -783,7 +786,10 @@ module.exports = grammar({
     _parenthesizedName: ($) => seq('(', $._patternName, ')'),
 
     // a pack pattern for tuples, decision tables, and records: [true, _], [x <- 0, y <- py]
-    packPattern: ($) => bracketedList(choice($._pattern, $.namedPattern)),
+    packPattern: ($) => bracketedList(choice($._pattern, $.namedPattern, $.typedPattern)),
+
+    // a destructured name with its own type, q :: mut, r :: i8
+    typedPattern: ($) => seq(field('name', $.identifier), '::', field('type', $._type)),
 
     // a pack pattern element a name and <- in front of it name
     namedPattern: ($) => prec(PREC.named, seq(field('name', $.identifier), '<-', field('pattern', $._pattern))),

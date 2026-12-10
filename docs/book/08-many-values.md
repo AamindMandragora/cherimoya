@@ -10,6 +10,8 @@ Outline, not yet written.
 - Looping over an array's elements, `repeat (x) <- xs`, and changing them with `(x :: mut)`
 - Slices, `xs[1, ..., <3]`, a view of part of an array
 - Pointers, `ptr[T]`, one value on the heap
+- Tuples, `[1, true]`, values of different types side by side, and functions with several outputs, `[q, r] -|`
+- Taking a tuple or an array apart, `let [q, r] <- divmod(17, 5);`
 
 ## Example
 

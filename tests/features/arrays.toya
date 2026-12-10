@@ -121,10 +121,10 @@ let () -> compareWholeArrays -> () {
     assert (grid[0] != grid[1]);
 }
 
-# == on float arrays, where 2 stands for 2.0
+# == on float arrays, where 2 stands for 2.0 once the array's type says so
 @test
 let () -> compareFloatArraysDeeply -> () {
-    assert ([1.5, 2] == [1.5, 2.0]);
+    assert (([1.5, 2] :: arr[2, f64]) == [1.5, 2.0]);
 }
 
 # a function writing its copy leaves the original alone

@@ -13523,6 +13523,10 @@
                     {
                       "type": "SYMBOL",
                       "name": "namedPattern"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "typedPattern"
                     }
                   ]
                 },
@@ -13546,6 +13550,10 @@
                             {
                               "type": "SYMBOL",
                               "name": "namedPattern"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "typedPattern"
                             }
                           ]
                         },
@@ -13568,6 +13576,10 @@
                                   {
                                     "type": "SYMBOL",
                                     "name": "namedPattern"
+                                  },
+                                  {
+                                    "type": "SYMBOL",
+                                    "name": "typedPattern"
                                   }
                                 ]
                               }
@@ -13591,6 +13603,31 @@
         {
           "type": "STRING",
           "value": "]"
+        }
+      ]
+    },
+    "typedPattern": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "::"
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type"
+          }
         }
       ]
     },
@@ -14814,6 +14851,14 @@
     [
       "_patternBase",
       "genericParameter"
+    ],
+    [
+      "_type",
+      "genericParameter"
+    ],
+    [
+      "typedPattern",
+      "recordField"
     ],
     [
       "_goAtom",

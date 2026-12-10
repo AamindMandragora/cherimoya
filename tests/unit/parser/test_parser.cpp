@@ -246,8 +246,10 @@ static std::string dumpPattern(const Pattern& p) {
             return dumpExpr(*static_cast<const LiteralPattern&>(p).literal);
         case PatternKind::Wildcard:
             return "_";
-        case PatternKind::Binder:
-            return std::string(static_cast<const BinderPattern&>(p).name.text);
+        case PatternKind::Binder: {
+            auto& binder = static_cast<const BinderPattern&>(p);
+            return std::string(binder.name.text) + (binder.type ? ":" + dumpType(*binder.type) : "");
+        }
         case PatternKind::Variant: {
             auto& v = static_cast<const VariantPattern&>(p);
             std::string s = "(" + std::string(v.name.text);
@@ -941,6 +943,8 @@ TEST_CASE("Parser: bindings", "[parser][stmt]") {
     CHECK(stmtDump("let buf :: unscoped <- arr[mut T](n);") == "(let buf :: (unscoped) <- (call (type (arr (mut@elems T))) n))");
     CHECK(stmtDump("let v :: mut arr[16, ascii] <- _;") == "(let v :: (mut@handle (arr [16] ascii)) <- _)");
     CHECK(stmtDump("let [q, r] <- divmod(17, 5);") == "(let (pack q r) <- (call divmod 17 5))");
+    CHECK(stmtDump("let [q :: mut, r :: i8] <- divmod(17, 5);") == "(let (pack q:(mut@value) r:i8) <- (call divmod 17 5))");
+    CHECK(stmtDump("let [[a, _], c] <- nested;") == "(let (pack (pack a _) c) <- nested)");
     CHECK(stmtDump("let n0 :: wit <- node_count(g);") == "(let n0 :: (wit) <- (call node_count g))");
     CHECK(stmtDump("let count :: mut <- list_new[i64u]();") == "(let count :: (mut@value) <- (call (index list_new (type i64u))))");
     CHECK(stmtDump("let ages :: Map[string, i64] <- [[\"ada\", 36], [\"alan\", 41]];") == "(let ages :: (Map string i64) <- (pack (pack \"ada\" 36) (pack \"alan\" 41)))");

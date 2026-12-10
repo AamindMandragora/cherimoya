@@ -6574,6 +6574,10 @@
           "named": true
         },
         {
+          "type": "typedPattern",
+          "named": true
+        },
+        {
           "type": "variantPattern",
           "named": true
         },
@@ -9483,6 +9487,60 @@
           },
           {
             "type": "qualifiedType",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "typedPattern",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "addressType",
+            "named": true
+          },
+          {
+            "type": "handleType",
+            "named": true
+          },
+          {
+            "type": "modeType",
+            "named": true
+          },
+          {
+            "type": "namedType",
+            "named": true
+          },
+          {
+            "type": "qualifiedType",
+            "named": true
+          },
+          {
+            "type": "recordType",
+            "named": true
+          },
+          {
+            "type": "refinedType",
+            "named": true
+          },
+          {
+            "type": "tupleType",
             "named": true
           }
         ]

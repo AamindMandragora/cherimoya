@@ -475,6 +475,18 @@ inline Value rename(const Document& document, size_t offset, const std::string& 
 // one function in the outline, with the functions nested in its body as its children
 inline Value outlineOf(const Document& document, const FnDecl& fn);
 
+// the names a let's pattern binds, each its own entry in the outline, where a pack's names are each of its elements'
+inline void outlineOf(const Document& document, const LetStmt& let, const Pattern& pattern, Array& result) {
+    if (pattern.kind == PatternKind::Pack) {
+        for (auto& elem : static_cast<const PackPattern&>(pattern).elems) outlineOf(document, let, *elem.pattern, result);
+        return;
+    }
+    if (pattern.kind != PatternKind::Binder) return;
+    auto& binder = static_cast<const BinderPattern&>(pattern);
+    if (!binder.decl) return;
+    result.push_back(Object{{"name", std::string(binder.name.text)}, {"detail", render(document, *binder.decl)}, {"kind", 13}, {"range", rangeOf(document, let.span)}, {"selectionRange", rangeOf(document, binder.span)}});
+}
+
 // the functions and bindings among some statements, looking through attributes, for the outline
 inline Array outlineOf(const Document& document, const std::vector<std::unique_ptr<Stmt>>& stmts) {
     Array result;
@@ -488,10 +500,7 @@ inline Array outlineOf(const Document& document, const std::vector<std::unique_p
             if (decl.kind == DeclKind::Fn && static_cast<const FnDecl&>(decl).decl) result.push_back(outlineOf(document, static_cast<const FnDecl&>(decl)));
         } else if (top->kind == StmtKind::Let) {
             auto& let = static_cast<const LetStmt&>(*top);
-            if (let.pattern->kind != PatternKind::Binder) continue;
-            auto& binder = static_cast<const BinderPattern&>(*let.pattern);
-            if (!binder.decl) continue;
-            result.push_back(Object{{"name", std::string(binder.name.text)}, {"detail", render(document, *binder.decl)}, {"kind", 13}, {"range", rangeOf(document, let.span)}, {"selectionRange", rangeOf(document, binder.span)}});
+            outlineOf(document, let, *let.pattern, result);
         }
     }
     return result;

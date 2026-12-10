@@ -225,12 +225,13 @@ TEST_CASE("Sema: named arguments and defaults", "[sema]") {
 // checks array literals, which take their elements' type the way an operator takes its operands', sizes known when the program compiles, including constants declared anywhere in a signature's scope, indexing by unsigned integers, len, and comparing arrays
 TEST_CASE("Sema: arrays", "[sema]") {
     CHECK(symbolType("let xs <- [1, 2, 3];", "xs") == "arr[3, i64]");
-    CHECK(symbolType("let xs <- [1, 2.5];", "xs") == "arr[2, f64]");
-    CHECK(symbolType("let x :: i8 <- 1; let xs <- [1, x];", "xs") == "arr[2, i8]");
+    CHECK(symbolType("let xs <- [1, 2.5];", "xs") == "[i64, f64]");
+    CHECK(symbolType("let xs :: arr[2, f64] <- [1, 2.5];", "xs") == "arr[2, f64]");
+    CHECK(symbolType("let x :: i8 <- 1; let xs <- [1, x];", "xs") == "[i64, i8]");
+    CHECK(symbolType("let x :: i8 <- 1; let xs <- [x, x];", "xs") == "arr[2, i8]");
     CHECK(symbolType("let m <- [[1, 2], [3, 4], [5, 6]];", "m") == "arr[3, arr[2, i64]]");
     CHECK(semaErrors("let xs :: arr[3, i8] <- [1, 2, 3];") == 0);
     CHECK(semaErrors("let xs :: arr[3, i64] <- [1, 2];") == 1);
-    CHECK(semaErrors("let xs <- [1, true];") == 1);
     CHECK(semaErrors("let xs <- [];") == 1);
     CHECK(semaErrors("let xs :: arr[0, i64] <- [];") == 0);
     // sizes
@@ -665,7 +666,6 @@ TEST_CASE("Sema: unsupported forms", "[sema]") {
     CHECK(semaErrors("let x :: Id <- 5;") == 1);
     CHECK(semaErrors("type Id <- i64;") == 1);
     CHECK(semaErrors("import [List] <- list;") == 1);
-    CHECK(semaErrors("let [a, b] <- p;") == 2);
     CHECK(semaErrors("let x :: Id <- 5; let y <- x; let z <- y;") == 1);
     CHECK(semaErrors("let p <- [x <- 1, y <- 2];") == 1);
     CHECK(semaErrors("let x <- 0; repeat (i) <- x { }") == 1);
@@ -1225,4 +1225,62 @@ TEST_CASE("Sema: fixes", "[sema]") {
     CHECK(fixed("let ok <- true;\nrepeat (ok) { continue; }\n") == "let ok <- true;\nrepeat (ok) { -| () }\n");
     CHECK(fixed("repeat (i :: mut) <- [0, ..., 3] { }\n") == "repeat (i) <- [0, ..., 3] { }\n");
     CHECK(fixed("let () -> f -> () {\n    let xs :: arr[2, mut i64] <- [1, 2];\n    repeat (x) <- xs { x <- 0; }\n}\n") == "let () -> f -> () {\n    let xs :: arr[2, mut i64] <- [1, 2];\n    repeat (x :: mut) <- xs { x <- 0; }\n}\n");
+}
+
+// checks tuples: a pack of different types is one, a pack of one type is an array, which a tuple type of one type is too, and an index into one is known when the program compiles
+TEST_CASE("Sema: tuples", "[sema]") {
+    CHECK(symbolType("let t <- [1, true];", "t") == "[i64, bool]");
+    CHECK(symbolType("let t <- [7, 2.5, true];", "t") == "[i64, f64, bool]");
+    CHECK(symbolType("let t <- [1, 2.5];", "t") == "[i64, f64]");
+    CHECK(symbolType("let t :: [i64, i64] <- [1, 2];", "t") == "arr[2, i64]");
+    CHECK(symbolType("let t :: [i8, f32] <- [1, 2];", "t") == "[i8, f32]");
+    CHECK(symbolType("let t <- [[1, 'a'], true];", "t") == "[[i64, ascii], bool]");
+    CHECK(symbolType("let t <- [1, true]; let x <- t[1];", "x") == "bool");
+    CHECK(semaErrors("let t :: [i64, bool] <- [1, 2];") == 1);
+    CHECK(semaErrors("let t :: [i64, bool] <- [1];") == 1);
+    CHECK(semaCodes("let t <- [1, true]; let i :: mut i64u <- 0; let x <- t[i];") == std::vector<std::string>{"S103"});
+    CHECK(semaCodes("let t <- [1, true]; let x <- t[2];") == std::vector<std::string>{"S075"});
+    CHECK(semaErrors("let t <- [1, true]; let same <- t = [1, true]; let also <- t == [2, false];") == 0);
+    CHECK(semaErrors("let t <- [1, true]; let x <- t < t;") == 1);
+    // several outputs yield a tuple
+    CHECK(symbolType("let (a :: i64, b :: i64) -> divmod -> (q :: i64, r :: i64) { [a / b, a % b] -| } let t <- divmod(17, 5);", "t") == "arr[2, i64]");
+    CHECK(symbolType("let (n :: i64) -> half -> (h :: i64, isOdd :: bool) { [n / 2, n % 2 = 1] -| } let t <- half(5);", "t") == "[i64, bool]");
+    CHECK(semaErrors("let (n :: i64) -> half -> (h :: i64, isOdd :: bool) { n -| }") == 1);
+}
+
+// checks destructuring: a pack pattern takes a tuple or a fixed array apart into names that own their parts, or view them with peek, where each name says its own type
+TEST_CASE("Sema: destructuring", "[sema]") {
+    CHECK(symbolType("let [a, b] <- [1, true];", "b") == "bool");
+    CHECK(symbolType("let [[a, b], c] <- [[1, 'a'], 2.5];", "b") == "ascii");
+    CHECK(symbolType("let [x, _, z] <- [1, 2, 3];", "z") == "i64");
+    // the types the names say guide a pack written right there
+    CHECK(symbolType("let [a :: i8, b] <- [1, true];", "a") == "i8");
+    CHECK(symbolType("let [a :: f64, b] <- [1, 2];", "b") == "i64");
+    CHECK(symbolType("let [[x :: i8u, y], z] <- [[200, 1], 3];", "x") == "i8u");
+    CHECK(semaCodes("let [a :: i8, b] <- [300, 1];") == std::vector<std::string>{"S043"});
+    CHECK(semaCodes("let t <- [1, true]; let [a :: i8, b] <- t;") == std::vector<std::string>{"S025"});
+    CHECK(semaErrors("let [a :: mut, b] <- [1, true]; let () -> f -> () { a <- 2; }") == 0);
+    CHECK(semaErrors("let [a, b] <- [1, true]; let () -> f -> () { a <- 2; }") == 1);
+    CHECK(semaCodes("let [a, b, c] <- [1, true];") == std::vector<std::string>{"S104"});
+    CHECK(semaCodes("let [a, b] <- 5;") == std::vector<std::string>{"S104"});
+    CHECK(semaCodes("let [3, b] <- [3, true];") == std::vector<std::string>{"S105"});
+    CHECK(semaCodes("let [a, b] :: mut <- [1, true];") == std::vector<std::string>{"S106"});
+    CHECK(firstMessage("let [a, b] :: mut <- [1, true];") == "cherimoya requires each destructured name to say its own type, please write it in the pattern, like '[a :: mut, b :: mut]'");
+    CHECK(firstMessage("let [a, b] :: [i8, bool] <- [1, true];") == "cherimoya requires each destructured name to say its own type, please write it in the pattern, like '[a :: i8, b :: bool]'");
+    CHECK(fixed("let [a, b] :: mut <- [1, true];") == "let [a :: mut, b :: mut] <- [1, true];");
+    CHECK(semaCodes("let [a, b] :: mut <- [1, true]; let () -> f -> () { a <- 2; }") == std::vector<std::string>{"S106"});
+    CHECK(firstMessage("let [a, b] <- [1, true]; let () -> f -> () { a <- 2; }") == "cherimoya requires 'a' to be mutable to assign to it, please declare it as 'a :: mut' in its pattern");
+    CHECK(fixed("let [a, b] <- [1, true]; let () -> f -> () { a <- 2; }") == "let [a :: mut, b] <- [1, true]; let () -> f -> () { a <- 2; }");
+    // the whole moves into its parts, and a view's parts stay views of it
+    CHECK(semaErrors("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), true]; let [a, b] <- t; let c <- t; }") == 1);
+    CHECK(semaErrors("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), true]; let [a :: peek, b :: peek] <- t; let c <- t[1]; }") == 0);
+    CHECK(semaCodes("let () -> f -> () { let t <- [1, true]; let [a :: peek mut, b :: peek] <- t; }") == std::vector<std::string>{"S023"});
+    CHECK(semaErrors("let () -> f -> () { let t :: mut <- [1, true]; let [a :: peek mut, b] <- t; a <- 2; }") == 0);
+    // a name beside views copies its part, which can't own anything, and peek on the whole is rewritten onto each name
+    CHECK(semaCodes("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), true]; let [a, b :: peek] <- t; }") == std::vector<std::string>{"N033"});
+    CHECK(firstMessage("let () -> f -> () { let t :: mut <- [1, true]; let [a :: mut, b] :: peek <- t; }") == "cherimoya requires each destructured name to say its own type, please write it in the pattern, like '[a :: peek mut, b :: peek]'");
+    CHECK(semaCodes("let () -> f -> () { let t :: mut <- [1, true]; let [a :: mut, b] :: peek <- t; a <- 2; }") == std::vector<std::string>{"S106"});
+    // a loop's binder takes each element apart
+    CHECK(semaErrors("let () -> f -> (n :: i64) { let total :: mut <- 0; repeat ([i, isOn]) <- [[1, true], [2, false]] { total +<- i; } total -| }") == 0);
+    CHECK(semaCodes("let () -> f -> () { repeat ([i, c] :: mut) <- [[1, true]] { } }") == std::vector<std::string>{"S106"});
 }

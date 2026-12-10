@@ -47,6 +47,8 @@ public:
 class BinderPattern : public Pattern {
 public:
     Token name;
+    // the type a destructured name says it has, q :: mut, or null when it's left to what it's bound to
+    std::unique_ptr<Type> type;
     Symbol* decl = nullptr;
     BinderPattern(Token n, Span s) : Pattern(PatternKind::Binder, s), name(n) {}
 };

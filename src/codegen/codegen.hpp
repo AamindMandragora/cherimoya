@@ -107,6 +107,12 @@ class Codegen {
                 auto& array = static_cast<ArraySemaType&>(*type);
                 return lowered[type] = llvm::ArrayType::get(lower(array.element), array.size);
             }
+            // a tuple is a struct of its elements, in order
+            case SemaTypeKind::Tuple: {
+                std::vector<llvm::Type*> elements;
+                for (SemaType* element : asTuple(type)->elements) elements.push_back(lower(element));
+                return lowered[type] = llvm::StructType::get(context, elements);
+            }
             // a view in a signature is the address of what it views
             case SemaTypeKind::View:
                 return lowered[type] = irbuilder.getPtrTy();
@@ -378,6 +384,13 @@ class Codegen {
             if (isFreed) irbuilder.CreateCall(release, {data});
             return;
         }
+        // a tuple frees each element that owns something
+        if (TupleSemaType* tuple = asTuple(type)) {
+            for (size_t i = 0; i < tuple->elements.size(); i++) {
+                if (owns(tuple->elements[i])) drop(irbuilder.CreateExtractValue(value, {static_cast<unsigned>(i)}), tuple->elements[i]);
+            }
+            return;
+        }
         auto& array = *asArray(type);
         llvm::AllocaInst* slot = makeAlloca(lower(&array), "dropped");
         irbuilder.CreateStore(value, slot);
@@ -407,6 +420,13 @@ class Codegen {
                 irbuilder.CreateMemCpy(memory, llvm::MaybeAlign(), data, llvm::MaybeAlign(), irbuilder.CreateMul(length, sizeOf(element)));
             }
             return heapArray(lower(type), memory, length);
+        }
+        if (TupleSemaType* tuple = asTuple(type)) {
+            for (size_t i = 0; i < tuple->elements.size(); i++) {
+                unsigned at = static_cast<unsigned>(i);
+                value = irbuilder.CreateInsertValue(value, copy(irbuilder.CreateExtractValue(value, {at}), tuple->elements[i], span), {at});
+            }
+            return value;
         }
         auto& array = *asArray(type);
         llvm::Type* arrayType = lower(&array);
@@ -469,6 +489,8 @@ class Codegen {
         SemaType* objectType = index.object->type;
         llvm::Value* base = placeAddress(*index.object);
         if (index.args.empty()) return irbuilder.CreateLoad(irbuilder.getPtrTy(), base);
+        // a tuple's index is known when the program compiles, so it never traps
+        if (asTuple(objectType)) return irbuilder.CreateStructGEP(lower(objectType), base, static_cast<unsigned>(sema.tupleIndex(&index)));
         HandleSemaType* heap = asHeapArray(objectType);
         llvm::Value* handle = heap ? irbuilder.CreateLoad(lower(objectType), base) : nullptr;
         llvm::Value* position = irbuilder.CreateZExt(emitExpr(*index.args[0]), irbuilder.getInt64Ty());
@@ -1034,11 +1056,38 @@ class Codegen {
         if (isConstant) {
             std::vector<llvm::Constant*> constants;
             for (auto* element : elements) constants.push_back(llvm::cast<llvm::Constant>(element));
+            if (auto* tuple = llvm::dyn_cast<llvm::StructType>(type)) return llvm::ConstantStruct::get(tuple, constants);
             return llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(type), constants);
         }
         llvm::Value* value = llvm::PoisonValue::get(type);
         for (size_t i = 0; i < elements.size(); i++) value = irbuilder.CreateInsertValue(value, elements[i], {static_cast<unsigned>(i)});
         return value;
+    }
+
+    // compares two tuples element by element, with = or == on each, the way the whole comparison asks, stopping at the first pair that differs, where != and !== are the opposite of = and ==
+    llvm::Value* compareTuples(TokenKind op, llvm::Value* lhs, llvm::Value* rhs, TupleSemaType& tuple) {
+        bool isNegated = op == TokenKind::Ne || op == TokenKind::NeEq;
+        TokenKind same = op == TokenKind::Eq || op == TokenKind::Ne ? TokenKind::Eq : TokenKind::EqEq;
+        llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
+        llvm::BasicBlock* done = llvm::BasicBlock::Create(context, "compare.done", f);
+        std::vector<std::pair<llvm::BasicBlock*, llvm::Value*>> decided;
+        for (size_t i = 0; i < tuple.elements.size(); i++) {
+            unsigned at = static_cast<unsigned>(i);
+            llvm::Value* equal = compare(same, irbuilder.CreateExtractValue(lhs, {at}), irbuilder.CreateExtractValue(rhs, {at}), tuple.elements[i]);
+            // comparing an element can take blocks of its own, so the pair is decided wherever that left off
+            decided.push_back({irbuilder.GetInsertBlock(), equal});
+            if (i + 1 == tuple.elements.size()) {
+                irbuilder.CreateBr(done);
+                break;
+            }
+            llvm::BasicBlock* next = llvm::BasicBlock::Create(context, "compare.next", f);
+            irbuilder.CreateCondBr(equal, next, done);
+            irbuilder.SetInsertPoint(next);
+        }
+        irbuilder.SetInsertPoint(done);
+        llvm::PHINode* result = irbuilder.CreatePHI(irbuilder.getInt1Ty(), decided.size(), "same");
+        for (auto& [block, equal] : decided) result->addIncoming(equal, block);
+        return isNegated ? irbuilder.CreateNot(result) : result;
     }
 
     // compares two arrays element by element, with = or == on each, the way the whole comparison asks, stopping at the first pair that differs, where != and !== are the opposite of = and ==
@@ -1437,6 +1486,7 @@ class Codegen {
     // emits one built-in comparison on two values of the same type, where FP8's = and != compare its bytes and everything else compares in f32, a character compares as its code point, a fool as its byte, and a bool, the one other type that's compared, only has equality, and its bits are its value
     llvm::Value* compare(TokenKind op, llvm::Value* lhs, llvm::Value* rhs, SemaType* type) {
         if (ArraySemaType* array = asArray(type)) return compareArrays(op, lhs, rhs, *array);
+        if (TupleSemaType* tuple = asTuple(type)) return compareTuples(op, lhs, rhs, *tuple);
         if (HandleSemaType* handle = asHandle(type)) return compareHandles(op, lhs, rhs, *handle);
         if (asAddress(type)) return compareAddresses(op, lhs, rhs);
         if (RangeSemaType* range = asRange(type)) return compareRanges(op, lhs, rhs, *range);
@@ -2093,6 +2143,12 @@ class Codegen {
             // a binding gets a slot, which <- _ leaves unwritten
             case StmtKind::Let: {
                 auto& let = static_cast<LetStmt&>(s);
+                // a pack takes the value apart, and when any of its names views its part, it's taken apart where it is, so those names hold their parts' addresses and the rest copy theirs
+                if (let.pattern->kind == PatternKind::Pack) {
+                    bool isView = bindsView(*let.pattern);
+                    bindParts(*let.pattern, isView ? placeAddress(*let.init) : emitExpr(*let.init), let.init->type, isView);
+                    break;
+                }
                 // let _ <- init binds nothing, but init still has to run
                 if (let.pattern->kind != PatternKind::Binder) {
                     emitExpr(*let.init);
@@ -2333,11 +2389,71 @@ class Codegen {
         irbuilder.SetInsertPoint(onward);
         irbuilder.CreateStore(irbuilder.CreateAdd(at, llvm::ConstantInt::get(counter, 1)), index);
         irbuilder.CreateBr(body);
+        // a pack takes each element apart, a range's as a value and an array's as the addresses of its parts
+        if (repeat.binder->kind == PatternKind::Pack) {
+            SemaType* each = asRange(type) ? asRange(type)->element : elementOf(type);
+            bool isAddress = !asRange(type);
+            return [this, &repeat, index, counter, element, each, isAddress] { bindParts(*repeat.binder, element(irbuilder.CreateLoad(counter, index)), each, isAddress); };
+        }
         Symbol* symbol = repeat.binder->kind == PatternKind::Binder ? static_cast<BinderPattern&>(*repeat.binder).decl : nullptr;
         if (symbol == nullptr) return nullptr;
         return [this, symbol, index, counter, element] {
             irbuilder.CreateStore(element(irbuilder.CreateLoad(counter, index)), makeSlot(symbol));
         };
+    }
+
+    // whether any name a pattern binds is a view
+    bool bindsView(const Pattern& pattern) {
+        if (pattern.kind == PatternKind::Pack) {
+            auto& elems = static_cast<const PackPattern&>(pattern).elems;
+            return std::any_of(elems.begin(), elems.end(), [&](const PackPatternElem& elem) { return bindsView(*elem.pattern); });
+        }
+        if (pattern.kind != PatternKind::Binder) return false;
+        Symbol* symbol = static_cast<const BinderPattern&>(pattern).decl;
+        return symbol && symbol->isView;
+    }
+
+    // binds the names a pattern takes apart from a value of a type, or from the address of one when isAddress, which is how a view's names view its parts: a name holds its part, or its part's address when it's a view, a part bound to _ is freed, since the whole was moved into its parts, and a pack goes on into each element
+    void bindParts(Pattern& pattern, llvm::Value* value, SemaType* type, bool isAddress) {
+        switch (pattern.kind) {
+            case PatternKind::Wildcard:
+                if (!isAddress && owns(type)) drop(value, type);
+                return;
+            case PatternKind::Binder: {
+                Symbol* symbol = static_cast<BinderPattern&>(pattern).decl;
+                if (symbol == nullptr) return;
+                llvm::Value* held = symbol->isView || !isAddress ? value : irbuilder.CreateLoad(lower(type), value);
+                if (symbol->owner != 0) {
+                    irbuilder.CreateStore(held, makeSlot(symbol));
+                    return;
+                }
+                // a top-level loop can run a let more than once, so a global frees what it held first
+                llvm::GlobalVariable* global = makeGlobal(symbol);
+                if (owns(type)) drop(irbuilder.CreateLoad(lower(type), global), type);
+                irbuilder.CreateStore(held, global);
+                return;
+            }
+            case PatternKind::Pack: {
+                auto& pack = static_cast<PackPattern&>(pattern);
+                TupleSemaType* tuple = asTuple(type);
+                for (size_t i = 0; i < pack.elems.size(); i++) {
+                    unsigned at = static_cast<unsigned>(i);
+                    SemaType* part = tuple ? tuple->elements[i] : asArray(type)->element;
+                    llvm::Value* piece;
+                    if (!isAddress) {
+                        piece = irbuilder.CreateExtractValue(value, {at});
+                    } else if (tuple) {
+                        piece = irbuilder.CreateStructGEP(lower(type), value, at);
+                    } else {
+                        piece = irbuilder.CreateGEP(lower(type), value, {irbuilder.getInt64(0), irbuilder.getInt64(i)});
+                    }
+                    bindParts(*pack.elems[i].pattern, piece, part, isAddress);
+                }
+                return;
+            }
+            default:
+                return;
+        }
     }
 
     // emits a block or a chunk as its own scope, which span covers: yields to it store into result and jump to end, and its value is loaded there
