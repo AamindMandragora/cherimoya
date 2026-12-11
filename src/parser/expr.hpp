@@ -216,6 +216,8 @@ public:
 struct Elem {
     std::optional<Token> name;
     std::unique_ptr<Expr> value;
+    // whether the name is followed by ->, the way a record pattern names a field, [x -> 0], rather than <-, the way a value does
+    bool isMatched = false;
 };
 
 // call expressions hold the expression that called them and the arguments being passed in, and sema fills in which argument's value each of the function's inputs takes, null where it takes its default
@@ -232,6 +234,8 @@ class IndexExpr : public Expr {
 public:
     std::unique_ptr<Expr> object;
     std::vector<std::unique_ptr<Expr>> args;
+    // the field a record's index names, p.x, which picks a part the way a tuple's index known when compiling does, so it's a place wherever an index is
+    std::optional<Token> field;
     IndexExpr(std::unique_ptr<Expr> o, std::vector<std::unique_ptr<Expr>> a, Span s) : Expr(ExprKind::Index, s), object(std::move(o)), args(std::move(a)) {}
 };
 
@@ -262,6 +266,8 @@ public:
 class PackExpr : public Expr {
 public:
     std::vector<Elem> elems;
+    // whether named elements end with ..., [x -> 0, ...], which only a record pattern can, leaving the rest of its fields unnamed
+    bool hasRest = false;
     PackExpr(std::vector<Elem> e, Span s) : Expr(ExprKind::Pack, s), elems(std::move(e)) {}
 };
 

@@ -63,16 +63,18 @@ public:
     VariantPattern(Token n, std::vector<std::unique_ptr<Pattern>> p, Span s) : Pattern(PatternKind::Variant, s), name(n), payload(std::move(p)) {}
 };
 
-// a pack pattern element, optionally named for records: the x in [x <- 0, y <- py]
+// a pack pattern element, optionally named for records: the x in [x -> 0, y -> py]
 struct PackPatternElem {
     std::optional<Token> name;
     std::unique_ptr<Pattern> pattern;
 };
 
-// pack patterns hold their elements, covering tuples, decision tables, and records: [true, _], [x <- 0, y <- py]
+// pack patterns hold their elements, covering tuples, decision tables, and records: [true, _], [x -> 0, y -> py]
 class PackPattern : public Pattern {
 public:
     std::vector<PackPatternElem> elems;
+    // whether a record pattern ends with ..., matching every field it doesn't name
+    bool hasRest = false;
     PackPattern(std::vector<PackPatternElem> e, Span s) : Pattern(PatternKind::Pack, s), elems(std::move(e)) {}
 };
 

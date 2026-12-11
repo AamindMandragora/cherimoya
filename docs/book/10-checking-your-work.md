@@ -12,3 +12,7 @@ Outline, not yet written.
 ## Example
 
 - a function with its tests, one of them failing
+
+## Leads To
+
+- Types of Your Own

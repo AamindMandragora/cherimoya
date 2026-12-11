@@ -12,6 +12,7 @@ Outline, not yet written.
 - Pointers, `ptr[T]`, one value on the heap
 - Tuples, `[1, true]`, values of different types side by side, and functions with several outputs, `[q, r] -|`
 - Taking a tuple or an array apart, `let [q, r] <- divmod(17, 5);`
+- Records, `[x <- 1.0, y <- 2.0]`, values side by side with names, read and written as `p.x`
 
 ## Example
 

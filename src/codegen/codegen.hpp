@@ -107,10 +107,13 @@ class Codegen {
                 auto& array = static_cast<ArraySemaType&>(*type);
                 return lowered[type] = llvm::ArrayType::get(lower(array.element), array.size);
             }
-            // a tuple is a struct of its elements, in order
+            // a tuple is a struct of its elements, in order, where a record whose fields share a type is an array of them, laid out like the tuple of its types, which is one
             case SemaTypeKind::Tuple: {
+                auto& parts = asTuple(type)->elements;
+                bool isUniform = !parts.empty() && std::all_of(parts.begin(), parts.end(), [&](SemaType* part) { return part == parts[0]; });
+                if (isUniform) return lowered[type] = llvm::ArrayType::get(lower(parts[0]), parts.size());
                 std::vector<llvm::Type*> elements;
-                for (SemaType* element : asTuple(type)->elements) elements.push_back(lower(element));
+                for (SemaType* element : parts) elements.push_back(lower(element));
                 return lowered[type] = llvm::StructType::get(context, elements);
             }
             // a view in a signature is the address of what it views
@@ -136,6 +139,9 @@ class Codegen {
                 for (SemaType* param : function.params) params.push_back(lower(param));
                 return lowered[type] = llvm::FunctionType::get(lower(function.returns), params, false);
             }
+            // a named type is laid out like what it's made of
+            case SemaTypeKind::Named:
+                return lowered[type] = lower(structural(type));
             case SemaTypeKind::Error:
                 llvm_unreachable("error type reached codegen");
         }
@@ -159,7 +165,7 @@ class Codegen {
 
     // creates the LLVM function for a declaration, named prefix.name, and one for each of its defaults, named prefix.name.input<-, which reads as the input's default and can't collide with a nested function, since no name holds <-, then declares the functions nested in its defaults and its body under its own name
     void declare(FnDecl& fn, std::string prefix) {
-        auto type = llvm::cast<llvm::FunctionType>(lower(fn.decl->type));
+        auto type = withGuards(fn, llvm::cast<llvm::FunctionType>(lower(fn.decl->type)));
         std::string name = prefix + "." + std::string(fn.decl->name);
         llvm::Function* f = llvm::Function::Create(type, llvm::Function::ExternalLinkage, name, *module);
         declared[fn.decl] = f;
@@ -173,6 +179,16 @@ class Codegen {
             collectExpr(*input.fallback, name);
         }
         if (fn.body) collectStmts(fn.body->stmts, name);
+    }
+
+    // a function's type with a hidden input after the rest for each view input, the guards on what its argument is inside of, which an extern doesn't get, since its caller checks them once it returns
+    llvm::FunctionType* withGuards(FnDecl& fn, llvm::FunctionType* type) {
+        if (!fn.body) return type;
+        std::vector<llvm::Type*> params(type->param_begin(), type->param_end());
+        for (SemaType* param : static_cast<FunctionSemaType*>(fn.decl->type)->params) {
+            if (asView(param)) params.push_back(irbuilder.getPtrTy());
+        }
+        return llvm::FunctionType::get(type->getReturnType(), params, false);
     }
 
     // finds the functions declared anywhere in a list of statements, including inside scopes nested in expressions, and declares them under prefix
@@ -361,6 +377,11 @@ class Codegen {
     // frees what a value owns, all the way down: an array on the heap frees each element that owns something, then its memory, a pointer its value, then its memory, and a fixed array each element, where a pointer that's null, which only a top-level binding that hasn't been written yet holds, frees nothing
     void drop(llvm::Value* value, SemaType* type, bool isFreed = true) {
         if (!owns(type)) return;
+        // a defined type is freed by a function of its own, which a type holding itself calls from inside
+        if (NamedSemaType* named = asNamed(type); named && isFreed) {
+            irbuilder.CreateCall(ownedFunction(*named, false), {value});
+            return;
+        }
         llvm::FunctionCallee release = module->getOrInsertFunction("free", llvm::FunctionType::get(irbuilder.getVoidTy(), {irbuilder.getPtrTy()}, false));
         if (HandleSemaType* handle = asHandle(type)) {
             bool isArray = handle->handle == HandleKind::Array;
@@ -398,9 +419,36 @@ class Codegen {
         forEach(irbuilder.getInt64(array.size), [&](llvm::Value* i) { drop(irbuilder.CreateLoad(element, irbuilder.CreateGEP(lower(&array), slot, {irbuilder.getInt64(0), i})), array.element); });
     }
 
+    // the function that frees or copies a defined type that owns something, cheri.module.Name.drop or .copy, made the first time it's needed, so a type that holds itself, through a handle, is a function that calls itself instead of code that never ends
+    llvm::Function* ownedFunction(NamedSemaType& named, bool isCopy) {
+        auto& functions = isCopy ? copyFunctions : dropFunctions;
+        auto found = functions.find(&named);
+        if (found != functions.end()) return found->second;
+        llvm::Type* type = lower(&named);
+        auto* signature = llvm::FunctionType::get(isCopy ? type : irbuilder.getVoidTy(), {type}, false);
+        llvm::Function* f = llvm::Function::Create(signature, llvm::Function::InternalLinkage, symbolPrefix + "." + named.name + (isCopy ? ".copy" : ".drop"), *module);
+        functions[&named] = f;
+        // its body is made right away, away from wherever it was first needed, with no lines of its own
+        llvm::IRBuilderBase::InsertPointGuard guard(irbuilder);
+        irbuilder.SetCurrentDebugLocation(llvm::DebugLoc());
+        irbuilder.SetInsertPoint(llvm::BasicBlock::Create(context, "definition", f));
+        SemaType* shape = structural(&named);
+        if (isCopy) {
+            irbuilder.CreateRet(copy(f->getArg(0), shape, named.decl->span));
+        } else {
+            drop(f->getArg(0), shape);
+            irbuilder.CreateRetVoid();
+        }
+        return f;
+    }
+    std::unordered_map<NamedSemaType*, llvm::Function*> dropFunctions;
+    std::unordered_map<NamedSemaType*, llvm::Function*> copyFunctions;
+
     // a deep copy of a value, which only differs from the value when it owns something: an array on the heap gets new memory holding a copy of each element, a pointer a new value, and a fixed array a copy of each element, where span is what's being made, for the trap when it doesn't fit
     llvm::Value* copy(llvm::Value* value, SemaType* type, Span span) {
         if (!owns(type)) return value;
+        // a defined type is copied by a function of its own, which a type holding itself calls from inside
+        if (NamedSemaType* named = asNamed(type)) return irbuilder.CreateCall(ownedFunction(*named, true), {value});
         if (HandleSemaType* handle = asHandle(type)) {
             llvm::Type* element = lower(handle->element);
             if (handle->handle == HandleKind::Pointer) {
@@ -473,6 +521,14 @@ class Codegen {
 
     // where a place's value lives: a binding's slot or global, or an element inside one, where a value that isn't a place, like a call's result, is put in a slot of its own first, so it can be indexed too
     llvm::Value* placeAddress(Expr& e) {
+        llvm::Value* address = findPlace(e);
+        // an object a write or a view is inside of keeps its address, so its predicate can be checked again
+        if (auto watched = objectAddresses.find(&e); watched != objectAddresses.end()) watched->second = address;
+        return address;
+    }
+
+    // works out a place's address, which placeAddress then keeps track of
+    llvm::Value* findPlace(Expr& e) {
         if (e.kind == ExprKind::Ann) return placeAddress(*static_cast<AnnExpr&>(e).expr);
         if (e.kind == ExprKind::Identifier) return addressOf(static_cast<IdentifierExpr&>(e).decl);
         if (e.kind == ExprKind::Index && !isSlice(e)) return elementAddress(static_cast<IndexExpr&>(e));
@@ -484,13 +540,85 @@ class Codegen {
         return slot;
     }
 
+    // the guards on what each view is inside of, in a slot beside its own, for the views that have any
+    std::unordered_map<Symbol*, llvm::Value*> guardSlots;
+
+    // gives a view the chain of guards on what it's inside of, where a view with none never gets a slot, unless an earlier binding gave it one
+    void setGuards(Symbol* symbol, llvm::Value* guards) {
+        auto found = guardSlots.find(symbol);
+        if (found == guardSlots.end()) {
+            if (llvm::isa<llvm::ConstantPointerNull>(guards)) return;
+            llvm::Value* slot;
+            if (symbol->owner == 0) {
+                slot = new llvm::GlobalVariable(*module, irbuilder.getPtrTy(), false, llvm::GlobalValue::InternalLinkage, noGuard(), symbolPrefix + "." + std::string(symbol->name) + ".guards");
+            } else {
+                slot = makeAlloca(irbuilder.getPtrTy(), std::string(symbol->name) + ".guards");
+            }
+            found = guardSlots.emplace(symbol, slot).first;
+        }
+        irbuilder.CreateStore(guards, found->second);
+    }
+
+    // the guards on what a place is inside of, past what the place itself names: a view's, or a view a call just yielded
+    llvm::Value* rootGuards(Expr& place) {
+        const Expr* e = stripped(&place);
+        while (e->kind == ExprKind::Index) e = stripped(static_cast<const IndexExpr*>(e)->object.get());
+        if (e->kind == ExprKind::Identifier) {
+            auto found = guardSlots.find(static_cast<const IdentifierExpr*>(e)->decl);
+            if (found != guardSlots.end()) return irbuilder.CreateLoad(irbuilder.getPtrTy(), found->second);
+        }
+        if ((e->kind == ExprKind::Call || e->kind == ExprKind::Pipe) && calledGuards.count(e)) return calledGuards[e];
+        return noGuard();
+    }
+
+    // a guard on a whole part, in front of the ones outside it, when its type has a predicate, which writing through anything inside it can break
+    llvm::Value* guardWhole(llvm::Value* address, SemaType* type, Span span, llvm::Value* outside) {
+        return guardWhole(address, type, quoted(span), outside);
+    }
+    llvm::Value* guardWhole(llvm::Value* address, SemaType* type, const std::string& what, llvm::Value* outside) {
+        NamedSemaType* named = asNamed(type);
+        if (named == nullptr || named->predicate == nullptr || address == nullptr) return outside;
+        return makeGuard(address, *named, brokenMessage(what, *named), outside);
+    }
+
+    // finds a place a view is made of, and the guards on everything with a predicate it's inside of, innermost first, where isWhole guards the place itself too, for a view whose type isn't the place's
+    std::pair<llvm::Value*, llvm::Value*> guardedPlace(Expr& place, bool isWhole) {
+        auto objects = sema.invariantObjects(place);
+        for (auto& [object, named] : objects) objectAddresses[object] = nullptr;
+        llvm::Value* address = placeAddress(place);
+        llvm::Value* guards = rootGuards(place);
+        // the chain runs inside out, so it's built from the outermost object in
+        for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+            llvm::Value* at = objectAddresses[it->first];
+            if (at) guards = makeGuard(at, *it->second, brokenMessage(it->first->span, *it->second), guards);
+        }
+        for (auto& [object, named] : objects) objectAddresses.erase(object);
+        if (isWhole) guards = guardWhole(address, place.type, place.span, guards);
+        return {address, guards};
+    }
+
+    // the guards each view argument of the call being made is given
+    std::unordered_map<const Expr*, llvm::Value*> argumentGuards;
+    // the guards a call that yields a view gave its inputs, which the view it yields could be inside of
+    std::unordered_map<const Expr*, llvm::Value*> calledGuards;
+
+    // the addresses of the objects an assignment writes inside of whose invariants it checks again, filled in as its place is found
+    std::unordered_map<const Expr*, llvm::Value*> objectAddresses;
+
+    // an expression without the annotations around it
+    const Expr* stripped(const Expr* e) {
+        while (e->kind == ExprKind::Ann) e = static_cast<const AnnExpr*>(e)->expr.get();
+        return e;
+    }
+
     // the address of an element, xs[i], which traps when the index is past the end, saying the index, the array, and how many it holds: index 7 is past the end of 'xs', which holds 5, where a fixed array's elements are inside it and an array on the heap's are where its handle points, and the address of a pointer's value, p[], which is the pointer itself
     llvm::Value* elementAddress(IndexExpr& index) {
         SemaType* objectType = index.object->type;
         llvm::Value* base = placeAddress(*index.object);
+        if (index.field) return partAt(objectType, base, sema.tupleIndex(&index));
         if (index.args.empty()) return irbuilder.CreateLoad(irbuilder.getPtrTy(), base);
         // a tuple's index is known when the program compiles, so it never traps
-        if (asTuple(objectType)) return irbuilder.CreateStructGEP(lower(objectType), base, static_cast<unsigned>(sema.tupleIndex(&index)));
+        if (asTuple(objectType)) return partAt(objectType, base, sema.tupleIndex(&index));
         HandleSemaType* heap = asHeapArray(objectType);
         llvm::Value* handle = heap ? irbuilder.CreateLoad(lower(objectType), base) : nullptr;
         llvm::Value* position = irbuilder.CreateZExt(emitExpr(*index.args[0]), irbuilder.getInt64Ty());
@@ -627,6 +755,9 @@ class Codegen {
 
     // compares two values of the types sema let a comparison have: the same type, chars against bytes, or an array on the heap and a fixed one of the same elements, which compare by length and then each element with the same operator, where the fixed one is looked at in a slot of its own, and two fixed arrays of different lengths, which only a match's string pattern can compare, never match
     llvm::Value* compareAny(TokenKind op, llvm::Value* lhs, SemaType* lhsType, llvm::Value* rhs, SemaType* rhsType) {
+        // a refinement compares as its base, which it's laid out as
+        lhsType = unrefined(lhsType);
+        rhsType = unrefined(rhsType);
         if (lhsType == rhsType) return compare(op, lhs, rhs, lhsType);
         bool isNegated = op == TokenKind::Ne || op == TokenKind::NeEq;
         // chars and bytes are the same bytes, so arrays of the same size compare as one of them, and arrays of different sizes never match
@@ -1049,9 +1180,20 @@ class Codegen {
         llvm::Type* type = lower(pack.type);
         std::vector<llvm::Value*> elements;
         bool isConstant = true;
-        for (auto& e : pack.elems) {
-            elements.push_back(emitExpr(*e.value));
-            isConstant = isConstant && llvm::isa<llvm::Constant>(elements.back());
+        // a named pack's values run in the order they're written, and go in the fields they name, with defaults in the rest
+        const PackLayout* layout = sema.layoutOf(&pack);
+        if (layout) elements.resize(layout->positions.size() + layout->defaults.size());
+        for (size_t i = 0; i < pack.elems.size(); i++) {
+            llvm::Value* element = emitExpr(*pack.elems[i].value);
+            if (layout) elements[layout->positions[i]] = element;
+            else elements.push_back(element);
+            isConstant = isConstant && llvm::isa<llvm::Constant>(element);
+        }
+        if (layout) {
+            for (auto& [at, fallback] : layout->defaults) {
+                elements[at] = emitExpr(*fallback);
+                isConstant = isConstant && llvm::isa<llvm::Constant>(elements[at]);
+            }
         }
         if (isConstant) {
             std::vector<llvm::Constant*> constants;
@@ -1794,11 +1936,13 @@ class Codegen {
             inputs = &pipe.inputs;
         }
         Located located(irbuilder, debug.get(), e.span);
-        return emitArguments(function, written, *inputs);
+        return emitArguments(function, written, *inputs, e);
     }
 
     // calls a function by name: the arguments are evaluated in the order they're written, then each input that didn't get one takes its default, which is a call of its own on the inputs before it, in order
-    llvm::Value* emitArguments(Symbol* function, std::vector<Expr*> written, const std::vector<Expr*>& inputs) {
+    llvm::Value* emitArguments(Symbol* function, std::vector<Expr*> written, const std::vector<Expr*>& inputs, Expr& call) {
+        Expr* callExpr = &call;
+        Span callSpan = call.span;
         std::sort(written.begin(), written.end(), [](Expr* a, Expr* b) { return a->span.start < b->span.start; });
         std::unordered_map<Expr*, llvm::Value*> values;
         auto& params = static_cast<FunctionSemaType*>(function->type)->params;
@@ -1812,9 +1956,18 @@ class Codegen {
                 llvm::AllocaInst* held = makeAlloca(handle->getType(), "lent");
                 irbuilder.CreateStore(handle, held);
                 values[arg] = held;
+                // only a name is lent to be written, so its guards are its own, and the array's, when its type has a predicate
+                if (stripped(arg)->kind == ExprKind::Identifier) argumentGuards[arg] = guardWhole(placeAddress(*arg), arg->type, arg->span, rootGuards(*arg));
                 continue;
             }
-            values[arg] = slot < params.size() && asView(params[slot]) ? placeAddress(*arg) : emitExpr(*arg);
+            if (slot < params.size() && asView(params[slot])) {
+                // a view of something with a predicate that isn't the input's type, like a refinement lent as its base, guards it too
+                auto [address, guards] = guardedPlace(*arg, unview(params[slot]) != arg->type);
+                values[arg] = address;
+                argumentGuards[arg] = guards;
+                continue;
+            }
+            values[arg] = emitExpr(*arg);
         }
         std::vector<llvm::Value*> args;
         for (size_t i = 0; i < inputs.size(); i++) {
@@ -1833,7 +1986,33 @@ class Codegen {
             }
             if (owns(type) && !input.decl->isOwned && !temporaries.empty()) temporaries.back().push_back({args.back(), type, false});
         }
-        return emitCall(functionOf(function), args);
+        // each view input's guards follow the inputs, where a default's have none
+        std::vector<llvm::Value*> guards;
+        for (size_t i = 0; i < inputs.size(); i++) {
+            if (!asView(params[i])) continue;
+            auto found = inputs[i] ? argumentGuards.find(inputs[i]) : argumentGuards.end();
+            guards.push_back(found != argumentGuards.end() ? found->second : noGuard());
+        }
+        // a view the call yields could be inside of any argument it views, and anything outside it
+        llvm::Value* yielded = noGuard();
+        if (asView(static_cast<FunctionSemaType*>(function->type)->returns)) {
+            for (Expr* arg : written) {
+                auto found = argumentGuards.find(arg);
+                if (found == argumentGuards.end()) continue;
+                // a lent array's value is the handle made for the call, whose guards already have the array's own
+                yielded = joinGuards(yielded, sema.isLent(arg) ? found->second : guardWhole(values[arg], arg->type, arg->span, found->second));
+            }
+            calledGuards[callExpr] = yielded;
+        }
+        for (Expr* arg : written) argumentGuards.erase(arg);
+        bool isExtern = function->function->body == nullptr;
+        if (!isExtern) args.insert(args.end(), guards.begin(), guards.end());
+        llvm::Value* result = emitCall(functionOf(function), args);
+        // an extern can't check what its inputs are inside of, so its caller does once it returns
+        if (isExtern) {
+            for (llvm::Value* chain : guards) checkGuards(chain, callSpan);
+        }
+        return result;
     }
 
     // calls a function, where a void function's call has no value
@@ -1842,9 +2021,146 @@ class Codegen {
         return f->getReturnType()->isVoidTy() ? nullptr : result;
     }
 
+    // traps unless a value holds a type's predicate, a refinement's or a product's invariant, where span is what the message calls the value
+    void checkRefinement(llvm::Value* value, NamedSemaType& refinement, Span span) {
+        if (refinement.predicate == nullptr || refinement.binder == nullptr) return;
+        llvm::AllocaInst* slot = makeAlloca(value->getType(), "checked");
+        irbuilder.CreateStore(value, slot);
+        llvm::Value* holds = irbuilder.CreateCall(holdsFunction(refinement), {slot});
+        trapIf(irbuilder.CreateNot(holds), brokenMessage(span, refinement), span);
+    }
+
+    // what a trap says about a value that doesn't hold its type's predicate
+    std::string brokenMessage(Span span, NamedSemaType& named) {
+        return brokenMessage(quoted(span), named);
+    }
+    std::string brokenMessage(const std::string& what, NamedSemaType& named) {
+        return what + " isn't a " + named.name + ", since it doesn't hold " + quoted(named.predicate->span);
+    }
+
+    // the function that tells whether the value at an address holds a type's predicate, which is defined once every function is, so the predicate runs in a function of its own wherever it's checked
+    llvm::Function* holdsFunction(NamedSemaType& named) {
+        auto found = holdsFunctions.find(&named);
+        if (found != holdsFunctions.end()) return found->second;
+        auto* type = llvm::FunctionType::get(irbuilder.getInt1Ty(), {irbuilder.getPtrTy()}, false);
+        llvm::Function* f = llvm::Function::Create(type, llvm::Function::InternalLinkage, symbolPrefix + "." + named.name + ".holds", *module);
+        holdsOrder.push_back(&named);
+        return holdsFunctions[&named] = f;
+    }
+    std::unordered_map<NamedSemaType*, llvm::Function*> holdsFunctions;
+    std::vector<NamedSemaType*> holdsOrder;
+
+    // emits a predicate's function, with the predicate's name for the value holding the address it's given, where defining one can need another, for a product holding a refined field
+    void defineHolds(NamedSemaType& named) {
+        llvm::Function* f = holdsFunctions.at(&named);
+        irbuilder.SetInsertPoint(llvm::BasicBlock::Create(context, "definition", f));
+        beginFunction(f, nullptr, {}, named.predicate->span, true);
+        llvm::AllocaInst* slot = makeAlloca(lower(named.binder->type), named.binder->name);
+        irbuilder.CreateStore(irbuilder.CreateLoad(lower(named.binder->type), f->getArg(0)), slot);
+        locals[named.binder] = slot;
+        llvm::Value* holds = withTemporaries([&] { return emitExpr(*named.predicate); });
+        Located located(irbuilder, debug.get(), named.predicate->span);
+        if (!irbuilder.GetInsertBlock()->getTerminator()) irbuilder.CreateRet(holds);
+        endFunction();
+    }
+
+    // a guard says what a view is inside of that has a predicate, which writing through the view can break: the object's address, its predicate's function, the trap's message, and the guards outside it, where a guard with no object joins two chains, for a view a call yields from more than one input
+    llvm::StructType* guardType() {
+        return llvm::StructType::get(context, {irbuilder.getPtrTy(), irbuilder.getPtrTy(), irbuilder.getPtrTy(), irbuilder.getPtrTy(), irbuilder.getPtrTy()});
+    }
+
+    // makes a guard for an object with a predicate, in front of the chain outside it
+    llvm::Value* makeGuard(llvm::Value* object, NamedSemaType& named, const std::string& message, llvm::Value* outside) {
+        llvm::StructType* type = guardType();
+        llvm::AllocaInst* guard = makeAlloca(type, "guard");
+        irbuilder.CreateStore(object, irbuilder.CreateStructGEP(type, guard, 0));
+        irbuilder.CreateStore(holdsFunction(named), irbuilder.CreateStructGEP(type, guard, 1));
+        irbuilder.CreateStore(irbuilder.CreateGlobalString(message), irbuilder.CreateStructGEP(type, guard, 2));
+        irbuilder.CreateStore(outside, irbuilder.CreateStructGEP(type, guard, 3));
+        irbuilder.CreateStore(noGuard(), irbuilder.CreateStructGEP(type, guard, 4));
+        return guard;
+    }
+
+    // joins two chains of guards, so both are checked, where an empty one joins as the other
+    llvm::Value* joinGuards(llvm::Value* a, llvm::Value* b) {
+        if (llvm::isa<llvm::ConstantPointerNull>(a)) return b;
+        if (llvm::isa<llvm::ConstantPointerNull>(b)) return a;
+        llvm::StructType* type = guardType();
+        llvm::AllocaInst* guard = makeAlloca(type, "guards");
+        irbuilder.CreateStore(noGuard(), irbuilder.CreateStructGEP(type, guard, 0));
+        irbuilder.CreateStore(noGuard(), irbuilder.CreateStructGEP(type, guard, 1));
+        irbuilder.CreateStore(noGuard(), irbuilder.CreateStructGEP(type, guard, 2));
+        irbuilder.CreateStore(a, irbuilder.CreateStructGEP(type, guard, 3));
+        irbuilder.CreateStore(b, irbuilder.CreateStructGEP(type, guard, 4));
+        return guard;
+    }
+
+    // the chain with no guards in it
+    llvm::Constant* noGuard() {
+        return llvm::ConstantPointerNull::get(irbuilder.getPtrTy());
+    }
+
+    // checks every guard in a chain after a write, trapping at the write's line with the first one that doesn't hold
+    void checkGuards(llvm::Value* chain, Span span) {
+        if (llvm::isa<llvm::ConstantPointerNull>(chain)) return;
+        irbuilder.CreateCall(guardsFunction(), {chain, irbuilder.getInt64(manager.getLineCol(span.start).line)});
+    }
+
+    // the function that walks a chain of guards, cheri.guards, which checks each object, then the chains it joins, outside in
+    llvm::Function* guardsFunction() {
+        std::string name = symbolPrefix + ".guards";
+        if (llvm::Function* existing = module->getFunction(name)) return existing;
+        auto* type = llvm::FunctionType::get(irbuilder.getVoidTy(), {irbuilder.getPtrTy(), irbuilder.getInt64Ty()}, false);
+        llvm::Function* f = llvm::Function::Create(type, llvm::Function::InternalLinkage, name, *module);
+        llvm::IRBuilder<> b(context);
+        llvm::BasicBlock* entry = llvm::BasicBlock::Create(context, "entry", f);
+        llvm::BasicBlock* visit = llvm::BasicBlock::Create(context, "visit", f);
+        llvm::BasicBlock* check = llvm::BasicBlock::Create(context, "check", f);
+        llvm::BasicBlock* fail = llvm::BasicBlock::Create(context, "fail", f);
+        llvm::BasicBlock* onward = llvm::BasicBlock::Create(context, "onward", f);
+        llvm::BasicBlock* done = llvm::BasicBlock::Create(context, "done", f);
+        llvm::StructType* guard = guardType();
+        llvm::Value* line = f->getArg(1);
+        b.SetInsertPoint(entry);
+        b.CreateBr(visit);
+        b.SetInsertPoint(visit);
+        llvm::PHINode* at = b.CreatePHI(b.getPtrTy(), 2);
+        at->addIncoming(f->getArg(0), entry);
+        b.CreateCondBr(b.CreateIsNull(at), done, check);
+        b.SetInsertPoint(check);
+        llvm::Value* object = b.CreateLoad(b.getPtrTy(), b.CreateStructGEP(guard, at, 0));
+        llvm::Value* holds = b.CreateLoad(b.getPtrTy(), b.CreateStructGEP(guard, at, 1));
+        // a guard that joins two chains has no object of its own
+        llvm::BasicBlock* test = llvm::BasicBlock::Create(context, "test", f, fail);
+        b.CreateCondBr(b.CreateIsNull(object), onward, test);
+        b.SetInsertPoint(test);
+        llvm::Value* isHeld = b.CreateCall(llvm::FunctionType::get(b.getInt1Ty(), {b.getPtrTy()}, false), holds, {object});
+        b.CreateCondBr(isHeld, onward, fail);
+        b.SetInsertPoint(fail);
+        b.CreateCall(trap(), {b.CreateLoad(b.getPtrTy(), b.CreateStructGEP(guard, at, 2)), line});
+        b.CreateUnreachable();
+        b.SetInsertPoint(onward);
+        b.CreateCall(f, {b.CreateLoad(b.getPtrTy(), b.CreateStructGEP(guard, at, 4)), line});
+        at->addIncoming(b.CreateLoad(b.getPtrTy(), b.CreateStructGEP(guard, at, 3)), onward);
+        b.CreateBr(visit);
+        b.SetInsertPoint(done);
+        b.CreateRetVoid();
+        return f;
+    }
+
+    // the address of a tuple's, a record's, or a fixed array's part at a position known when the program compiles, which is a field of a struct or an element of an array, by how the type is laid out
+    llvm::Value* partAt(SemaType* type, llvm::Value* address, size_t index) {
+        llvm::Type* layout = lower(type);
+        if (layout->isStructTy()) return irbuilder.CreateStructGEP(layout, address, static_cast<unsigned>(index));
+        return irbuilder.CreateGEP(layout, address, {irbuilder.getInt64(0), irbuilder.getInt64(index)});
+    }
+
     // emits an expression into the current block and returns its value, or null for void and never, which have none, where an owning value nothing moves is its statement's to free
     llvm::Value* emitExpr(Expr& e) {
         llvm::Value* value = emitValue(e);
+        if (auto checks = sema.refinementsOf(&e); checks && value) {
+            for (NamedSemaType* refinement : *checks) checkRefinement(value, *refinement, e.span);
+        }
         if (value && sema.isTemporary(&e) && !temporaries.empty()) temporaries.back().push_back({value, e.type, sema.isOnStack(&e)});
         return value;
     }
@@ -1958,6 +2274,9 @@ class Codegen {
                 return emitPack(static_cast<PackExpr&>(e));
             case ExprKind::Range:
                 return emitRange(static_cast<RangeExpr&>(e));
+            // a construction is its pack, laid out as the type it makes
+            case ExprKind::Construct:
+                return emitExpr(*static_cast<ConstructExpr&>(e).pack);
             case ExprKind::Index: {
                 if (isSlice(e)) return emitSlice(static_cast<IndexExpr&>(e));
                 // a range's elements aren't in memory, so one is worked out instead of loaded
@@ -1973,10 +2292,12 @@ class Codegen {
                     return emitMake(e, *call.callee, args, e.span);
                 }
                 if (call.callee->kind == ExprKind::TypeExpr) return emitConversion(*call.callee, *call.args[0].value, e.span);
+                // a defined type called on a value is that value, laid out the same way
+                if (sema.isNamedConversion(&e)) return emitExpr(*call.args[0].value);
                 std::vector<Expr*> written;
                 for (auto& arg : call.args) written.push_back(arg.value.get());
                 if (isMethod(*call.callee)) return emitMethod(*call.callee, *static_cast<MemberExpr&>(*call.callee).object, written, e.span);
-                return readView(e, emitArguments(static_cast<IdentifierExpr&>(*call.callee).decl, written, call.inputs));
+                return readView(e, emitArguments(static_cast<IdentifierExpr&>(*call.callee).decl, written, call.inputs, e));
             }
             // x |> f and f <| x are both f(x), and x |> f(b <- 2) is f(x, b <- 2)
             case ExprKind::Pipe: {
@@ -1993,7 +2314,7 @@ class Codegen {
                 if (callee->kind == ExprKind::TypeExpr && static_cast<TypeExprExpr&>(*callee).typeExpr->kind == TypeKind::Handle) return emitMake(e, *callee, written, e.span);
                 if (callee->kind == ExprKind::TypeExpr) return emitConversion(*callee, arg, e.span);
                 if (isMethod(*callee)) return emitMethod(*callee, arg, {written.begin() + 1, written.end()}, e.span);
-                return readView(e, emitArguments(static_cast<IdentifierExpr&>(*callee).decl, written, pipe.inputs));
+                return readView(e, emitArguments(static_cast<IdentifierExpr&>(*callee).decl, written, pipe.inputs, e));
             }
             case ExprKind::Block: {
                 auto& block = static_cast<BlockExpr&>(e);
@@ -2152,7 +2473,12 @@ class Codegen {
                 // a pack takes the value apart, and when any of its names views its part, it's taken apart where it is, so those names hold their parts' addresses and the rest copy theirs
                 if (let.pattern->kind == PatternKind::Pack) {
                     bool isView = bindsView(*let.pattern);
-                    bindParts(*let.pattern, isView ? placeAddress(*let.init) : emitExpr(*let.init), let.init->type, isView);
+                    if (!isView) {
+                        bindParts(*let.pattern, emitExpr(*let.init), let.init->type, false);
+                        break;
+                    }
+                    auto [address, guards] = guardedPlace(*let.init, false);
+                    bindParts(*let.pattern, address, let.init->type, true, guards, quoted(let.init->span));
                     break;
                 }
                 // let _ <- init binds nothing, but init still has to run
@@ -2164,8 +2490,10 @@ class Codegen {
                 // a binding outside every function is a global, and an immutable one whose initializer folds to a constant needs no code at all, while anything else is stored each time its let runs, which a top-level loop can make more than once
                 // a view holds the address of the place it's made from
                 if (symbol->isView) {
-                    llvm::Value* address = placeAddress(*let.init);
+                    // a view of something with a predicate that isn't its type, like a refinement viewed as its base, guards it too
+                    auto [address, guards] = guardedPlace(*let.init, symbol->type != let.init->type);
                     irbuilder.CreateStore(address, symbol->owner == 0 ? static_cast<llvm::Value*>(makeGlobal(symbol)) : makeSlot(symbol));
+                    setGuards(symbol, guards);
                     break;
                 }
                 if (symbol->owner == 0) {
@@ -2197,7 +2525,14 @@ class Codegen {
                 }
                 // the place is found first, so an element's index runs, and is checked, before the value, the order they're written in
                 SemaType* type = assign.place->type;
+                // what the place is inside of that has an invariant is found on the way to it, so it's checked again without running the place twice
+                auto invariants = sema.invariantsOf(&assign);
+                if (invariants) {
+                    for (auto& [object, named] : *invariants) objectAddresses[object] = nullptr;
+                }
                 llvm::Value* address = placeAddress(*assign.place);
+                // a write through a view checks what the view is inside of, whose guards it was given
+                llvm::Value* guards = rootGuards(*assign.place);
                 if (op == TokenKind::AmpAmp || op == TokenKind::BarBar) {
                     llvm::Value* current = irbuilder.CreateLoad(lower(type), address);
                     irbuilder.CreateStore(shortCircuit(op == TokenKind::AmpAmp, current, type, *assign.value), address);
@@ -2212,6 +2547,14 @@ class Codegen {
                 // what an owning place held is freed before the new value goes in: an element or a pointer's value always holds something, and a binding does unless it moved
                 if (owns(type) && (assign.place->kind == ExprKind::Index || sema.isReplacing(&assign))) drop(irbuilder.CreateLoad(lower(type), address), type);
                 irbuilder.CreateStore(value, address);
+                if (invariants) {
+                    for (auto& [object, named] : *invariants) {
+                        llvm::Value* at = objectAddresses[object];
+                        if (at) checkRefinement(irbuilder.CreateLoad(lower(named), at), *named, object->span);
+                    }
+                    for (auto& [object, named] : *invariants) objectAddresses.erase(object);
+                }
+                checkGuards(guards, assign.place->span);
                 break;
             }
             // an expression statement is only there for what it does, since sema made every value be used or discarded
@@ -2298,11 +2641,11 @@ class Codegen {
                 }
                 TupleSemaType* tuple = asTuple(type);
                 for (size_t i = 0; i < elems.size(); i++) {
-                    SemaType* part = tuple ? tuple->elements[i] : asArray(type)->element;
+                    size_t at = fieldAt(static_cast<PackPattern&>(pattern), i);
+                    SemaType* part = tuple ? tuple->elements[at] : asArray(type)->element;
                     llvm::Value* partAddress = nullptr;
-                    if (address && tuple) partAddress = irbuilder.CreateStructGEP(lower(type), address, static_cast<unsigned>(i));
-                    if (address && !tuple) partAddress = irbuilder.CreateGEP(lower(type), address, {irbuilder.getInt64(0), irbuilder.getInt64(i)});
-                    testPattern(*elems[i].pattern, irbuilder.CreateExtractValue(value, {static_cast<unsigned>(i)}), partAddress, part, equality, fail);
+                    if (address) partAddress = partAt(type, address, at);
+                    testPattern(*elems[i].pattern, irbuilder.CreateExtractValue(value, {static_cast<unsigned>(at)}), partAddress, part, equality, fail);
                 }
                 return;
             }
@@ -2312,19 +2655,31 @@ class Codegen {
     }
 
     // binds the names an arm's pattern binds: a name holds its part's value, or its part's address when it's a view, where an array on the heap's parts are where its handle points
-    void bindArm(Pattern& pattern, llvm::Value* value, llvm::Value* address, SemaType* type) {
+    void bindArm(Pattern& pattern, llvm::Value* value, llvm::Value* address, SemaType* type, llvm::Value* guards = nullptr, const std::string& what = "") {
+        if (guards == nullptr) guards = noGuard();
+        // a trap calls the part by what it takes apart at the top, and by its pattern inside
+        std::string called = what.empty() ? quoted(pattern.span) : what;
         if (pattern.kind == PatternKind::Binder) {
             Symbol* symbol = static_cast<BinderPattern&>(pattern).decl;
             if (symbol) irbuilder.CreateStore(symbol->isView ? address : value, makeSlot(symbol));
+            if (symbol && symbol->isView) setGuards(symbol, guardWhole(address, type, called, guards));
+            return;
+        }
+        // a set-builder's name was bound for its predicates, and gets its guards once its arm is the one that runs
+        if (pattern.kind == PatternKind::SetBuilder) {
+            bindArm(*static_cast<SetBuilderPattern&>(pattern).binder, value, address, type, guards, what);
             return;
         }
         if (pattern.kind != PatternKind::Pack) return;
+        // what's taken apart is inside of this part, which writing through its names can break
+        if (address) guards = guardWhole(address, type, called, guards);
         auto& elems = static_cast<PackPattern&>(pattern).elems;
         HandleSemaType* heap = asHeapArray(type);
         TupleSemaType* tuple = asTuple(type);
         for (size_t i = 0; i < elems.size(); i++) {
-            unsigned at = static_cast<unsigned>(i);
-            SemaType* partType = heap ? heap->element : tuple ? tuple->elements[i] : asArray(type)->element;
+            size_t field = heap ? i : fieldAt(static_cast<PackPattern&>(pattern), i);
+            unsigned at = static_cast<unsigned>(field);
+            SemaType* partType = heap ? heap->element : tuple ? tuple->elements[field] : asArray(type)->element;
             llvm::Value* partAddress = nullptr;
             llvm::Value* part = nullptr;
             if (heap) {
@@ -2332,10 +2687,9 @@ class Codegen {
                 part = irbuilder.CreateLoad(lower(heap->element), partAddress);
             } else {
                 part = irbuilder.CreateExtractValue(value, {at});
-                if (address && tuple) partAddress = irbuilder.CreateStructGEP(lower(type), address, at);
-                if (address && !tuple) partAddress = irbuilder.CreateGEP(lower(type), address, {irbuilder.getInt64(0), irbuilder.getInt64(i)});
+                if (address) partAddress = partAt(type, address, field);
             }
-            bindArm(*elems[i].pattern, part, partAddress, partType);
+            bindArm(*elems[i].pattern, part, partAddress, partType, guards);
         }
     }
 
@@ -2344,7 +2698,9 @@ class Codegen {
         llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
         // a subject whose arms view its parts is found where it is, so they can hold their addresses
         bool isViewed = match.subject && std::any_of(match.arms.begin(), match.arms.end(), [&](const MatchArm& arm) { return bindsView(*arm.pattern); });
-        llvm::Value* address = isViewed ? placeAddress(*match.subject) : nullptr;
+        llvm::Value* address = nullptr;
+        llvm::Value* guards = noGuard();
+        if (isViewed) std::tie(address, guards) = guardedPlace(*match.subject, false);
         llvm::Value* subject = isViewed ? irbuilder.CreateLoad(lower(match.subject->type), address) : match.subject ? emitExpr(*match.subject) : nullptr;
         // a literal pattern compares deeply by default, so floats compare by value, or shallowly with match (=, x), so floats compare bit for bit
         TokenKind equality = match.equality && match.equality->kind == TokenKind::Eq ? TokenKind::Eq : TokenKind::EqEq;
@@ -2360,7 +2716,7 @@ class Codegen {
             // the body: the names the pattern binds hold what they matched, then the statements run as their own scope
             irbuilder.SetInsertPoint(body);
             if (debug) debug->enterScope(arm.body->span);
-            if (match.subject) bindArm(*arm.pattern, subject, address, match.subject->type);
+            if (match.subject) bindArm(*arm.pattern, subject, address, match.subject->type, guards, quoted(match.subject->span));
             exits.push_back(Exit{TargetKind::Arm, std::nullopt, end, result, temporaries.size(), nullptr, nullptr});
             emitStmts(arm.body->stmts);
             if (!irbuilder.GetInsertBlock()->getTerminator()) dropAll(sema.dropsAt(&arm.body->stmts));
@@ -2428,6 +2784,8 @@ class Codegen {
     std::function<void()> beginForEach(RepeatExpr& repeat, llvm::BasicBlock* body, llvm::BasicBlock* leave, llvm::BasicBlock* next) {
         SemaType* type = repeat.source->type;
         Span span = repeat.source->span;
+        // an array's elements are views, which writing through can break what the array is inside of
+        llvm::Value* guards = noGuard();
         llvm::Value* last = nullptr;
         llvm::Value* isEmpty = nullptr;
         std::function<llvm::Value*(llvm::Value*)> element;
@@ -2443,12 +2801,14 @@ class Codegen {
             HandleSemaType* heap = asHeapArray(type);
             llvm::Value* length;
             llvm::Value* data;
+            auto [address, found] = guardedPlace(*repeat.source, true);
+            guards = found;
             if (heap) {
-                llvm::Value* handle = emitExpr(*repeat.source);
+                llvm::Value* handle = irbuilder.CreateLoad(lower(type), address);
                 data = irbuilder.CreateExtractValue(handle, {0});
                 length = irbuilder.CreateExtractValue(handle, {1});
             } else {
-                data = placeAddress(*repeat.source);
+                data = address;
                 length = irbuilder.getInt64(asArray(type)->size);
             }
             isEmpty = irbuilder.CreateICmpEQ(length, irbuilder.getInt64(0));
@@ -2475,13 +2835,21 @@ class Codegen {
         if (repeat.binder->kind == PatternKind::Pack) {
             SemaType* each = asRange(type) ? asRange(type)->element : elementOf(type);
             bool isAddress = !asRange(type);
-            return [this, &repeat, index, counter, element, each, isAddress] { bindParts(*repeat.binder, element(irbuilder.CreateLoad(counter, index)), each, isAddress); };
+            std::string what = "an element of " + quoted(repeat.source->span);
+            return [this, &repeat, index, counter, element, each, isAddress, guards, what] { bindParts(*repeat.binder, element(irbuilder.CreateLoad(counter, index)), each, isAddress, guards, what); };
         }
         Symbol* symbol = repeat.binder->kind == PatternKind::Binder ? static_cast<BinderPattern&>(*repeat.binder).decl : nullptr;
         if (symbol == nullptr) return nullptr;
-        return [this, symbol, index, counter, element] {
+        return [this, symbol, index, counter, element, guards] {
             irbuilder.CreateStore(element(irbuilder.CreateLoad(counter, index)), makeSlot(symbol));
+            if (symbol->isView) setGuards(symbol, guards);
         };
+    }
+
+    // the part an element of a pack pattern takes apart: a record pattern's field, by its name, or otherwise its position
+    size_t fieldAt(const PackPattern& pack, size_t i) {
+        const std::vector<size_t>* parts = sema.partsOf(&pack);
+        return parts ? (*parts)[i] : i;
     }
 
     // whether any name a pattern binds is a view
@@ -2497,7 +2865,10 @@ class Codegen {
     }
 
     // binds the names a pattern takes apart from a value of a type, or from the address of one when isAddress, which is how a view's names view its parts: a name holds its part, or its part's address when it's a view, a part bound to _ is freed, since the whole was moved into its parts, and a pack goes on into each element
-    void bindParts(Pattern& pattern, llvm::Value* value, SemaType* type, bool isAddress) {
+    void bindParts(Pattern& pattern, llvm::Value* value, SemaType* type, bool isAddress, llvm::Value* guards = nullptr, const std::string& what = "") {
+        if (guards == nullptr) guards = noGuard();
+        // a trap calls the part by what it takes apart at the top, and by its pattern inside
+        std::string called = what.empty() ? quoted(pattern.span) : what;
         switch (pattern.kind) {
             case PatternKind::Wildcard:
                 if (!isAddress && owns(type)) drop(value, type);
@@ -2506,6 +2877,7 @@ class Codegen {
                 Symbol* symbol = static_cast<BinderPattern&>(pattern).decl;
                 if (symbol == nullptr) return;
                 llvm::Value* held = symbol->isView || !isAddress ? value : irbuilder.CreateLoad(lower(type), value);
+                if (symbol->isView) setGuards(symbol, guardWhole(value, type, called, guards));
                 if (symbol->owner != 0) {
                     irbuilder.CreateStore(held, makeSlot(symbol));
                     return;
@@ -2519,18 +2891,23 @@ class Codegen {
             case PatternKind::Pack: {
                 auto& pack = static_cast<PackPattern&>(pattern);
                 TupleSemaType* tuple = asTuple(type);
+                std::vector<bool> isTaken(tuple ? tuple->elements.size() : 0, false);
+                if (isAddress) guards = guardWhole(value, type, called, guards);
                 for (size_t i = 0; i < pack.elems.size(); i++) {
-                    unsigned at = static_cast<unsigned>(i);
-                    SemaType* part = tuple ? tuple->elements[i] : asArray(type)->element;
+                    size_t field = fieldAt(pack, i);
+                    if (tuple) isTaken[field] = true;
+                    SemaType* part = tuple ? tuple->elements[field] : asArray(type)->element;
                     llvm::Value* piece;
                     if (!isAddress) {
-                        piece = irbuilder.CreateExtractValue(value, {at});
-                    } else if (tuple) {
-                        piece = irbuilder.CreateStructGEP(lower(type), value, at);
+                        piece = irbuilder.CreateExtractValue(value, {static_cast<unsigned>(field)});
                     } else {
-                        piece = irbuilder.CreateGEP(lower(type), value, {irbuilder.getInt64(0), irbuilder.getInt64(i)});
+                        piece = partAt(type, value, field);
                     }
-                    bindParts(*pack.elems[i].pattern, piece, part, isAddress);
+                    bindParts(*pack.elems[i].pattern, piece, part, isAddress, guards);
+                }
+                // the fields a record pattern's ... leaves out are freed, like a part bound to _, since the whole was moved into its parts
+                for (size_t field = 0; field < isTaken.size() && !isAddress; field++) {
+                    if (!isTaken[field] && owns(tuple->elements[field])) drop(irbuilder.CreateExtractValue(value, {static_cast<unsigned>(field)}), tuple->elements[field]);
                 }
                 return;
             }
@@ -2588,10 +2965,19 @@ class Codegen {
         auto& signature = static_cast<FunctionSemaType&>(*fn.decl->type);
         beginFunction(f, signature.returns, signature.params, fn.span);
         returnsView = asView(signature.returns) != nullptr;
+        size_t hidden = fn.inputs.size();
         for (size_t i = 0; i < fn.inputs.size(); i++) {
             Symbol* symbol = fn.inputs[i].decl;
             (f->args().begin() + i)->setName(symbol->name);
             irbuilder.CreateStore(f->args().begin() + i, makeSlot(symbol, i + 1));
+            // a view input's guards come after every input
+            if (asView(signature.params[i])) {
+                llvm::Value* guards = f->getArg(hidden++);
+                guards->setName(std::string(symbol->name) + ".guards");
+                llvm::AllocaInst* slot = makeAlloca(irbuilder.getPtrTy(), std::string(symbol->name) + ".guards");
+                irbuilder.CreateStore(guards, slot);
+                guardSlots[symbol] = slot;
+            }
         }
         // the body is the function's own scope, so a yield at its top level returns
         exits.push_back(Exit{TargetKind::Function, fn.name.text, nullptr, nullptr, temporaries.size(), nullptr, nullptr});
@@ -2660,6 +3046,8 @@ public:
                 if (fn->inputs[i].fallback) defineDefault(*fn, i);
             }
         }
+        // a predicate's function can check another's, so the list grows as they're defined
+        for (size_t i = 0; i < holdsOrder.size(); i++) defineHolds(*holdsOrder[i]);
         // the entry point is the start declared at the top of the file, looking through attributes, and not one nested in a top-level block, which gets the same prefix
         for (auto& stmt : program) {
             Stmt* top = stmt.get();

@@ -128,4 +128,6 @@ inline constexpr Code breakKeyword{"P060", "3.8"};
 inline constexpr Code continueKeyword{"P061", "3.8"};
 // a slice is written 'xs[a, ..., <b]'
 inline constexpr Code colonSlice{"P062", "2.9"};
+// a record pattern names a field with '->', '[x -> 0, ...]'
+inline constexpr Code patternFieldArrow{"P063", "3.6"};
 }

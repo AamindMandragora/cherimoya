@@ -143,7 +143,7 @@ pack, range, and set-builder patterns
 match (x) {
     [true, _] -> { }
     [x, y] -> { }
-    [x <- 0, y <- py] -> { }
+    [x -> 0, y -> py] -> { }
     [] -> { }
     [..., <0] -> { }
     [0, ..., 100] -> { }
@@ -220,7 +220,7 @@ patterns in let
 ================================================================================
 
 let [q, r] <- divmod(17, 5);
-let [x <- px, y <- _] <- p;
+let [x -> px, y -> _] <- p;
 let Some[d] <- o;
 let -1 <- x;
 let take <- 1;
@@ -424,3 +424,41 @@ match (x) {
             operand: (identifier)
             operand: (integer)))
         body: (block)))))
+
+================================================================================
+Record patterns
+================================================================================
+
+match (p) {
+    [x -> 0, ...] -> { }
+    [y -> b, x -> a] -> { }
+}
+let [count -> n, ...] <- bag;
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (expressionStatement
+    (matchExpression
+      subject: (identifier)
+      arm: (matchArm
+        pattern: (packPattern
+          (namedPattern
+            name: (identifier)
+            pattern: (integer)))
+        body: (block))
+      arm: (matchArm
+        pattern: (packPattern
+          (namedPattern
+            name: (identifier)
+            pattern: (identifier))
+          (namedPattern
+            name: (identifier)
+            pattern: (identifier)))
+        body: (block))))
+  (letStatement
+    pattern: (packPattern
+      (namedPattern
+        name: (identifier)
+        pattern: (identifier)))
+    value: (identifier)))

@@ -9,7 +9,7 @@ Cherimoya is a compiled systems language aimed at the gap between C++ and Rust, 
 The surface syntax is built on a **data-flow metaphor**, carried by the **flow tokens**:
 
 - **`<-` (values flow backward)** into whatever receives them: bindings, assignment, named arguments and defaults, construction from a pack, membership clauses, generic defaults, and imports.
-- **`->` (definitions flow forward):** inputs, then a body. It appears only in function definitions, closures, and match arms.
+- **`->` (definitions flow forward):** inputs, then a body. It appears only in function definitions, closures, match arms, and record patterns, `[x -> px, ...]`, where a field's value flows forward into what it matches.
 - **`-|`** yields: it leaves a scope, optionally with a value.
 
 The pipes **`|>` and `<|`** feed a value into a function, forward or backward.
@@ -196,16 +196,16 @@ A call is `(` in LED position, at level 1, so it binds tighter than every prefix
 **Construction from a pack** builds aggregate values, at the postfix level:
 
 - `Point <- [1.0, 2.0]` is positional.
-- `Point <- [y <- 2.0, x <- 1.0]` uses named fields, in any order.
+- `Point <- [y <- 2.0, x <- 1.0]` uses named fields, in any order, and a field it leaves out takes its default, `Point <- [x <- 1.0]` with `type Point <- [x :: f64, y :: f64 <- 0.0];`. A field with no default has to be given: `cherimoya requires every field of 'Point' to have a value, please give 'y' one, like 'y <- ...'` (S115).
 - `Some <- [x]` builds a sum variant. A payload-free variant is a bare name: `None`.
 - `Vec2 <- [1.0, 2.0] <+> Vec2 <- [3.0, 4.0]` needs no parentheses.
 
-In an expression, an infix `<-` is only ever construction, so it must be followed by `[`. Its left side has to be a type or a variant. At the top of a statement or a comprehension clause, `<-` ends the expression instead (3.3, 2.7).
+In an expression, an infix `<-` is only ever construction, so it must be followed by `[`. Its left side has to be a type or a variant: a value there is S117, and a type nothing defines is S116. A type that isn't made of parts, like a newtype of an integer, is made by calling it instead: `cherimoya uses a call for making a 'NodeId' from one value instead of construction as follows: NodeId(3)` (S118). A product with an invariant checks it once the value is made. At the top of a statement or a comprehension clause, `<-` ends the expression instead (3.3, 2.7).
 
 **Calling a type** converts or makes a value:
 
 - `i32(x)`, `f16(n)`, `ascii(r)`, `fool(t)`: a conversion between numbers, characters, and fuzzy booleans, with the rules in 5.5–5.9. Widening is free, and anything that can lose a value traps unless it's proven safe, or wraps or saturates into a wrapping type.
-- `NodeId(3)` and `i64u(id)`: a newtype conversion, both ways.
+- `NodeId(3)` and `i64u(id)`: a newtype conversion, both ways, which costs nothing, since a newtype is laid out like what it's made of. `Percent(x)` makes a refinement from its base, checking the predicate, and `Point([1.0, 2.0])` a product from its record.
 - `arr[n, mut T]()`, `arr[n, mut T](fill)`, `arr[n, mut T](_)`, `arr[T](seq)`, and `ptr[T](v)` make arrays and handles (4.3).
 - A conversion takes one unnamed value, and `x |> i8` converts too.
 
@@ -360,8 +360,10 @@ let variance <- m[2] / m[0] - mean * mean;
 - **Tuple types** are written `[i64, f64]`, and `[]` is the same type as `()`.
 - **Equality:** tuples compare with `=`, `!=`, `==`, and `!==`, element by element. Nothing orders them until `Ord` arrives with protocols.
 - **Ownership:** a tuple owns what its elements own, so one holding an `arr[T]` moves, and is freed element by element.
-- **A named pack** `[x <- 1.0, y <- 2.0]` is an anonymous record, typed structurally, with type `[x :: f64, y :: f64]`. `::` only ever introduces a type, so record values always use `<-`. Fields are accessed with `.x` and by position with `[0]`. Inside a pack, `name <- value` is always a named element, even when the value is a pack which is a construction when `name` is a type.
-- **Record fields** can have defaults, the way inputs do.
+- **A named pack** `[x <- 1.0, y <- 2.0]` is an anonymous record, typed structurally, with type `[x :: f64, y :: f64]`. `::` only ever introduces a type, so record values always use `<-`. Fields are accessed with `.x` and by position with `[0]`, and a field a value doesn't have lists the ones it does (S113). A field is a place like a tuple's element, so `p.x <- 1.0` writes it when `p` is `mut`. Inside a pack, `name <- value` is always a named element, even when the value is a pack which is a construction when `name` is a type. A pack's elements are all named or all unnamed (S114), and a name can't be given twice (S111).
+- **Field order counts:** `[x :: f64, y :: f64]` and `[y :: f64, x :: f64]` are different types. Where a record is expected, a named pack can name its fields in any order, and they go where the record has them.
+- **Records and tuples convert both ways** where a type asks for it, when they have the same types in the same order: a `[x :: f64, y :: f64]` is a `[f64, f64]`, which is an `arr[2, f64]`, and back. A record is laid out exactly like the tuple of its types, so converting costs nothing. Two records convert only when their names match too.
+- **Record fields** can have defaults, the way inputs do, in a type definition's own record, `type Point <- [x :: f64, y :: f64 <- 0.0];`, which a named pack or a construction leaving the field out takes. A record written anywhere else is only its shape, so it can't have them: `cherimoya requires a field's default to be in a type definition, please define the record with 'type Name <- [...];', since a record written anywhere else is only its shape` (S110). A default can't read a local of the function the type is defined in (S112).
 - **A pack containing views** (such as `[peek A, peek B]`) is peek-like (4.7).
 - **Void** is written `()` in signatures. `()` and `(a, b)` in an expression are errors in the uses form that points at packs, with a fix that turns the parentheses into brackets.
 
@@ -373,7 +375,7 @@ A dictionary literal is a pack of pairs, converted through the expected type:
 let ages :: Map[string, i64] <- [["ada", 36], ["alan", 41]];
 ```
 
-`->` is never a key/value separator. Writing one inside a pack gets a uses-form diagnostic pointing at the pair form.
+`->` is never a key/value separator. Writing one inside a pack gets a uses-form diagnostic pointing at the pair form, or, after a name, at `<-`, since `[x -> 1]` is how a record pattern is written (S122).
 
 ### 2.12 Closures
 
@@ -458,7 +460,7 @@ let [xs :: peek, n] <- pair;                 # a view of one part, a copy of the
 - **`wit` bindings:** `let n0 :: wit <- nodeCount(g);` creates a verifier-only value. It may appear only in `wit`, `assert`, and refinement contexts, never flows into runtime values, and costs nothing at run time.
 - **Top-level bindings** are globals (6.4).
 
-**Destructuring.** A pack pattern takes a tuple or a fixed array apart, binding each of its values to a name.
+**Destructuring.** A pack pattern takes a tuple or a fixed array apart, binding each of its values to a name, and a record pattern takes a record apart by its fields' names, `let [y -> b, x -> a] <- p;` or `let [count -> n, ...] <- bag;`, where the fields `...` leaves out are freed right there, like a part bound to `_`.
 - **Shape:** the pattern has a name or `_` for every value, and packs nest: `cherimoya expected 2 names to take apart '[i64, bool]', got 3 instead` (S104). Only names, `_`, and packs of them can be bound, since a binding always binds; a literal in the pattern is S105, which points at `match`.
 - **Types:** each name says its own type, whether it's `mut`, and whether it's a view, in the pattern, `[q :: mut, r :: i8, s :: peek]`. A type after the whole pattern is S106, with a fix that rewrites the pattern, `[g, h] :: mut` into `[g :: mut, h :: mut]` and `[a :: mut, b] :: peek` into `[a :: peek mut, b :: peek]`. The types a pattern says guide a pack written right there, so in `let [r :: i8, b] <- [1, true];` the `1` is an `i8`. Assigning to a name that isn't `mut` is S040, with a fix that adds `:: mut` in the pattern.
 - **Ownership:** the whole moves into its parts, so it can't be used afterwards, and a part bound to `_` is freed right there.
@@ -587,7 +589,7 @@ match {
 - binders, visible only in their own arm. A bare name is a binder unless it names a payload-free variant.
 - variants with nested patterns, like `Some[['0', ..., '9']]`
 - packs: `[true, _]`, `[a, [b, 'x']]`, which match a tuple's or a fixed array's elements one by one, and an array on the heap with as many elements as the pack has, `[]`, `[a]`, `[a, b]`. A pack of the wrong length for a tuple or a fixed array is an error.
-- records: `[x <- 0, y <- py]`
+- records: `[x -> 0, y -> py]`, where each field flows forward into the pattern it has to match, the way `->` always flows, so a field is never written like it's being given a value: `cherimoya uses '->' for a record pattern's field instead of '<-' as follows: [x -> 0, ...]` (P063), with a fix. A record pattern names every field, in any order, or ends with `...` to match the rest with anything, `[x -> 0, ...]`: `cherimoya requires a record pattern to name every field of 'Point', please name 'y' or end it with '...'` (S119), with a fix for each. `...` after named values is only ever a record pattern's, so a value written with it is S120. A field a record doesn't have is S113, and coverage counts the fields a pattern leaves out as `_`.
 - ranges, which match the values the range has: inclusive, exclusive, and one-sided, of the subject's type. A strided range matches only its members, so `[0, 2, ..., 254]` matches the even bytes. A float range never has NaN.
 - set-builder predicates such as `[x : x % 2 = 0 && x > 0]`, which name the subject for their predicates, each a `bool`, and match when every one holds. They subsume guard clauses.
 
@@ -922,15 +924,20 @@ Every type definition has the form `type Name[generics] <- RHS;`:
 
 | Form | Example | Meaning |
 |---|---|---|
-| newtype | `type NodeId <- i64u;` | a distinct type, explicit conversion both ways, not inheriting the underlying type's protocol implementations |
-| refinement | `type Percent <- i64 {p : 0 <= p <= 100};` | a subtype that substitutes into its base. Values flow in when the predicate is proven, or are checked per tier. Inherits protocol implementations |
-| product | `type Point <- [x :: f64, y :: f64];` | a newtype over a record, optionally with an invariant `[...] {p : ...};` |
+| newtype | `type NodeId <- i64u;` | a distinct type, explicit conversion both ways, inheriting the underlying type's operators and protocol implementations, which it can override or delete. `NodeId + NodeId` is a `NodeId`, and a `NodeId` never mixes with an `i64u` |
+| refinement | `type Percent <- i64 {p : 0 <= p <= 100};` | a subtype that substitutes into its base. Values flow in when the predicate is proven, or are checked per tier. Inherits protocol implementations, and its operators give its base's type, so `Percent + i64` is an `i64` |
+| product | `type Point <- [x :: f64, y :: f64];` | a newtype over a record, which inherits like one, and only ever matches itself, optionally with an invariant `[...] {p : ...};` |
 | sum | `type Shape <- Circle[f64] \| Rect[f64, f64];` | tagged, two or more alternatives |
 | enum | `type Dir <- N \| E \| S \| W;` | a payload-free sum, iterable over its variants |
 | protocol | `type Ord[T] <- [let (a :: peek T, b :: peek T) -> cmp -> (r :: i64)];` | a pack of signatures, separated by commas, recognized by the leading `let` |
 | generic | `type Maybe[T] <- Some[T] \| None;` | |
 
 A single alternative is never a sum, so `type Wrapper <- Foo[i64];` is a newtype of `Foo[i64]`. Type aliases and unsafe unions don't exist.
+
+- **Where:** a type definition can go anywhere a function can, and is visible in its whole scope, like a function, so definitions can name each other in any order. Types and values are named apart, so a type and a value can share a name. A name no definition gives is `cherimoya requires a type to be defined to use it, please define 'Id' with 'type Id <- ...;'` (S116).
+- **Holding itself:** a type can hold itself only through a handle, `type Tree <- [value :: i64, children :: arr[Tree]];`, since holding itself directly would never end (S109).
+- **Literals and packs** written where a newtype or a product is expected take that type, so `let n :: NodeId <- 3;` and `let p :: Point <- [x <- 1.0, y <- 2.0];` need no conversion.
+- **Predicates run where values become the type:** a refinement's and an invariant's predicate is checked wherever a value flows in, is converted, or is constructed, and again after every write into a value that has one, whether it's an assignment to a field, `p.x <- -1.0`, or a write through a view of part of it, in the function that has the view or in any function it's passed to, so the trap points at the line of the write: `trap at line 4: 'p' isn't a Pos, since it doesn't hold 'p.x >= 0.0'`. Since it runs wherever the type is made, a predicate can't read a local of the function the type is defined in (S112).
 
 ### 5.2 Refinements
 

@@ -13534,108 +13534,158 @@
       ]
     },
     "packPattern": {
-      "type": "SEQ",
+      "type": "CHOICE",
       "members": [
         {
-          "type": "STRING",
-          "value": "["
-        },
-        {
-          "type": "CHOICE",
+          "type": "SEQ",
           "members": [
             {
-              "type": "SEQ",
+              "type": "STRING",
+              "value": "["
+            },
+            {
+              "type": "CHOICE",
               "members": [
                 {
-                  "type": "CHOICE",
+                  "type": "SEQ",
                   "members": [
                     {
-                      "type": "SYMBOL",
-                      "name": "_pattern"
-                    },
-                    {
-                      "type": "SYMBOL",
-                      "name": "namedPattern"
-                    },
-                    {
-                      "type": "SYMBOL",
-                      "name": "typedPattern"
-                    }
-                  ]
-                },
-                {
-                  "type": "CHOICE",
-                  "members": [
-                    {
-                      "type": "SEQ",
+                      "type": "CHOICE",
                       "members": [
                         {
-                          "type": "STRING",
-                          "value": ","
+                          "type": "SYMBOL",
+                          "name": "_pattern"
                         },
                         {
-                          "type": "CHOICE",
-                          "members": [
-                            {
-                              "type": "SYMBOL",
-                              "name": "_pattern"
-                            },
-                            {
-                              "type": "SYMBOL",
-                              "name": "namedPattern"
-                            },
-                            {
-                              "type": "SYMBOL",
-                              "name": "typedPattern"
-                            }
-                          ]
+                          "type": "SYMBOL",
+                          "name": "namedPattern"
                         },
                         {
-                          "type": "REPEAT",
-                          "content": {
-                            "type": "SEQ",
-                            "members": [
-                              {
-                                "type": "STRING",
-                                "value": ","
-                              },
-                              {
-                                "type": "CHOICE",
-                                "members": [
-                                  {
-                                    "type": "SYMBOL",
-                                    "name": "_pattern"
-                                  },
-                                  {
-                                    "type": "SYMBOL",
-                                    "name": "namedPattern"
-                                  },
-                                  {
-                                    "type": "SYMBOL",
-                                    "name": "typedPattern"
-                                  }
-                                ]
-                              }
-                            ]
-                          }
+                          "type": "SYMBOL",
+                          "name": "typedPattern"
                         }
                       ]
                     },
                     {
-                      "type": "BLANK"
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "SEQ",
+                          "members": [
+                            {
+                              "type": "STRING",
+                              "value": ","
+                            },
+                            {
+                              "type": "CHOICE",
+                              "members": [
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "_pattern"
+                                },
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "namedPattern"
+                                },
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "typedPattern"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "REPEAT",
+                              "content": {
+                                "type": "SEQ",
+                                "members": [
+                                  {
+                                    "type": "STRING",
+                                    "value": ","
+                                  },
+                                  {
+                                    "type": "CHOICE",
+                                    "members": [
+                                      {
+                                        "type": "SYMBOL",
+                                        "name": "_pattern"
+                                      },
+                                      {
+                                        "type": "SYMBOL",
+                                        "name": "namedPattern"
+                                      },
+                                      {
+                                        "type": "SYMBOL",
+                                        "name": "typedPattern"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "type": "BLANK"
+                        }
+                      ]
                     }
                   ]
+                },
+                {
+                  "type": "BLANK"
                 }
               ]
             },
             {
-              "type": "BLANK"
+              "type": "STRING",
+              "value": "]"
             }
           ]
         },
         {
-          "type": "STRING",
-          "value": "]"
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "["
+            },
+            {
+              "type": "SYMBOL",
+              "name": "namedPattern"
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "namedPattern"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "FIELD",
+              "name": "rest",
+              "content": {
+                "type": "STRING",
+                "value": "..."
+              }
+            },
+            {
+              "type": "STRING",
+              "value": "]"
+            }
+          ]
         }
       ]
     },
@@ -13680,14 +13730,23 @@
           },
           {
             "type": "STRING",
-            "value": "<-"
+            "value": "->"
           },
           {
             "type": "FIELD",
             "name": "pattern",
             "content": {
-              "type": "SYMBOL",
-              "name": "_pattern"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_pattern"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "typedPattern"
+                }
+              ]
             }
           }
         ]
@@ -14672,6 +14731,31 @@
             "type": "SYMBOL",
             "name": "_type"
           }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "<-"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "default",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_expression"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         }
       ]
     },
@@ -14858,6 +14942,9 @@
       "packPattern"
     ],
     [
+      "packPattern"
+    ],
+    [
       "range",
       "rangePattern"
     ],
@@ -14883,15 +14970,11 @@
       "_parenthesizedPlace"
     ],
     [
-      "_goAtom",
-      "_bareNamedType"
-    ],
-    [
-      "pack",
-      "tupleType"
-    ],
-    [
       "_patternBase",
+      "genericParameter"
+    ],
+    [
+      "_goAtom",
       "genericParameter"
     ],
     [
@@ -14899,35 +14982,9 @@
       "genericParameter"
     ],
     [
-      "typedPattern",
-      "recordField"
-    ],
-    [
       "_goAtom",
       "_patternBase",
       "genericParameter"
-    ],
-    [
-      "_argumentAtom",
-      "_patternBase"
-    ],
-    [
-      "_argumentAtom",
-      "_patternName"
-    ],
-    [
-      "_patternBase",
-      "_bareNamedType"
-    ],
-    [
-      "_goAtom",
-      "_patternBase",
-      "_bareNamedType"
-    ],
-    [
-      "_argumentAtom",
-      "_patternBase",
-      "_bareNamedType"
     ],
     [
       "parameter",
@@ -14936,29 +14993,12 @@
       "_patternName"
     ],
     [
-      "packPattern",
-      "tupleType"
-    ],
-    [
-      "pack",
-      "packPattern",
-      "tupleType"
-    ],
-    [
       "_argumentAtom",
       "_bareNamedType"
     ],
     [
       "_calledPathMember",
       "_pathNamedType"
-    ],
-    [
-      "modeType",
-      "_valueModeType"
-    ],
-    [
-      "typeExpression",
-      "_unrefinedType"
     ],
     [
       "variant",

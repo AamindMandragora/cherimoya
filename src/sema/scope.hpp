@@ -12,7 +12,8 @@ class FnDecl;
 enum class SymbolKind {
     Binding,
     Param,
-    Function
+    Function,
+    Type
 };
 
 // a symbol is one declared name, physically owned by sema so pointers to it never dangle, owner numbers the function body that declared it
@@ -42,6 +43,8 @@ class Scope {
     DiagnosticEngine& engine;
     std::unordered_map<std::string_view, Symbol*> symbols;
     std::unordered_map<std::string_view, uint64_t> constants;
+    // the types defined here, by their symbols, which live apart from values, so a type and a value can share a name
+    std::unordered_map<std::string_view, Symbol*> types;
     Scope* parent;
     Span span;
 public:
@@ -58,6 +61,25 @@ public:
     // records a constant let's value before it's checked, so array sizes anywhere in the scope can use it
     void insertConstant(std::string_view name, uint64_t value) {
         constants.emplace(name, value);
+    }
+
+    // finds the innermost type defined with this name, or null if nothing defines one
+    SemaType* lookupType(std::string_view name) {
+        auto it = types.find(name);
+        if (it != types.end()) return it->second->type;
+        return parent == nullptr ? nullptr : parent->lookupType(name);
+    }
+
+    // defines a type here, where like a value, an inner scope may shadow an outer one but one scope can't define a name twice
+    void insertType(Symbol* symbol) {
+        auto it = types.find(symbol->name);
+        if (it != types.end()) {
+            std::string named(symbol->name);
+            engine.printError(codes::namesDistinct, "cherimoya requires names in one scope to be distinct, please rename this '" + named + "' or remove the first one", symbol->span, {{"'" + named + "' was first declared here", it->second->span}});
+        } else {
+            types[symbol->name] = symbol;
+        }
+        symbol->scope = span;
     }
 
     // finds the innermost symbol with this name, or null if nothing declares it

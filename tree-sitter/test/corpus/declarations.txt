@@ -774,3 +774,25 @@ let three <- 3;  ## a trailing ## is a doc comment too
     pattern: (identifier)
     value: (integer))
   (docComment))
+
+================================================================================
+Field defaults
+================================================================================
+
+type Point <- [x :: f64, y :: f64 <- 0.0];
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (typeDeclaration
+    name: (identifier)
+    value: (recordType
+      (recordField
+        name: (identifier)
+        type: (namedType
+          name: (builtinType)))
+      (recordField
+        name: (identifier)
+        type: (namedType
+          name: (builtinType))
+        default: (float)))))

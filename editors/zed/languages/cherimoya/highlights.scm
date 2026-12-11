@@ -28,6 +28,7 @@
 (namedType name: (identifier) @type)
 (namedType module: (identifier) @type)
 (typeDeclaration name: (identifier) @type)
+(constructExpression target: (identifier) @type)
 (genericParameter name: (identifier) @type)
 (variant name: (identifier) @constructor)
 (variantPattern name: (identifier) @constructor)

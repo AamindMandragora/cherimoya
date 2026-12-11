@@ -69,6 +69,12 @@ struct Test {
     std::optional<uint64_t> timeout;
 };
 
+// where a named pack's values go in its record, the field each one names in the order they're written, and the defaults that fill the fields it leaves out
+struct PackLayout {
+    std::vector<size_t> positions;
+    std::vector<std::pair<size_t, Expr*>> defaults;
+};
+
 // sema resolves every name to its symbol and gives every expression a type, writing both straight into the AST
 class Sema {
     TypeContext context;
@@ -136,6 +142,20 @@ class Sema {
     std::unordered_map<const Expr*, Expr*> lengths;
     // every name a destructuring or a match arm binds, which says it's mut in its pattern
     std::unordered_set<const Symbol*> destructured;
+    // whether a type definition's predicate or defaults are being checked, which read nothing local
+    bool isCheckingDefinition = false;
+    // whether the record being resolved is a type definition's own, which is the only place a field can have a default
+    bool isDefiningProduct = false;
+    // the field each element of a record pattern takes apart
+    std::unordered_map<const PackPattern*, std::vector<size_t>> recordPatterns;
+    // what each assignment writes inside of whose type has a predicate, innermost first
+    std::unordered_map<const AssignStmt*, std::vector<std::pair<const Expr*, NamedSemaType*>>> invariantWrites;
+    // where a named pack's values go in its record, and the defaults that fill the fields it leaves out
+    std::unordered_map<const PackExpr*, PackLayout> packLayouts;
+    // the calls that convert a value into a defined type, which have the value's representation already
+    std::unordered_set<const Expr*> namedConversions;
+    // the refinements and invariants each expression has to hold where it flows into a type with a predicate, checked when codegen makes it, innermost first
+    std::unordered_map<const Expr*, std::vector<NamedSemaType*>> refinementChecks;
     // the type a name in a pattern says, which S040's fix makes mutable in place
     std::unordered_map<const Symbol*, const Type*> patternTypes;
     // the type each destructured name says it has, resolved once, and the types those say each element of a pack bound right there has, where a name with none leaves its element to itself
@@ -259,7 +279,8 @@ class Sema {
             return;
         }
         if (e.kind == ExprKind::Index) {
-            std::string what = static_cast<IndexExpr&>(e).args.empty() ? "a pointer" : "an element";
+            auto& index = static_cast<IndexExpr&>(e);
+            std::string what = index.field ? "a field" : index.args.empty() ? "a pointer" : "an element";
             engine.printError(codes::moveOutOfElement, "cherimoya doesn't support moving out of " + what + " yet, which take will do", e.span);
             return;
         }
@@ -435,9 +456,18 @@ class Sema {
                     }
                 }
                 if (named.path.size() == 1 && named.path[0].text == "range") return resolveRange(named);
-                std::string text;
-                for (size_t i = 0; i < named.path.size(); i++) text += (i ? "." : "") + std::string(named.path[i].text);
-                return unsupported(codes::namedTypes, "the type '" + text + "'", t.span);
+                if (named.path.size() == 1) {
+                    if (SemaType* defined = scope->lookupType(named.path[0].text)) {
+                        uses.push_back({tokSpan(named.path[0]), asNamed(defined)->symbol, false});
+                        if (!named.args.empty()) return unsupported(codes::genericTypes, "generic types", t.span);
+                        return defined;
+                    }
+                }
+                // a type from another module waits for modules
+                if (named.path.size() > 1) return unsupported(codes::modules, "modules", t.span);
+                std::string name(named.path[0].text);
+                engine.printError(codes::undefinedType, "cherimoya requires a type to be defined to use it, please define '" + name + "' with 'type " + name + " <- ...;'", tokSpan(named.path[0]));
+                return context.semaError;
             }
             // where mut sits decides what a binding can write, which mutabilityOf reads, so the type is the same either way
             case TypeKind::Qualified: {
@@ -487,8 +517,31 @@ class Sema {
                 if (elements.empty()) return context.semaVoid;
                 return context.tupleType(elements);
             }
-            case TypeKind::Record:
-                return unsupported(codes::recordTypes, "record types", t.span);
+            // [x :: f64, y :: f64] is a record, its fields in the order they're written, where only a type definition's record can give a field a default, since a record written anywhere else is only its shape
+            case TypeKind::Record: {
+                bool isDefinition = isDefiningProduct;
+                isDefiningProduct = false;
+                std::vector<SemaType*> elements;
+                std::vector<std::string> names;
+                bool isWrong = false;
+                for (auto& field : static_cast<const RecordType&>(t).fields) {
+                    std::string name(field.name.text);
+                    if (std::find(names.begin(), names.end(), name) != names.end()) {
+                        engine.printError(codes::fieldsDistinct, "cherimoya requires a record's fields to have distinct names, please rename this '" + name + "'", tokSpan(field.name));
+                        isWrong = true;
+                    }
+                    if (field.fallback && !isDefinition) {
+                        engine.printError(codes::fieldDefault, "cherimoya requires a field's default to be in a type definition, please define the record with 'type Name <- [...];', since a record written anywhere else is only its shape", field.fallback->span);
+                        isWrong = true;
+                    }
+                    SemaType* type = field.type ? resolveType(*field.type) : nullptr;
+                    if (type == nullptr || isPoisoned(type)) isWrong = true;
+                    elements.push_back(type);
+                    names.push_back(name);
+                }
+                if (isWrong) return context.semaError;
+                return context.recordType(elements, names);
+            }
             default:
                 return context.semaError;
         }
@@ -592,7 +645,7 @@ class Sema {
         }
         for (Expr* value : values) {
             auto type = value->type ? value->type : checkExpr(*value, element);
-            if (isCompatible(element, type) || isPoisoned(element)) continue;
+            if (isCompatible(element, type, value) || isPoisoned(element)) continue;
             if (isPoisoned(type)) return context.semaError;
             // a slice's ends are indices, which say how to make a signed one unsigned
             if (isSliceEnds && asInt(type) && asInt(type)->isSigned) {
@@ -774,6 +827,7 @@ class Sema {
             if (let.pattern->kind != PatternKind::Binder || (let.type && isMut(*let.type))) continue;
             if (auto value = fold(*let.init, true)) scope->insertConstant(static_cast<BinderPattern&>(*let.pattern).name.text, *value);
         }
+        hoistTypes(stmts);
         for (auto& s : stmts) {
             auto found = fnOf(s.get());
             for (Stmt* attr = s.get(); attr && attr->kind == StmtKind::Attr; attr = static_cast<AttrStmt&>(*attr).target.get()) {
@@ -816,7 +870,7 @@ class Sema {
         auto saved = std::move(targets);
         targets.clear();
         auto actual = checkExpr(fallback, type);
-        if (!isCompatible(type, actual)) mismatch(type, actual, fallback.span);
+        if (!isCompatible(type, actual, &fallback)) mismatch(type, actual, fallback.span);
         targets = std::move(saved);
     }
 
@@ -1000,7 +1054,7 @@ class Sema {
             auto init = checkExpr(*let.init, declared);
             if (declared == nullptr) {
                 type = init;
-            } else if (!isCompatible(declared, init)) {
+            } else if (!isCompatible(declared, init, let.init.get())) {
                 mismatch(declared, init, let.init->span);
             }
         }
@@ -1153,6 +1207,9 @@ class Sema {
         auto& elems = static_cast<PackPattern&>(pattern).elems;
         auto& values = static_cast<PackExpr&>(init).elems;
         if (elems.size() != values.size()) return;
+        // a record's fields are matched by name, so only packs in order hint by position
+        bool isNamed = std::any_of(elems.begin(), elems.end(), [](const PackPatternElem& e) { return e.name.has_value(); }) || std::any_of(values.begin(), values.end(), [](const Elem& e) { return e.name.has_value(); });
+        if (isNamed) return;
         std::vector<SemaType*> hints;
         bool isHinted = false;
         for (size_t i = 0; i < elems.size(); i++) {
@@ -1245,6 +1302,24 @@ class Sema {
                 auto& pack = static_cast<PackPattern&>(pattern);
                 TupleSemaType* tuple = asTuple(type);
                 ArraySemaType* array = asArray(type);
+                // a record is taken apart by its fields' names, in any order
+                if (isNamedPattern(pack)) {
+                    if (!tuple || !tuple->isRecord()) {
+                        engine.printError(codes::destructureShape, "cherimoya expected a record to take apart by its fields, got '" + type->toString() + "' instead", pattern.span);
+                        return;
+                    }
+                    auto parts = recordParts(pack, tuple, type);
+                    if (!parts) return;
+                    for (size_t i = 0; i < pack.elems.size(); i++) {
+                        size_t at = (*parts)[i];
+                        std::optional<std::vector<Path>> paths = viewed;
+                        if (paths) {
+                            for (auto& path : *paths) path.steps.push_back(PathStep{false, at});
+                        }
+                        bindParts(*pack.elems[i].pattern, tuple->elements[at], paths, tuplePart(place, tuple->elements[at]), isElement, shared);
+                    }
+                    return;
+                }
                 uint64_t count = tuple ? tuple->elements.size() : array ? array->size : 0;
                 if ((!tuple && !array) || pack.elems.size() != count) {
                     std::string what = tuple || array ? std::to_string(count) + " names to take apart '" + type->toString() + "'" : "a tuple or a fixed array to take apart";
@@ -1252,10 +1327,6 @@ class Sema {
                     return;
                 }
                 for (size_t i = 0; i < pack.elems.size(); i++) {
-                    if (pack.elems[i].name) {
-                        unsupported(codes::namedPacks, "named packs", tokSpan(*pack.elems[i].name));
-                        continue;
-                    }
                     // a tuple's parts are as writable as it is, and an array's as its elements
                     std::vector<bool> part = tuple ? tuplePart(place, tuple->elements[i]) : place;
                     if (array && !part.empty()) part.erase(part.begin());
@@ -1273,6 +1344,93 @@ class Sema {
         }
     }
 
+    // finds what an assignment writes whose type has a predicate, innermost first, which has to hold again once the write is done: what the place is inside of, p in p.x <- 1, and the place itself when an operator works out its new value, p +<- 1 for a refinement
+    void invariantsWritten(AssignStmt& assign) {
+        std::vector<std::pair<const Expr*, NamedSemaType*>> written;
+        const Expr* place = assign.place.get();
+        while (place->kind == ExprKind::Ann) place = static_cast<const AnnExpr*>(place)->expr.get();
+        NamedSemaType* own = asNamed(place->type);
+        if (assign.op && own && own->predicate) written.push_back({place, own});
+        for (auto& object : invariantObjects(*place)) written.push_back(object);
+        if (!written.empty()) invariantWrites[&assign] = written;
+    }
+
+public:
+    // what a place is inside of whose type has a predicate, innermost first, p in p.x for a product with an invariant, which writing to the place can break
+    std::vector<std::pair<const Expr*, NamedSemaType*>> invariantObjects(const Expr& place) const {
+        std::vector<std::pair<const Expr*, NamedSemaType*>> objects;
+        const Expr* e = &place;
+        while (e->kind == ExprKind::Ann) e = static_cast<const AnnExpr*>(e)->expr.get();
+        while (e->kind == ExprKind::Index) {
+            const Expr* object = static_cast<const IndexExpr*>(e)->object.get();
+            while (object->kind == ExprKind::Ann) object = static_cast<const AnnExpr*>(object)->expr.get();
+            NamedSemaType* named = asNamed(object->type);
+            if (named && named->predicate) objects.push_back({object, named});
+            e = object;
+        }
+        return objects;
+    }
+
+private:
+
+    // whether a pack pattern takes a record apart by its fields' names, [x -> 0, ...], where one that names some elements and not others is reported, and taken as named
+    bool isNamedPattern(PackPattern& pack) {
+        size_t named = std::count_if(pack.elems.begin(), pack.elems.end(), [](const PackPatternElem& e) { return e.name.has_value(); });
+        if (named == 0) return pack.hasRest;
+        if (named < pack.elems.size()) {
+            for (auto& e : pack.elems) {
+                if (e.name) continue;
+                engine.printError(codes::packNamesMixed, "cherimoya requires a pack's values to be all named or all unnamed, please name this one, like 'name -> " + textOf(e.pattern->span) + "'", e.pattern->span);
+                break;
+            }
+        }
+        return true;
+    }
+
+    // the field each element of a record pattern takes apart, which every field has to be named in unless it ends with ..., or nothing once one is reported
+    std::optional<std::vector<size_t>> recordParts(PackPattern& pack, TupleSemaType* record, SemaType* subject) {
+        std::vector<size_t> parts;
+        std::vector<bool> isNamed(record->elements.size(), false);
+        bool isWrong = false;
+        for (auto& e : pack.elems) {
+            if (!e.name) { isWrong = true; continue; }
+            std::string name(e.name->text);
+            auto at = record->field(name);
+            if (!at) {
+                std::string fields;
+                for (size_t j = 0; j < record->names.size(); j++) fields += (j ? ", '" : "'") + record->names[j] + "'";
+                engine.printError(codes::fieldUnknown, "cherimoya expected a field of '" + subject->toString() + "', which has " + fields + ", got '" + name + "' instead", tokSpan(*e.name));
+                isWrong = true;
+                continue;
+            }
+            if (isNamed[*at]) {
+                engine.printError(codes::fieldsDistinct, "cherimoya requires a record pattern to name each field once, please remove this '" + name + "'", tokSpan(*e.name));
+                isWrong = true;
+                continue;
+            }
+            isNamed[*at] = true;
+            parts.push_back(*at);
+        }
+        if (isWrong) return std::nullopt;
+        if (!pack.hasRest) {
+            std::vector<std::string> missing;
+            for (size_t i = 0; i < isNamed.size(); i++) if (!isNamed[i]) missing.push_back(record->names[i]);
+            if (!missing.empty()) {
+                std::string listed, written;
+                for (size_t i = 0; i < missing.size(); i++) {
+                    listed += (i ? ", '" : "'") + missing[i] + "'";
+                    written += ", " + missing[i] + " -> _";
+                }
+                SourceLoc close = pack.span.end - 1;
+                engine.printError(codes::fieldsUnmatched, "cherimoya requires a record pattern to name every field of '" + subject->toString() + "', please name " + listed + " or end it with '...'", pack.span, {},
+                    {{"Name " + listed, {insertion(close, written)}}, {"End it with '...'", {insertion(close, ", ...")}}});
+                return std::nullopt;
+            }
+        }
+        recordPatterns[&pack] = parts;
+        return parts;
+    }
+
     // the paths a place is, which is what a view of it views: a binding, or what a view views, and every index and pointer after it, or the inputs a call that yields a view could view, or nothing for a value that isn't a place, or a call whose view would be of one
     std::optional<std::vector<Path>> pathsOf(const Expr& e) {
         switch (e.kind) {
@@ -1288,7 +1446,7 @@ class Sema {
                 auto& index = static_cast<const IndexExpr&>(e);
                 auto base = pathsOf(*index.object);
                 if (!base) return std::nullopt;
-                PathStep step{index.args.empty(), index.args.empty() ? std::nullopt : fold(*index.args[0])};
+                PathStep step{index.args.empty() && !index.field, index.field ? std::optional<uint64_t>(tupleIndices[&index]) : index.args.empty() ? std::nullopt : fold(*index.args[0])};
                 for (auto& path : *base) path.steps.push_back(step);
                 return base;
             }
@@ -1341,6 +1499,9 @@ class Sema {
             // an element of an array of addresses could be any of them, and a pointer's holds what it was made with
             case ExprKind::Index:
                 return addressesOf(*static_cast<const IndexExpr&>(e).object);
+            // a construction names what its pack does
+            case ExprKind::Construct:
+                return addressesOf(*static_cast<const ConstructExpr&>(e).pack);
             // a pack of addresses names what each of its elements does
             case ExprKind::Pack: {
                 std::vector<Path> named;
@@ -1426,21 +1587,35 @@ class Sema {
     }
 
     // checks whether a value of type actual can go where expected is wanted, where errors and never fit anywhere
-    bool isCompatible(SemaType* expected, SemaType* actual) {
-        return expected == actual || expected == context.semaError || actual == context.semaError || actual == context.semaNever || isWidening(expected, actual);
+    bool isCompatible(SemaType* expected, SemaType* actual, const Expr* flowing = nullptr) {
+        if (expected == actual || expected == context.semaError || actual == context.semaError || actual == context.semaNever || isWidening(expected, actual)) return true;
+        // a value flows into a refinement of its type when it holds the predicate, which is checked where it flows, so only a value can, not a part of a pattern
+        NamedSemaType* refinement = asNamed(expected);
+        if (flowing == nullptr || refinement == nullptr || refinement->form != NamedForm::Refinement || !isCompatible(refinement->base, actual, flowing)) return false;
+        auto& checks = refinementChecks[flowing];
+        if (std::find(checks.begin(), checks.end(), refinement) == checks.end()) checks.push_back(refinement);
+        return true;
     }
 
     // checks whether a value of type actual already is one of type expected, bit for bit, which a string of chars is of a string of bytes, since ASCII is valid UTF-8, all the way through arrays and pointers of them, so nothing has to convert it
     bool isWidening(SemaType* expected, SemaType* actual) {
         if (expected == actual) return true;
+        // a refinement flows into its base freely, since it's a subtype, while a newtype or a product is only ever itself
+        NamedSemaType* given = asNamed(actual);
+        if (given && given->form == NamedForm::Refinement && given->base && isWidening(expected, given->base)) return true;
+        if (asNamed(expected) || given) return false;
         if (expected == context.intType("i8u") && actual == context.semaAscii) return true;
         if (asArray(expected) && asArray(actual)) return asArray(expected)->size == asArray(actual)->size && isWidening(asArray(expected)->element, asArray(actual)->element);
         if (asHandle(expected) && asHandle(actual)) return asHandle(expected)->handle == asHandle(actual)->handle && isWidening(asHandle(expected)->element, asHandle(actual)->element);
+        // a record and a tuple of the same types convert both ways, laid out the same, but two records only when their names agree
         TupleSemaType* wanted = asTuple(expected);
-        TupleSemaType* given = asTuple(actual);
-        if (wanted && given && wanted->elements.size() == given->elements.size()) {
-            for (size_t i = 0; i < wanted->elements.size(); i++) {
-                if (!isWidening(wanted->elements[i], given->elements[i])) return false;
+        TupleSemaType* tuple = asTuple(actual);
+        std::vector<SemaType*> wantedElements = wanted ? wanted->elements : asArray(expected) ? std::vector<SemaType*>(asArray(expected)->size, asArray(expected)->element) : std::vector<SemaType*>{};
+        std::vector<SemaType*> givenElements = tuple ? tuple->elements : asArray(actual) ? std::vector<SemaType*>(asArray(actual)->size, asArray(actual)->element) : std::vector<SemaType*>{};
+        bool isRecords = wanted && tuple && wanted->isRecord() && tuple->isRecord();
+        if ((wanted || tuple) && !wantedElements.empty() && wantedElements.size() == givenElements.size() && (!isRecords || wanted->names == tuple->names)) {
+            for (size_t i = 0; i < wantedElements.size(); i++) {
+                if (!isWidening(wantedElements[i], givenElements[i])) return false;
             }
             return true;
         }
@@ -1450,6 +1625,115 @@ class Sema {
     // reports a value of the wrong type
     void mismatch(SemaType* expected, SemaType* actual, Span span) {
         engine.printError(codes::typeMismatch, "cherimoya expected a value of type '" + expected->toString() + "', got '" + actual->toString() + "' instead", span);
+    }
+
+    // checks a type definition once the functions around it are declared: a refinement's predicate, or a product's invariant, with its own name for the value, and a product's field defaults against their fields
+    void checkTypeDecl(TypeDecl& decl) {
+        NamedSemaType* named = decl.named;
+        if (named == nullptr || isPoisoned(named->base)) return;
+        const Type* rhs = decl.rhs.get();
+        if (rhs && rhs->kind == TypeKind::Refined) {
+            auto& refined = static_cast<const RefinedType&>(*rhs);
+            // the predicate runs wherever a value becomes the type, so it's its own function, which can't read the locals around it
+            size_t saved = owner;
+            owner = ++functions;
+            isCheckingDefinition = true;
+            inScope(refined.span, [&] {
+                if (refined.binder) {
+                    named->binder = makeSymbol(refined.binder->text, SymbolKind::Binding, named->base, {false}, tokSpan(*refined.binder));
+                    scope->insert(named->binder);
+                }
+                expectBool(*refined.predicate, "a refinement");
+            });
+            isCheckingDefinition = false;
+            owner = saved;
+            named->predicate = refined.predicate.get();
+            rhs = refined.inner.get();
+        }
+        if (named->form != NamedForm::Product || rhs == nullptr || rhs->kind != TypeKind::Record) return;
+        auto& fields = static_cast<const RecordType&>(*rhs).fields;
+        TupleSemaType* record = asTuple(named->base);
+        size_t saved = owner;
+        owner = ++functions;
+        isCheckingDefinition = true;
+        for (size_t i = 0; i < fields.size(); i++) {
+            if (fields[i].fallback) checkDefault(*fields[i].fallback, record->elements[i]);
+        }
+        isCheckingDefinition = false;
+        owner = saved;
+    }
+
+    // finds the type definition a statement is, or null if it isn't one
+    TypeDecl* typeDeclOf(Stmt* stmt) {
+        if (stmt == nullptr || stmt->kind != StmtKind::Decl) return nullptr;
+        auto& decl = *static_cast<DeclStmt&>(*stmt).decl;
+        return decl.kind == DeclKind::Type ? &static_cast<TypeDecl&>(decl) : nullptr;
+    }
+
+    // defines the types a list of statements defines: every name first, so definitions can name each other in any order, then what each is made of, where a type that holds itself other than through a handle would be infinitely large, which a cycle of newtypes is too
+    void hoistTypes(std::vector<std::unique_ptr<Stmt>>& stmts) {
+        std::vector<NamedSemaType*> defined;
+        for (auto& s : stmts) {
+            TypeDecl* decl = typeDeclOf(s.get());
+            if (decl == nullptr) continue;
+            // sums and enums come with variant patterns, and protocols with generics
+            if (decl->form == TypeForm::Sum || decl->form == TypeForm::Enum || decl->form == TypeForm::Protocol) {
+                std::string what = decl->form == TypeForm::Sum ? "sum types" : decl->form == TypeForm::Enum ? "enums" : "protocols";
+                unsupported(codes::typeDefinitions, what, decl->span);
+                continue;
+            }
+            if (!decl->generics.empty()) {
+                unsupported(codes::genericTypes, "generic types", decl->span);
+                continue;
+            }
+            NamedForm form = decl->form == TypeForm::Refinement ? NamedForm::Refinement : decl->form == TypeForm::Product ? NamedForm::Product : NamedForm::Newtype;
+            NamedSemaType* named = context.namedType(std::string(decl->name.text), form, decl);
+            named->symbol = makeSymbol(decl->name.text, SymbolKind::Type, named, {false}, tokSpan(decl->name));
+            scope->insertType(named->symbol);
+            decl->named = named;
+            defined.push_back(named);
+        }
+        // what each is made of, where a refinement's predicate, or a product's invariant, is checked with the definition's statement, once the functions it can call are declared
+        std::unordered_map<NamedSemaType*, SemaType*> bases;
+        for (NamedSemaType* named : defined) {
+            const Type* rhs = named->decl->rhs.get();
+            if (rhs && rhs->kind == TypeKind::Refined) rhs = static_cast<const RefinedType&>(*rhs).inner.get();
+            isDefiningProduct = named->form == NamedForm::Product;
+            SemaType* base = rhs ? resolveType(*rhs) : nullptr;
+            isDefiningProduct = false;
+            bases[named] = base ? base : context.semaError;
+        }
+        for (NamedSemaType* named : defined) {
+            std::unordered_set<SemaType*> seen;
+            if (holdsItself(bases[named], named, bases, seen)) {
+                std::string name = named->name;
+                engine.printError(codes::typeHoldsItself, "cherimoya requires a type to hold itself only through a handle, please hold it as 'ptr[" + name + "]' or 'arr[" + name + "]', since '" + name + "' would never end", tokSpan(named->decl->name));
+                bases[named] = context.semaError;
+            }
+        }
+        for (NamedSemaType* named : defined) named->base = bases[named];
+    }
+
+    // checks whether a type holds a named type in itself, directly or through other definitions in the same list, but not through a handle, whose memory is somewhere else
+    bool holdsItself(SemaType* type, NamedSemaType* target, std::unordered_map<NamedSemaType*, SemaType*>& bases, std::unordered_set<SemaType*>& seen) {
+        if (type == nullptr || !seen.insert(type).second) return type == target;
+        if (type == target) return true;
+        switch (type->kind) {
+            case SemaTypeKind::Named: {
+                auto found = bases.find(static_cast<NamedSemaType*>(type));
+                SemaType* base = found != bases.end() ? found->second : static_cast<NamedSemaType*>(type)->base;
+                return holdsItself(base, target, bases, seen);
+            }
+            case SemaTypeKind::Array:
+                return holdsItself(static_cast<ArraySemaType*>(type)->element, target, bases, seen);
+            case SemaTypeKind::Tuple:
+                for (SemaType* element : static_cast<TupleSemaType*>(type)->elements) {
+                    if (holdsItself(element, target, bases, seen)) return true;
+                }
+                return false;
+            default:
+                return false;
+        }
     }
 
     // finds the function a statement declares, looking through any attributes on it, or null if it isn't one
@@ -1598,7 +1882,7 @@ class Sema {
         // a function's yields have to match its output
         if (target->kind == TargetKind::Function) {
             SemaType* expected = unview(target->expected);
-            if (!isCompatible(expected, value)) {
+            if (!isCompatible(expected, value, y.value.get())) {
                 engine.printError(codes::yieldType, "cherimoya expected a yield of type '" + expected->toString() + "' to '" + std::string(*target->label) + "', got '" + value->toString() + "' instead",
                     span, {{"'" + std::string(*target->label) + "' is declared to yield '" + expected->toString() + "' here", target->span}});
             }
@@ -1683,6 +1967,24 @@ class Sema {
                     for (auto& elem : pack.elems) checkPattern(*elem.pattern, context.semaError, PartPlace{});
                     return;
                 }
+                // a record pattern matches the fields it names, in any order
+                if (isNamedPattern(pack)) {
+                    std::optional<std::vector<size_t>> parts;
+                    if (!tuple || !tuple->isRecord()) {
+                        engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got a record pattern instead", p.span);
+                    } else {
+                        parts = recordParts(pack, tuple, subject);
+                    }
+                    for (size_t i = 0; i < pack.elems.size(); i++) {
+                        if (!parts) {
+                            checkPattern(*pack.elems[i].pattern, context.semaError, PartPlace{});
+                            continue;
+                        }
+                        size_t field = (*parts)[i];
+                        checkPattern(*pack.elems[i].pattern, tuple->elements[field], partOf(at, field, subject, tuple->elements[field]));
+                    }
+                    return;
+                }
                 size_t count = tuple ? tuple->elements.size() : array ? array->size : pack.elems.size();
                 if ((!tuple && !array && !heap) || pack.elems.size() != count) {
                     engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got a pack of " + std::to_string(pack.elems.size()) + " instead", p.span);
@@ -1690,10 +1992,6 @@ class Sema {
                     return;
                 }
                 for (size_t i = 0; i < pack.elems.size(); i++) {
-                    if (pack.elems[i].name) {
-                        unsupported(codes::namedPacks, "named packs", tokSpan(*pack.elems[i].name));
-                        continue;
-                    }
                     SemaType* part = tuple ? tuple->elements[i] : array ? array->element : heap->element;
                     checkPattern(*pack.elems[i].pattern, part, partOf(at, i, subject, part));
                 }
@@ -1770,7 +2068,9 @@ class Sema {
             at.paths = pathsOf(*m.subject);
             if (at.paths) at.levels = placeLevels(*m.subject);
         }
-        Coverage coverage({context.semaBool, context.semaTool, context.semaAscii, context.semaRune, context.semaFool}, [this](const Expr& e) { return constantOf(e); }, isPoisonedSubject ? nullptr : subject);
+        // an arm whose pattern has an error matches nothing coverage can tell, so what the match misses is only reported once they're right
+        bool isAnyArmWrong = false;
+        Coverage coverage({context.semaBool, context.semaTool, context.semaAscii, context.semaRune, context.semaFool}, [this](const Expr& e) { return constantOf(e); }, [this](const PackPattern& pack) { return partsOf(&pack); }, isPoisonedSubject ? nullptr : subject);
         std::optional<size_t> completedAt;
         bool isWarnedAll = false;
         for (size_t i = 0; i < m.arms.size(); i++) {
@@ -1781,6 +2081,7 @@ class Sema {
                 checkPattern(*arm.pattern, subject ? subject : context.semaError, at);
                 // a pattern with an error already has its own message, which is all it needs
                 bool isWrong = engine.errorCount() > errors;
+                isAnyArmWrong = isAnyArmWrong || isWrong;
                 bool isUseful = coverage.add(*arm.pattern);
                 if (!isUseful && !isPoisonedSubject && !isWrong && !isWarnedAll) {
                     if (completedAt) {
@@ -1809,6 +2110,7 @@ class Sema {
         auto target = targets.back();
         targets.pop_back();
         if (isCovered || isPoisonedSubject) return finish(target, false, "this match");
+        if (isAnyArmWrong) return context.semaError;
         bool yieldsValue = target.yielded != nullptr && target.yielded != context.semaVoid && !isPoisoned(target.yielded);
         if (isNumeric(subject) || isCharacter(subject) || subject == context.semaFool || asArray(subject) || asHeapArray(subject) || asTuple(subject) || yieldsValue) {
             std::string what = subject ? "a match on '" + subject->toString() + "'" : "a match that yields a value";
@@ -1898,13 +2200,17 @@ class Sema {
                 if (!assign.op && owns(place)) {
                     if (auto harmed = pathsOf(*assign.place)) facts.assignHarms[&assign] = *harmed;
                 }
+                invariantsWritten(assign);
                 // place op<- value is place <- place op value, which has to give back the place's type
                 if (assign.op && assign.op->op->base->category == OpCategory::Extra) {
                     unsupported(codes::extraOperators, "extra operators", Span{assign.op->loc, assign.op->loc + assign.op->text.length()});
                 } else if (assign.op) {
                     auto result = binaryType(*assign.op->op->base, place, assign.place->span, value, assign.value->span);
-                    if (!isCompatible(place, result)) mismatch(place, result, assign.value->span);
-                } else if (!isCompatible(place, value)) {
+                    // a refinement's operators work on its base, so the new value is its base's, which is checked once it's written
+                    NamedSemaType* refined = asNamed(place);
+                    bool isRechecked = refined && refined->form == NamedForm::Refinement && refined->base && isCompatible(refined->base, result);
+                    if (!isRechecked && !isCompatible(place, result)) mismatch(place, result, assign.value->span);
+                } else if (!isCompatible(place, value, assign.value.get())) {
                     mismatch(place, value, assign.value->span);
                 }
                 return value == context.semaNever;
@@ -1936,7 +2242,7 @@ class Sema {
                 auto& decl = *static_cast<DeclStmt&>(s).decl;
                 switch (decl.kind) {
                     case DeclKind::Type:
-                        unsupported(codes::typeDefinitions, "type definitions", decl.span);
+                        checkTypeDecl(static_cast<TypeDecl&>(decl));
                         break;
                     case DeclKind::Export:
                     case DeclKind::Import:
@@ -1967,6 +2273,10 @@ class Sema {
         }
         if (symbol->kind != SymbolKind::Function && symbol->owner != 0 && symbol->owner != owner) {
             std::string name(id.name);
+            if (isCheckingDefinition) {
+                engine.printError(codes::definitionLocal, "cherimoya requires a type's predicate and defaults to read only what's outside every function, please move '" + name + "' out of the function, since they run wherever the type is made", id.span, {{"'" + name + "' is declared here", symbol->span}});
+                return context.semaError;
+            }
             engine.printError(codes::nestedCapture, "cherimoya uses closures to capture '" + name + "' instead of nested functions as follows: let f <- [" + name + "] (...) -> { ... };",
                 id.span, {{"'" + name + "' is declared here, in the function around this one", symbol->span}});
             return context.semaError;
@@ -2028,7 +2338,10 @@ class Sema {
                 place.span, {{"'" + array + "' is declared here", viewed.root->span}}, mutability(*viewed.root, true));
             return type;
         }
-        std::string what = asPointer(holder) ? "the value of '" + name + "' to be mutable to assign to it" : "the elements of '" + name + "' to be mutable to assign to them";
+        // a record's parts are its fields
+        TupleSemaType* record = asTuple(holder);
+        std::string parts = record && record->isRecord() ? "the fields of '" : "the elements of '";
+        std::string what = asPointer(holder) ? "the value of '" + name + "' to be mutable to assign to it" : parts + name + "' to be mutable to assign to them";
         engine.printError(codes::elementsImmutable, "cherimoya requires " + what + ", please declare it as '" + writableAt(symbol->type, depth - 1) + "'",
             place.span, {{"'" + name + "' is declared here", symbol->span}}, mutability(*symbol, true));
         return type;
@@ -2419,8 +2732,12 @@ class Sema {
     SemaType* binaryType(const OpInfo& op, SemaType* lhs, Span lhsSpan, SemaType* rhs, Span rhsSpan) {
         if (lhs == context.semaError || rhs == context.semaError) return context.semaError;
         if (lhs == context.semaNever || rhs == context.semaNever) return context.semaNever;
+        // a refinement works as its base, since what an operator gives back doesn't have to hold the predicate, and a newtype as what it's made of, giving back itself
+        lhs = unrefined(lhs);
+        rhs = unrefined(rhs);
         // whether a side is a type the operator takes, what it takes, and what it gives back
-        auto takes = [&](SemaType* side) {
+        auto takes = [&](SemaType* named) {
+            SemaType* side = structural(named);
             switch (op.category) {
                 case OpCategory::Arithmetic:
                     // a fool only takes *, the product, since + and - can leave 0 to 1
@@ -2487,6 +2804,31 @@ class Sema {
         std::vector<Argument> args;
         for (auto& e : elems) args.push_back({e.name, e.value.get(), Span{e.name ? e.name->loc : e.value->span.start, e.value->span.end}});
         return args;
+    }
+
+    // checks a defined type called on a value, NodeId(3), which makes one from a value of what it's made of, where a refinement checks the value holds its predicate
+    SemaType* checkNamedConversion(Expr& call, Expr& callee, SemaType* defined, const std::vector<Argument>& args, Span span) {
+        NamedSemaType* named = asNamed(defined);
+        callee.type = defined;
+        uses.push_back({callee.span, named->symbol, false});
+        for (auto& arg : args) {
+            if (arg.name) engine.printError(codes::conversionUnnamed, "cherimoya requires a conversion's value to be unnamed, please remove '" + std::string(arg.name->text) + " <-'", tokSpan(*arg.name), {}, {{"Remove '" + std::string(arg.name->text) + " <-'", {{{arg.name->loc, arg.value->span.start}, ""}}}});
+        }
+        if (args.size() != 1) {
+            for (auto& arg : args) checkExpr(*arg.value);
+            engine.printError(codes::conversionCount, "cherimoya expected 1 value to convert in the call to '" + defined->toString() + "', got " + std::to_string(args.size()) + " instead", span);
+            return context.semaError;
+        }
+        Expr& value = *args[0].value;
+        SemaType* source = checkExpr(value, named->base);
+        if (isPoisoned(source) || isPoisoned(named->base)) return context.semaError;
+        if (!isCompatible(named->base, source, &value)) {
+            mismatch(named->base, source, value.span);
+            return context.semaError;
+        }
+        namedConversions.insert(&call);
+        if (named->predicate) checkInvariant(call, named);
+        return defined;
     }
 
     // checks a conversion, a type called on one value: i32(x) converts any number or character to i32, f32(x) any number or fool to f32, rune(x) any integer or character to rune, and fool(x) a float, a byte, or a bool to fool, where codegen checks the ones that can lose the value
@@ -2610,7 +2952,7 @@ class Sema {
             }
             return result;
         }
-        if (!isCompatible(element, fill.type)) mismatch(element, fill.type, fill.span);
+        if (!isCompatible(element, fill.type, &fill)) mismatch(element, fill.type, fill.span);
         return result;
     }
 
@@ -2630,7 +2972,7 @@ class Sema {
         Expr& first = *args[0].value;
         if (isPointer) {
             auto value = checkExpr(first, handle.element);
-            if (!isCompatible(handle.element, value)) mismatch(handle.element, value, first.span);
+            if (!isCompatible(handle.element, value, &first)) mismatch(handle.element, value, first.span);
             consume(first);
             return &handle;
         }
@@ -2681,7 +3023,7 @@ class Sema {
         auto target = resolveType(*annotation.annotation);
         auto actual = checkExpr(*annotation.expr, target);
         if (target == nullptr) return actual;
-        if (!isCompatible(target, actual)) mismatch(target, actual, annotation.expr->span);
+        if (!isCompatible(target, actual, annotation.expr.get())) mismatch(target, actual, annotation.expr->span);
         return target;
     }
 
@@ -2712,16 +3054,28 @@ class Sema {
             auto& arg = args[i];
             std::optional<size_t> slot;
             if (arg.name) {
-                isNamed = true;
                 auto found = std::find_if(params.begin(), params.end(), [&](const Param& p) { return p.name.text == arg.name->text; });
-                if (found == params.end()) {
+                // a type's name and a pack after it were meant as a construction, which goes on as the argument it was meant to be
+                bool isConstruction = found == params.end() && arg.value->kind == ExprKind::Pack && scope->lookupType(arg.name->text);
+                isNamed = isNamed || !isConstruction;
+                if (isConstruction) {
+                    std::string written = textOf(Span{arg.name->loc, arg.value->span.end});
+                    engine.printError(codes::constructArgument, "cherimoya requires a construction in an argument to be in parentheses, please write '(" + written + ")', since a name and '<-' in front of an argument name it", Span{arg.name->loc, arg.value->span.end}, {},
+                        {{"Wrap it in parentheses", {insertion(arg.name->loc, "("), insertion(arg.value->span.end, ")")}}});
+                }
+                if (isConstruction && position < params.size()) {
+                    slot = position++;
+                } else if (isConstruction) {
+                    continue;
+                } else if (found == params.end()) {
                     std::string names;
                     for (size_t j = 0; j < params.size(); j++) names += (j ? ", '" : "'") + std::string(params[j].name.text) + "'";
                     std::string fix = params.empty() ? "please remove it, since it has none" : "please use one of its inputs: " + names;
                     engine.printError(codes::argumentName, "cherimoya requires a named argument to name an input of '" + name + "', " + fix, tokSpan(*arg.name), declared);
                     continue;
+                } else {
+                    slot = found - params.begin();
                 }
-                slot = found - params.begin();
             } else if (isNamed) {
                 // it still goes to the first input nothing has gone to, so the inputs after it aren't reported as missing too
                 engine.printError(codes::argumentOrder, "cherimoya requires unnamed arguments to come before named ones, please name this one too", arg.span);
@@ -2786,18 +3140,12 @@ class Sema {
         return context.semaError;
     }
 
-    // checks a method used without calling it, xs.len, which needs its parentheses, or a field, which records bring
+    // checks a method a pipe gives its object, .len in xs |> .len, where an object's method is always called, since an uncalled name after a dot is a field
     SemaType* checkMember(MemberExpr& member) {
         if (!member.object) return unpipedMethod(member);
-        auto type = checkExpr(*member.object);
-        if (isPoisoned(type)) return type;
-        if (hasMethod(type, member.field)) {
-            engine.printError(codes::methodUncalled, "cherimoya requires a method to be called, please write '" + textOf(member.span) + "()'", member.span, {}, {{"Call it with '()'", {insertion(member.span.end, "()")}}});
-            return context.semaError;
-        }
-        // an array's length by the name another language gives it is len, called
-        if (isLengthName(member.field) && hasMethod(type, "len")) return unknownMethod(type, member.field, member.span, memberName(member), false);
-        return unsupported(codes::fields, "fields", member.span);
+        checkExpr(*member.object);
+        engine.printError(codes::methodUncalled, "cherimoya requires a method to be called, please write '" + textOf(member.span) + "()'", member.span, {}, {{"Call it with '()'", {insertion(member.span.end, "()")}}});
+        return context.semaError;
     }
 
     // reports len(xs) or xs |> len, the way a language where len is a function writes it, with a fix that calls the method instead, where anything but a name, a call, an index, or a literal goes in parentheses before its dot
@@ -2869,8 +3217,30 @@ class Sema {
 
     // checks a pack, [1, 2, 3], whose type is the one expected where it goes, an array or a tuple, which says each element's type, and otherwise each element's own, so [1, 2.5] is [i64, f64] and [1, 2] is arr[2, i64], with nothing converted, where an empty one needs its type from where it goes
     SemaType* checkPack(PackExpr& pack, SemaType* expected) {
+        if (pack.hasRest) {
+            for (auto& e : pack.elems) checkExpr(*e.value);
+            engine.printError(codes::restOutsidePattern, "cherimoya requires a pack's '...' to be in a record pattern, please give every field a value, since a value can't leave its fields out", pack.span);
+            return context.semaError;
+        }
+        // a field's value flows into it, so it's given with <-, where -> is how a record pattern says what a field matches
         for (auto& e : pack.elems) {
-            if (e.name) return unsupported(codes::namedPacks, "named packs", tokSpan(*e.name));
+            if (!e.name || !e.isMatched) continue;
+            std::string_view text = engine.getManager().text();
+            SourceLoc at = e.name->loc + e.name->text.size();
+            while (at < text.size() && text[at] == ' ') at++;
+            Span arrow{at, at + 2};
+            engine.printError(codes::valueFieldArrow, "cherimoya uses '<-' for a field's value instead of '->' as follows: [" + std::string(e.name->text) + " <- " + textOf(e.value->span) + "]", arrow, {}, {{"Use '<-'", {{arrow, "<-"}}}});
+        }
+        size_t named = std::count_if(pack.elems.begin(), pack.elems.end(), [](const Elem& e) { return e.name.has_value(); });
+        if (named == pack.elems.size() && named > 0) return checkNamedPack(pack, expected);
+        if (named > 0) {
+            for (auto& e : pack.elems) {
+                if (e.name) continue;
+                engine.printError(codes::packNamesMixed, "cherimoya requires a pack's values to be all named or all unnamed, please name this one, like 'name <- " + textOf(e.value->span) + "'", e.value->span);
+                break;
+            }
+            for (auto& e : pack.elems) checkExpr(*e.value);
+            return context.semaError;
         }
         // a tuple expected where the pack goes says each element's type
         if (TupleSemaType* tuple = asTuple(expected)) {
@@ -2882,7 +3252,7 @@ class Sema {
             for (size_t i = 0; i < pack.elems.size(); i++) {
                 SemaType* type = checkExpr(*pack.elems[i].value, tuple->elements[i]);
                 if (isPoisoned(type)) { isPoisonedPack = true; continue; }
-                if (!isCompatible(tuple->elements[i], type)) {
+                if (!isCompatible(tuple->elements[i], type, pack.elems[i].value.get())) {
                     mismatch(tuple->elements[i], type, pack.elems[i].value->span);
                     isPoisonedPack = true;
                 }
@@ -2911,7 +3281,7 @@ class Sema {
                 engine.printError(codes::bindingVoid, "cherimoya requires a pack's element to be a value, please write it as its own statement instead", value.span);
                 return context.semaError;
             }
-            if (element && !isCompatible(element, type)) {
+            if (element && !isCompatible(element, type, &value)) {
                 mismatch(element, type, value.span);
                 return context.semaError;
             }
@@ -2922,6 +3292,82 @@ class Sema {
         for (auto& e : pack.elems) consume(*e.value);
         if (isNever) return context.semaNever;
         return element ? context.arrayType(element, pack.elems.size()) : context.tupleType(elements);
+    }
+
+    // checks a named pack, [x <- 1.0, y <- 2.0], which is a record: the one expected where it goes, whose fields it names in any order, with a defined product's defaults for the ones it leaves out, or otherwise its own, in the order it's written
+    SemaType* checkNamedPack(PackExpr& pack, SemaType* expected) {
+        TupleSemaType* record = asTuple(expected);
+        if (record && !record->isRecord()) record = nullptr;
+        std::vector<std::string> names;
+        bool isWrong = false;
+        for (auto& e : pack.elems) {
+            std::string name(e.name->text);
+            if (std::find(names.begin(), names.end(), name) != names.end()) {
+                engine.printError(codes::fieldsDistinct, "cherimoya requires a record's fields to have distinct names, please rename this '" + name + "'", tokSpan(*e.name));
+                isWrong = true;
+            }
+            names.push_back(name);
+        }
+        if (record == nullptr) {
+            std::vector<SemaType*> elements;
+            for (auto& e : pack.elems) {
+                SemaType* type = checkExpr(*e.value);
+                isWrong = isWrong || isPoisoned(type) || type == context.semaVoid;
+                elements.push_back(type);
+            }
+            if (isWrong) return context.semaError;
+            for (auto& e : pack.elems) consume(*e.value);
+            return context.recordType(elements, names);
+        }
+        // each value goes in its field, and a field nothing names takes its default
+        PackLayout layout;
+        std::vector<bool> isGiven(record->elements.size(), false);
+        for (size_t i = 0; i < pack.elems.size(); i++) {
+            auto& e = pack.elems[i];
+            auto at = record->field(e.name->text);
+            if (!at) {
+                checkExpr(*e.value);
+                std::string fields;
+                for (size_t j = 0; j < record->names.size(); j++) fields += (j ? ", '" : "'") + record->names[j] + "'";
+                engine.printError(codes::fieldUnknown, "cherimoya expected a field of '" + expected->toString() + "', which has " + fields + ", got '" + std::string(e.name->text) + "' instead", tokSpan(*e.name));
+                isWrong = true;
+                continue;
+            }
+            isGiven[*at] = true;
+            layout.positions.push_back(*at);
+            SemaType* wanted = record->elements[*at];
+            SemaType* type = checkExpr(*e.value, wanted);
+            if (isPoisoned(type)) { isWrong = true; continue; }
+            if (!isCompatible(wanted, type, e.value.get())) {
+                mismatch(wanted, type, e.value->span);
+                isWrong = true;
+            }
+        }
+        // a field it misnamed is likely one it's missing, so only a pack that names real ones is told what it left out
+        for (size_t i = 0; i < isGiven.size() && !isWrong; i++) {
+            if (isGiven[i]) continue;
+            if (Expr* fallback = fieldDefault(expected, i)) {
+                layout.defaults.push_back({i, fallback});
+                continue;
+            }
+            engine.printError(codes::fieldMissing, "cherimoya requires every field of '" + expected->toString() + "' to have a value, please give '" + record->names[i] + "' one, like '" + record->names[i] + " <- ...'", pack.span);
+            isWrong = true;
+        }
+        if (isWrong) return context.semaError;
+        for (auto& e : pack.elems) consume(*e.value);
+        packLayouts[&pack] = layout;
+        return record;
+    }
+
+    // the default a defined product gives its field, or null when it has none
+    Expr* fieldDefault(SemaType* type, size_t field) {
+        NamedSemaType* named = asNamed(type);
+        if (named == nullptr || named->form != NamedForm::Product || named->decl->rhs == nullptr) return nullptr;
+        const Type* rhs = named->decl->rhs.get();
+        if (rhs->kind == TypeKind::Refined) rhs = static_cast<const RefinedType&>(*rhs).inner.get();
+        if (rhs->kind != TypeKind::Record) return nullptr;
+        auto& fields = static_cast<const RecordType&>(*rhs).fields;
+        return field < fields.size() ? fields[field].fallback.get() : nullptr;
     }
 
     // checks a slice, xs[a, ..., <b], a view of the elements of an array from a up to b, whose open ends are the array's own, and gives it as an arr[T] however the array holds them, where one that skips elements or counts down waits for strided slices
@@ -2974,8 +3420,36 @@ class Sema {
         return context.handleType(HandleKind::Array, elementOf(object));
     }
 
+    // checks a field, p.x, which picks a record's part by its name, where a method's name written without its call is reported as that
+    SemaType* checkField(IndexExpr& index) {
+        auto object = checkExpr(*index.object);
+        if (isPoisoned(object)) return object;
+        std::string_view name = index.field->text;
+        Span named = tokSpan(*index.field);
+        TupleSemaType* record = asTuple(object);
+        if (record && record->isRecord()) {
+            if (auto at = record->field(name)) {
+                tupleIndices[&index] = *at;
+                return record->elements[*at];
+            }
+            std::string fields;
+            for (size_t i = 0; i < record->names.size(); i++) fields += (i ? ", '" : "'") + record->names[i] + "'";
+            engine.printError(codes::fieldUnknown, "cherimoya expected a field of '" + object->toString() + "', which has " + fields + ", got '" + std::string(name) + "' instead", named);
+            return context.semaError;
+        }
+        if (hasMethod(object, name)) {
+            engine.printError(codes::methodUncalled, "cherimoya requires a method to be called, please write '" + textOf(index.span) + "()'", index.span, {}, {{"Call it with '()'", {insertion(index.span.end, "()")}}});
+            return context.semaError;
+        }
+        // an array's length by the name another language gives it is len, called
+        if (isLengthName(name) && hasMethod(object, "len")) return unknownMethod(object, name, index.span, named, false);
+        engine.printError(codes::fieldUnknown, "cherimoya expected a record before '." + std::string(name) + "', got '" + object->toString() + "' instead", index.object->span);
+        return context.semaError;
+    }
+
     // checks indexing an array, xs[i], by one unsigned integer, where a literal index is an i64u, and one into a fixed array known when the program compiles has to be below its length, and gives the element's type, or dereferencing a pointer, p[], which gives its value
     SemaType* checkIndex(IndexExpr& index) {
+        if (index.field) return checkField(index);
         if (isSlice(index)) return checkSlice(index);
         // other languages count from the end with a negative index
         if (index.args.size() == 1 && index.args[0]->kind == ExprKind::Unary) {
@@ -3064,9 +3538,10 @@ class Sema {
         if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "len" && !args.empty() && scope->lookup("len") == nullptr) return lenFunction(callee, args, span, isPipe);
         bool isNamed = std::any_of(args.begin(), args.end(), [](const Argument& arg) { return arg.name.has_value(); });
         if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "range" && !isPipe && !isNamed && !args.empty() && args.size() <= 3 && scope->lookup("range") == nullptr) return rangeFunction(args, span);
-        // i64(x) and u8(x) are conversions written the way another language writes them
+        // i64(x) and u8(x) are conversions written the way another language writes them, and a defined type called on a value converts it
         if (callee.kind == ExprKind::Identifier && scope->lookup(static_cast<IdentifierExpr&>(callee).name) == nullptr) {
             std::string_view name = static_cast<IdentifierExpr&>(callee).name;
+            if (SemaType* defined = scope->lookupType(name)) return checkNamedConversion(call, callee, defined, args, span);
             if (auto habit = typeHabit(name)) {
                 for (auto& arg : args) checkExpr(*arg.value);
                 habitSpan = span;
@@ -3116,7 +3591,7 @@ class Sema {
                 lent.insert(args[i].value);
                 continue;
             }
-            if (parameter && !isCompatible(parameter, actual.back())) mismatch(parameter, actual.back(), args[i].value->span);
+            if (parameter && !isCompatible(parameter, actual.back(), args[i].value)) mismatch(parameter, actual.back(), args[i].value->span);
         }
         if (isFunction) passArguments(call, *function, *fnType, args, slots);
         if (type == context.semaError) return context.semaError;
@@ -3203,11 +3678,72 @@ class Sema {
     // gives an expression its type and returns it, where expected is the type the context wants, if it knows, which literals adapt to
     SemaType* checkExpr(Expr& e, SemaType* expected = nullptr) {
         if (expected) expectations.push_back({e.span, expected});
-        e.type = typeOf(e, expected);
+        e.type = adopted(e, typeOf(e, expected), expected);
         // an owning value made here, by a call, a pack, or a scope's yield, is the statement's to free unless something takes it
-        bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk;
+        bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk;
         if (isMade && owns(e.type) && !isPoisoned(e.type) && !viewCalls.count(&e)) fresh.push_back(&e);
         return e.type;
+    }
+
+    // the type a value written right there, a literal or a pack, takes from a newtype or a product it's checked against, which it couldn't flow into otherwise, where a refinement keeps the base, since what flows into it is checked
+    SemaType* adopted(const Expr& e, SemaType* type, SemaType* expected) {
+        NamedSemaType* named = asNamed(expected);
+        if (named == nullptr || named->form == NamedForm::Refinement || type == nullptr || isPoisoned(type)) return type;
+        bool isWritten = isLiteral(e) || e.kind == ExprKind::Pack || (e.kind == ExprKind::FloatLiteral && static_cast<const FloatLiteralExpr&>(e).isNan);
+        if (!isWritten || !named->base || !isWidening(named->base, type)) return type;
+        if (named->predicate) checkInvariant(e, named);
+        return expected;
+    }
+
+    // records that a value made into a type with a predicate has to hold it, which codegen checks once the value is made
+    void checkInvariant(const Expr& e, NamedSemaType* named) {
+        auto& checks = refinementChecks[&e];
+        if (std::find(checks.begin(), checks.end(), named) == checks.end()) checks.push_back(named);
+    }
+
+    // checks a construction, Point <- [x <- 1.0, y <- 2.0], which makes a defined type from a pack of what it's made of, and gives that type
+    SemaType* checkConstruct(ConstructExpr& construct) {
+        Expr& target = *construct.target;
+        if (target.kind != ExprKind::Identifier) {
+            checkExpr(*construct.pack);
+            return unsupported(codes::construction, "constructing anything but a defined type's name", target.span);
+        }
+        std::string name(static_cast<IdentifierExpr&>(target).name);
+        SemaType* defined = scope->lookupType(name);
+        if (defined == nullptr) {
+            checkExpr(*construct.pack);
+            if (scope->lookup(name)) {
+                engine.printError(codes::constructValue, "cherimoya expected a type before '<-' in a construction, got the value '" + name + "' instead", target.span);
+            } else {
+                engine.printError(codes::undefinedType, "cherimoya requires a type to be defined to use it, please define '" + name + "' with 'type " + name + " <- ...;'", target.span);
+            }
+            return context.semaError;
+        }
+        target.type = defined;
+        NamedSemaType* named = asNamed(defined);
+        uses.push_back({target.span, named->symbol, false});
+        Expr& pack = *construct.pack;
+        // a type that isn't made of parts is made from one value by calling it
+        SemaType* shape = structural(defined);
+        if (!isPoisoned(shape) && pack.kind == ExprKind::Pack && !asTuple(shape) && !asArray(shape) && !asHeapArray(shape)) {
+            checkExpr(pack);
+            auto& elems = static_cast<PackExpr&>(pack).elems;
+            std::string value = elems.size() == 1 && !elems[0].name ? textOf(elems[0].value->span) : "x";
+            std::string call = name + "(" + value + ")";
+            std::vector<Fix> fixes;
+            if (elems.size() == 1 && !elems[0].name) fixes.push_back({"Call '" + name + "'", {{construct.span, call}}});
+            engine.printError(codes::constructScalar, "cherimoya uses a call for making a '" + name + "' from one value instead of construction as follows: " + call, construct.span, {}, fixes);
+            return context.semaError;
+        }
+        SemaType* made = checkExpr(pack, defined);
+        if (isPoisoned(made) || isPoisoned(named->base)) return context.semaError;
+        if (!isCompatible(defined, made, &pack)) {
+            mismatch(defined, made, pack.span);
+            return context.semaError;
+        }
+        // what the pack holds is the construction's now
+        consume(pack);
+        return defined;
     }
 
     // checks both operands of a binary operator, where a literal on one side takes the other side's type, so in 1 + x the 1 is x's type whichever side x is on
@@ -3352,7 +3888,7 @@ class Sema {
             case ExprKind::Old:
                 return unsupported(codes::oldValues, "'old'", e.span);
             case ExprKind::Construct:
-                return unsupported(codes::construction, "construction", e.span);
+                return checkConstruct(static_cast<ConstructExpr&>(e));
             case ExprKind::Range:
                 return checkRange(static_cast<RangeExpr&>(e), expected);
             case ExprKind::Compr:
@@ -3429,6 +3965,33 @@ public:
 
     // whether an expression makes an owning value that nothing moves, which its statement frees once it's done with it
     bool isTemporary(const Expr* e) const { return temporaries.count(e) > 0; }
+
+    // what an assignment writes inside of whose type has a predicate, innermost first, or null when there's nothing
+    const std::vector<std::pair<const Expr*, NamedSemaType*>>* invariantsOf(const AssignStmt* assign) const {
+        auto found = invariantWrites.find(assign);
+        return found == invariantWrites.end() ? nullptr : &found->second;
+    }
+
+    // the field each element of a record pattern takes apart, or null for a pack pattern whose elements are in order
+    const std::vector<size_t>* partsOf(const PackPattern* pack) const {
+        auto found = recordPatterns.find(pack);
+        return found == recordPatterns.end() ? nullptr : &found->second;
+    }
+
+    // where a named pack's values go, or null for a pack whose values are in order
+    const PackLayout* layoutOf(const PackExpr* pack) const {
+        auto found = packLayouts.find(pack);
+        return found == packLayouts.end() ? nullptr : &found->second;
+    }
+
+    // whether a call converts a value into a defined type
+    bool isNamedConversion(const Expr* e) const { return namedConversions.count(e) > 0; }
+
+    // the refinements a value has to hold where it flows into them, innermost first, which codegen checks once it's made
+    const std::vector<NamedSemaType*>* refinementsOf(const Expr* e) const {
+        auto found = refinementChecks.find(e);
+        return found == refinementChecks.end() ? nullptr : &found->second;
+    }
 
     // whether a handle is made on the stack, which codegen puts in the function's frame instead of allocating, with as many elements as sema folded, and whether a binding holds one, which frees what its elements own but not the handle's own memory
     bool isOnStack(const Expr* e) const { return stackMade.count(e) > 0; }

@@ -66,6 +66,7 @@ static std::string dumpExpr(const Expr& e) {
         }
         case ExprKind::Index: {
             auto& i = static_cast<const IndexExpr&>(e);
+            if (i.field) return "(. " + dumpExpr(*i.object) + " " + std::string(i.field->text) + ")";
             std::string s = "(index " + dumpExpr(*i.object);
             for (auto& a : i.args) s += " " + dumpExpr(*a);
             return s + ")";
@@ -83,9 +84,10 @@ static std::string dumpExpr(const Expr& e) {
             std::string s = "(pack";
             for (auto& el : p.elems) {
                 s += " ";
-                if (el.name) s += std::string(el.name->text) + "<-";
+                if (el.name) s += std::string(el.name->text) + (el.isMatched ? "->" : "<-");
                 s += dumpExpr(*el.value);
             }
+            if (p.hasRest) s += " ...";
             return s + ")";
         }
         case ExprKind::Range: {
@@ -261,9 +263,10 @@ static std::string dumpPattern(const Pattern& p) {
             std::string s = "(pack";
             for (auto& el : pk.elems) {
                 s += " ";
-                if (el.name) s += std::string(el.name->text) + "<-";
+                if (el.name) s += std::string(el.name->text) + "->";
                 s += dumpPattern(*el.pattern);
             }
+            if (pk.hasRest) s += " ...";
             return s + ")";
         }
         case PatternKind::Range: {
@@ -924,7 +927,19 @@ TEST_CASE("Parser: patterns", "[parser][pattern]") {
     CHECK(patternDump("Some[Rect[_, h]]") == "(Some (Rect _ h))");
     CHECK(patternDump("[true, _]") == "(pack true _)");
     CHECK(patternDump("[x, y]") == "(pack x y)");
-    CHECK(patternDump("[x <- 0, y <- py]") == "(pack x<-0 y<-py)");
+    CHECK(patternDump("[x -> 0, y -> py]") == "(pack x->0 y->py)");
+    CHECK(patternDump("[x -> 0, ...]") == "(pack x->0 ...)");
+    CHECK(patternDump("[x -> 0, y -> _, ...]") == "(pack x->0 y->_ ...)");
+    CHECK(parseDump("[x -> 0, y <- 1]") == "(pack x->0 y<-1)");
+    {
+        // a record pattern's field written with <- is reported, and still taken as the field
+        Parsing parsed("[x <- 0, ...]");
+        CHECK(dumpPattern(*parsed.parser->parsePattern()) == "(pack x->0 ...)");
+        CHECK(parsed.diag.errorCount() == 1);
+    }
+    // a rest after unnamed elements is a range, and fields are never variants
+    CHECK(patternDump("[0, ...]") == "(range 0 ...)");
+    CHECK(patternDump("[x -> 0, p.y]") == "(pack x->0 <error-pattern>)");
     CHECK(patternDump("[..., <0]") == "(range ... <0)");
     CHECK(patternDump("[0, ..., 100]") == "(range 0 ... 100)");
     CHECK(patternDump("[>100, ...]") == "(range >100 ...)");

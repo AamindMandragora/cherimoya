@@ -198,13 +198,22 @@ class Parser {
         return range;
     }
 
-    // removes the name from an element that can't have one: the name, its <-, and the space after them
+    // the arrow after an element's name, <- or ->
+    Span arrowAfter(const Token& name) {
+        std::string_view text = engine.getManager().text();
+        size_t at = name.loc + name.text.size();
+        while (at < text.size() && text[at] == ' ') at++;
+        return {at, at + 2};
+    }
+
+    // removes the name from an element that can't have one: the name, its arrow, and the space after them
     template <typename Elem>
     Fix unnaming(const Elem& e) {
         std::string_view text = engine.getManager().text();
-        size_t end = text.find("<-", e.name->loc + e.name->text.size()) + 2;
+        std::string arrow = e.isMatched ? "->" : "<-";
+        size_t end = text.find(arrow, e.name->loc + e.name->text.size()) + 2;
         while (end < text.size() && text[end] == ' ') end++;
-        return {"Remove '" + std::string(e.name->text) + " <-'", {{{e.name->loc, end}, ""}}};
+        return {"Remove '" + std::string(e.name->text) + " " + arrow + "'", {{{e.name->loc, end}, ""}}};
     }
 
     // checks whether two operators on the same level need parentheses, which they do when their associativities differ or either one is non-associative
@@ -372,6 +381,7 @@ class Parser {
         std::optional<Token> marker;
         bool hasEllipsis;
         Span span;
+        bool isMatched = false;
     };
 
     // parses one pack element, catching the arrows that don't belong in a pack
@@ -388,9 +398,10 @@ class Parser {
             engine.printError(codes::negativeMarker, "cherimoya uses '< -' for an exclusivity marker on a negative bound instead of '<-' as follows: [5, ..., < -1]", tokSpan(peek()));
             advance();
             elem.value = parseNested();
-        } else if (peek().kind == TokenKind::Identifier && peekAt(1).kind == TokenKind::LArrow) {
+        } else if (peek().kind == TokenKind::Identifier && (peekAt(1).kind == TokenKind::LArrow || peekAt(1).kind == TokenKind::RArrow)) {
+            // a name and <- give a field its value, and a name and -> say what a record pattern's field matches
             elem.name = advance();
-            advance();
+            elem.isMatched = advance().kind == TokenKind::RArrow;
             elem.value = parseNested();
         } else {
             elem.value = parseNested();
@@ -473,6 +484,13 @@ class Parser {
         for (size_t i = 0; i < elems.size(); i++) {
             if (elems[i].hasEllipsis) { ellipses++; at = i; }
         }
+        // named elements ending with a bare ... are a record pattern's, which leaves the rest of the fields unnamed
+        bool isRest = ellipses == 1 && at + 1 == elems.size() && at > 0 && !elems[at].value && !elems[at].marker && !elems[at].name
+            && std::all_of(elems.begin(), elems.begin() + at, [](const RawElem& e) { return e.name && !e.hasEllipsis; });
+        if (isRest) {
+            elems.pop_back();
+            ellipses = 0;
+        }
         if (ellipses > 0) {
             if (ellipses > 1) {
                 engine.printError(codes::rangeShape, "cherimoya requires a range to have exactly one '...', please write '[first, ..., last]'", span);
@@ -484,7 +502,7 @@ class Parser {
             std::vector<RangeElem> range;
             for (size_t i = 0; i < elems.size(); i++) {
                 auto& e = elems[i];
-                if (e.name) engine.printError(codes::rangeUnnamed, "cherimoya requires range elements to be unnamed, please remove '" + std::string(e.name->text) + " <-'", e.span, {}, {unnaming(e)});
+                if (e.name) engine.printError(codes::rangeUnnamed, "cherimoya requires range elements to be unnamed, please remove '" + std::string(e.name->text) + (e.isMatched ? " ->'" : " <-'"), e.span, {}, {unnaming(e)});
                 if (e.marker && i != 0 && i != elems.size() - 1) {
                     engine.printError(codes::markerPlacement, "cherimoya requires exclusivity markers to be on a range's endpoints, please move it to the first or last value", e.span);
                 }
@@ -502,9 +520,11 @@ class Parser {
         std::vector<Elem> pack;
         for (auto& e : elems) {
             if (e.marker) engine.printError(codes::markerPlacement, "cherimoya requires exclusivity markers to be inside a range, please add '...' or remove the marker", e.span);
-            pack.push_back({e.name, std::move(e.value)});
+            pack.push_back({e.name, std::move(e.value), e.isMatched});
         }
-        return std::make_unique<PackExpr>(std::move(pack), span);
+        auto made = std::make_unique<PackExpr>(std::move(pack), span);
+        made->hasRest = isRest;
+        return made;
     }
 
     // checks whether a token can start a type
@@ -656,7 +676,7 @@ class Parser {
             // a variant with a payload
             case ExprKind::Index: {
                 auto& index = static_cast<IndexExpr&>(*e);
-                if (index.object->kind != ExprKind::Identifier) break;
+                if (index.field || index.object->kind != ExprKind::Identifier) break;
                 auto& identifier = static_cast<IdentifierExpr&>(*index.object);
                 std::vector<std::unique_ptr<Pattern>> payload;
                 for (auto& a : index.args) payload.push_back(toPattern(std::move(a)));
@@ -664,8 +684,18 @@ class Parser {
             }
             case ExprKind::Pack: {
                 std::vector<PackPatternElem> elems;
-                for (auto& el : static_cast<PackExpr&>(*e).elems) elems.push_back({el.name, toPattern(std::move(el.value))});
-                return std::make_unique<PackPattern>(std::move(elems), span);
+                auto& pack = static_cast<PackExpr&>(*e);
+                for (auto& el : pack.elems) {
+                    // a record pattern's field flows forward into what it matches, so it's named with ->, where <- would read as giving it a value
+                    if (el.name && !el.isMatched) {
+                        Span arrow = arrowAfter(*el.name);
+                        engine.printError(codes::patternFieldArrow, "cherimoya uses '->' for a record pattern's field instead of '<-' as follows: [" + std::string(el.name->text) + " -> " + std::string(engine.getManager().text().substr(el.value->span.start, el.value->span.end - el.value->span.start)) + ", ...]", arrow, {}, {{"Use '->'", {{arrow, "->"}}}});
+                    }
+                    elems.push_back({el.name, toPattern(std::move(el.value))});
+                }
+                auto made = std::make_unique<PackPattern>(std::move(elems), span);
+                made->hasRest = pack.hasRest;
+                return made;
             }
             case ExprKind::Range: {
                 std::unique_ptr<RangeExpr> range(static_cast<RangeExpr*>(e.release()));
@@ -1376,7 +1406,14 @@ public:
                     while (true) {
                         auto name = expect(codes::recordType, TokenKind::Identifier, "a field name in '[name :: Type]'");
                         expect(codes::recordType, TokenKind::ColonColon, "'::' after the field name in '[name :: Type]'");
-                        fields.push_back(Param{name, parseType(), nullptr});
+                        auto fieldType = parseType();
+                        // a field's default, which sema only takes in a type definition's own record
+                        std::unique_ptr<Expr> fallback = nullptr;
+                        if (peek().kind == TokenKind::LArrow) {
+                            advance();
+                            fallback = parseNested();
+                        }
+                        fields.push_back(Param{name, std::move(fieldType), std::move(fallback)});
                         if (peek().kind != TokenKind::Comma) break;
                         advance();
                     }
@@ -1687,7 +1724,7 @@ public:
                     if (left->kind == ExprKind::Pack && arrow) {
                         std::vector<std::unique_ptr<Expr>> captures;
                         for (auto& e : static_cast<PackExpr&>(*left).elems) {
-                            if (e.name) engine.printError(codes::captureUnnamed, "cherimoya requires captures to be unnamed, please remove '" + std::string(e.name->text) + " <-'", tokSpan(*e.name), {}, {unnaming(e)});
+                            if (e.name) engine.printError(codes::captureUnnamed, "cherimoya requires captures to be unnamed, please remove '" + std::string(e.name->text) + (e.isMatched ? " ->'" : " <-'"), tokSpan(*e.name), {}, {unnaming(e)});
                             captures.push_back(std::move(e.value));
                         }
                         left = parseClosure(start, std::move(captures));
@@ -1721,8 +1758,16 @@ public:
                 case TokenKind::Dot: {
                     auto name = expect(codes::fieldAccess, TokenKind::Identifier, "a field name after '.' in 'value.field'");
                     // a name that isn't one is already reported, so sema doesn't look the field up too
-                    if (name.kind != TokenKind::Identifier) left = std::make_unique<ErrorExpr>(Span{start, tokSpan(name).end});
-                    else left = std::make_unique<MemberExpr>(std::move(left), name.text, Span{start, tokSpan(name).end});
+                    if (name.kind != TokenKind::Identifier) {
+                        left = std::make_unique<ErrorExpr>(Span{start, tokSpan(name).end});
+                    } else if (peek().kind == TokenKind::LParen) {
+                        left = std::make_unique<MemberExpr>(std::move(left), name.text, Span{start, tokSpan(name).end});
+                    } else {
+                        // a name that isn't called is a field, read like an index
+                        auto field = std::make_unique<IndexExpr>(std::move(left), std::vector<std::unique_ptr<Expr>>{}, Span{start, tokSpan(name).end});
+                        field->field = name;
+                        left = std::move(field);
+                    }
                     break;
                 }
 

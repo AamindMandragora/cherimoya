@@ -260,6 +260,7 @@ public:
             }
             case ExprKind::Index: {
                 auto& i = static_cast<const IndexExpr&>(e);
+                if (i.field) return object(*i.object, depth, arrow) + "." + std::string(i.field->text);
                 bool slice = i.args.size() == 1 && i.args[0]->kind == ExprKind::Range;
                 auto inside = slice ? rangeElems(static_cast<const RangeExpr&>(*i.args[0]).elems, depth) : list(i.args, depth);
                 return object(*i.object, depth, arrow) + "[" + inside + "]";
@@ -278,9 +279,10 @@ public:
                 std::string s = "[";
                 for (size_t i = 0; i < p.elems.size(); i++) {
                     if (i) s += ", ";
-                    if (p.elems[i].name) s += std::string(p.elems[i].name->text) + " <- " + expr(*p.elems[i].value, depth, false);
+                    if (p.elems[i].name) s += std::string(p.elems[i].name->text) + (p.elems[i].isMatched ? " -> " : " <- ") + expr(*p.elems[i].value, depth, false);
                     else s += element(*p.elems[i].value, depth);
                 }
+                if (p.hasRest) s += ", ...";
                 return s + "]";
             }
             case ExprKind::Range:
@@ -414,9 +416,10 @@ public:
                 std::string s = "[";
                 for (size_t i = 0; i < pk.elems.size(); i++) {
                     if (i) s += ", ";
-                    if (pk.elems[i].name) s += std::string(pk.elems[i].name->text) + " <- ";
+                    if (pk.elems[i].name) s += std::string(pk.elems[i].name->text) + " -> ";
                     s += pattern(*pk.elems[i].pattern, depth);
                 }
+                if (pk.hasRest) s += ", ...";
                 return s + "]";
             }
             case PatternKind::Range:
@@ -685,7 +688,7 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
     canonical("repeat (x) <- xs { -| x }\n");
     canonical("repeat outer (ok) { -| outer () }\n");
     canonical("repeat { x -| repeat }\n");
-    canonical("match (s) { Some[[x <- 0, y <- py]] -> { } }\n");
+    canonical("match (s) { Some[[x -> 0, y -> py]] -> { } }\n");
     canonical("match (c) { Some[['0', ..., '9']] -> { } }\n");
     canonical("match (x) { [x : x % 2 = 0 && x > 0] -> { } }\n");
 }

@@ -351,6 +351,30 @@ TEST_CASE("LSP: rename", "[lsp]") {
     CHECK(error == "renaming would make a use of 'x' mean the renamed 'z' instead");
 }
 
+// checks that a defined type is a name like any other: it hovers with its definition, jumps to it, is found where it's used, colored as a type, renamed apart from values, and listed in the outline
+TEST_CASE("LSP: type definitions", "[lsp]") {
+    std::string text = "type Point <- [x :: f64, y :: f64];\ntype NodeId <- i64u;\nlet (p :: Point) -> f -> (r :: NodeId) { let q <- Point <- [x <- p.x, y <- 0.0]; NodeId(1) -| }";
+    Document document("file:///t.moya", text);
+    auto shown = [&](size_t offset) { return stringOf(*hover(document, offset).getAsObject()->get("contents"), "value"); };
+    CHECK(shown(offsetOf(text, "Point", 1)) == "```cherimoya\ntype Point <- [x :: f64, y :: f64]\n```");
+    CHECK(shown(offsetOf(text, "NodeId(")) == "```cherimoya\ntype NodeId <- i64u\n```");
+    auto jump = definition(document, offsetOf(text, "Point <- ["));
+    CHECK(jump.getAsObject()->getObject("range")->getObject("start")->getInteger("character") == 5);
+    CHECK(references(document, offsetOf(text, "Point"), true).size() == 3);
+    CHECK(references(document, offsetOf(text, "NodeId"), true).size() == 3);
+    // a type can take a value's name, since they're named apart, but not another type's
+    std::string error;
+    auto edit = rename(document, offsetOf(text, "Point"), "p", error);
+    CHECK(error.empty());
+    CHECK(edit.getAsObject()->getObject("changes")->getArray("file:///t.moya")->size() == 3);
+    rename(document, offsetOf(text, "Point"), "NodeId", error);
+    CHECK(error == "'NodeId' is already declared in the same scope");
+    auto outline = documentSymbols(document);
+    REQUIRE(outline.size() == 3);
+    CHECK(stringOf(outline[0], "name") == "Point");
+    CHECK(outline[0].getAsObject()->getInteger("kind") == 23);
+}
+
 // checks that the outline has every top-level function and binding, with nested functions under theirs
 TEST_CASE("LSP: outline", "[lsp]") {
     Document document("file:///t.moya", "let LIMIT <- 3;\nlet () -> f -> () { let () -> g -> () { } }\n@inline let () -> h -> () { }");

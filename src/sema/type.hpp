@@ -1,8 +1,15 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+class Expr;
+class TypeDecl;
+struct Symbol;
 
 enum class SemaTypeKind {
     Primitive,
@@ -15,6 +22,7 @@ enum class SemaTypeKind {
     Range,
     Tuple,
     Function,
+    Named,
     Error
 };
 
@@ -26,6 +34,51 @@ public:
     virtual ~SemaType() = default;
     virtual std::string toString() const = 0;
 };
+
+// what a type definition makes: a newtype is a distinct type with its base's values and operators, a product is a newtype over a record, and a refinement is its base with a predicate every value of it holds, so it's a subtype that flows back into its base freely
+enum class NamedForm { Newtype, Product, Refinement };
+
+// a type a definition names, type NodeId <- i64u;, which is its own type, so two definitions of the same base are never the same type, where its values are its base's, laid out the same way
+class NamedSemaType : public SemaType {
+public:
+    std::string name;
+    NamedForm form;
+    // the type underneath, which is null until the definition is resolved, so definitions can name each other
+    SemaType* base = nullptr;
+    const TypeDecl* decl;
+    // a refinement's name for its value and the predicate it has to hold, {p : 0 <= p <= 100}
+    Symbol* binder = nullptr;
+    Expr* predicate = nullptr;
+    // the symbol its definition declares, which every use of its name refers to
+    Symbol* symbol = nullptr;
+    NamedSemaType(std::string n, NamedForm f, const TypeDecl* d) : SemaType(SemaTypeKind::Named), name(std::move(n)), form(f), decl(d) {}
+    std::string toString() const override {
+        return name;
+    }
+};
+
+// the named type a sema type is, or null if it isn't one
+inline NamedSemaType* asNamed(SemaType* type) {
+    return type != nullptr && type->kind == SemaTypeKind::Named ? static_cast<NamedSemaType*>(type) : nullptr;
+}
+
+// the type a value is made of, looking through every definition to what's underneath, which is how a named type has its base's representation and operators
+inline SemaType* structural(SemaType* type) {
+    while (NamedSemaType* named = asNamed(type)) {
+        if (named->base == nullptr) return type;
+        type = named->base;
+    }
+    return type;
+}
+
+// a type with its refinements taken off, which is what it flows into freely, where a newtype stays itself
+inline SemaType* unrefined(SemaType* type) {
+    while (NamedSemaType* named = asNamed(type)) {
+        if (named->form != NamedForm::Refinement || named->base == nullptr) return type;
+        type = named->base;
+    }
+    return type;
+}
 
 // a fool is a fuzzy boolean, a truth value from 0 to 1, a tool is true, false, or indet, an ascii is one ASCII character, a rune is one Unicode scalar value, and never is the type of a yield, since control doesn't continue past one
 enum class PrimitiveKind {
@@ -98,16 +151,19 @@ public:
 
 // the integer type a sema type is, or null if it isn't one, which is also how a missing type, like a subjectless match's, answers
 inline IntSemaType* asInt(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Int ? static_cast<IntSemaType*>(type) : nullptr;
 }
 
 // the float type a sema type is, or null if it isn't one
 inline FloatSemaType* asFloat(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Float ? static_cast<FloatSemaType*>(type) : nullptr;
 }
 
 // checks whether a sema type is one of the character types, ascii or rune
 inline bool isCharacter(SemaType* type) {
+    type = structural(type);
     if (type == nullptr || type->kind != SemaTypeKind::Primitive) return false;
     auto primitive = static_cast<PrimitiveSemaType*>(type)->primitive;
     return primitive == PrimitiveKind::Ascii || primitive == PrimitiveKind::Rune;
@@ -115,11 +171,13 @@ inline bool isCharacter(SemaType* type) {
 
 // checks whether a sema type is fool, the fuzzy boolean
 inline bool isFool(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Primitive && static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Fool;
 }
 
 // checks whether a sema type is tool, the three-valued boolean
 inline bool isTool(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Primitive && static_cast<PrimitiveSemaType*>(type)->primitive == PrimitiveKind::Tool;
 }
 
@@ -136,23 +194,35 @@ public:
 
 // the array type a sema type is, or null if it isn't one
 inline ArraySemaType* asArray(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Array ? static_cast<ArraySemaType*>(type) : nullptr;
 }
 
-// a tuple holds values of different types side by side, [i64, f64], where one whose values all have one type is a fixed array instead, so [i64, i64] is arr[2, i64]
+// a tuple holds values of different types side by side, [i64, f64], where one whose values all have one type is a fixed array instead, so [i64, i64] is arr[2, i64], and a record is a tuple whose values have names, [x :: f64, y :: f64], laid out the same way, in the order they're written
 class TupleSemaType : public SemaType {
 public:
     std::vector<SemaType*> elements;
-    TupleSemaType(std::vector<SemaType*> e) : SemaType(SemaTypeKind::Tuple), elements(std::move(e)) {}
+    // each field's name, or nothing for a tuple
+    std::vector<std::string> names;
+    TupleSemaType(std::vector<SemaType*> e, std::vector<std::string> n) : SemaType(SemaTypeKind::Tuple), elements(std::move(e)), names(std::move(n)) {}
+    bool isRecord() const { return !names.empty(); }
+    // the position of the field with a name, or nothing when there's none
+    std::optional<size_t> field(std::string_view name) const {
+        for (size_t i = 0; i < names.size(); i++) {
+            if (names[i] == name) return i;
+        }
+        return std::nullopt;
+    }
     std::string toString() const override {
         std::string text = "[";
-        for (size_t i = 0; i < elements.size(); i++) text += (i ? ", " : "") + elements[i]->toString();
+        for (size_t i = 0; i < elements.size(); i++) text += (i ? ", " : "") + (isRecord() ? names[i] + " :: " : "") + elements[i]->toString();
         return text + "]";
     }
 };
 
 // the tuple type a sema type is, or null if it isn't one
 inline TupleSemaType* asTuple(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Tuple ? static_cast<TupleSemaType*>(type) : nullptr;
 }
 
@@ -170,6 +240,7 @@ public:
 
 // the handle type a sema type is, or null if it isn't one, and the same for each kind of handle
 inline HandleSemaType* asHandle(SemaType* type) {
+    type = structural(type);
     return type != nullptr && type->kind == SemaTypeKind::Handle ? static_cast<HandleSemaType*>(type) : nullptr;
 }
 inline HandleSemaType* asHeapArray(SemaType* type) {
@@ -245,12 +316,21 @@ inline RangeSemaType* asRange(SemaType* type) {
 }
 
 // whether a value holds addresses, an address or an array or a pointer holding them, which keeps the places they name where they are while it's used
-inline bool holdsAddress(SemaType* type) {
+inline bool holdsAddress(SemaType* type, std::vector<SemaType*>& seen) {
+    // a defined type that holds itself, through a handle, adds nothing the second time it's reached
+    if (asNamed(type)) {
+        if (std::find(seen.begin(), seen.end(), type) != seen.end()) return false;
+        seen.push_back(type);
+    }
     if (asAddress(type)) return true;
-    if (ArraySemaType* array = asArray(type)) return holdsAddress(array->element);
-    if (HandleSemaType* handle = asHandle(type)) return holdsAddress(handle->element);
-    if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [](SemaType* element) { return holdsAddress(element); });
+    if (ArraySemaType* array = asArray(type)) return holdsAddress(array->element, seen);
+    if (HandleSemaType* handle = asHandle(type)) return holdsAddress(handle->element, seen);
+    if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [&](SemaType* element) { return holdsAddress(element, seen); });
     return false;
+}
+inline bool holdsAddress(SemaType* type) {
+    std::vector<SemaType*> seen;
+    return holdsAddress(type, seen);
 }
 
 // a function type is its parameters' types and the type it yields

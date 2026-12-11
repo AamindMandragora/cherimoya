@@ -663,11 +663,9 @@ TEST_CASE("Sema: addresses", "[sema]") {
 
 // checks that what sema can't check yet is reported once and poisons silently from there
 TEST_CASE("Sema: unsupported forms", "[sema]") {
-    CHECK(semaErrors("let x :: Id <- 5;") == 1);
-    CHECK(semaErrors("type Id <- i64;") == 1);
+    CHECK(semaErrors("type Dir <- N | E | S | W;") == 1);
     CHECK(semaErrors("import [List] <- list;") == 1);
-    CHECK(semaErrors("let x :: Id <- 5; let y <- x; let z <- y;") == 1);
-    CHECK(semaErrors("let p <- [x <- 1, y <- 2];") == 1);
+    CHECK(semaErrors("type Box[T] <- [value :: T];") == 1);
     CHECK(semaErrors("let x <- 0; repeat (i) <- x { }") == 1);
     CHECK(semaErrors("let (a :: i64, b :: i64) -> + -> (r :: i64) { a -| }") == 1);
     // a keyword as a function's name is the parser's one error, which names it as a keyword, while and, or, and not are plain names
@@ -1330,4 +1328,70 @@ TEST_CASE("Sema: patterns", "[sema]") {
     // a tuple's parts are as writable as the tuple, all the way in
     CHECK(semaErrors("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t :: mut <- [make(2), 1]; t[0][1] <- 2; }") == 0);
     CHECK(firstMessage("let (n :: i64u) -> make -> (xs :: arr[i64]) { arr[n, i64](0) -| } let () -> f -> () { let t <- [make(2), 1]; t[0][1] <- 2; }") == "cherimoya requires the elements of 't' to be mutable to assign to them, please declare it as 'mut [arr[i64], i64]'");
+}
+
+// checks type definitions: newtypes stay distinct from what they're made of, refinements flow into their base, records name their parts, and a type name nothing defines is an error once and poisons silently
+TEST_CASE("Sema: type definitions", "[sema]") {
+    CHECK(semaCodes("let x :: Id <- 5;") == std::vector<std::string>{"S116"});
+    CHECK(semaErrors("let x :: Id <- 5; let y <- x; let z <- y;") == 1);
+    CHECK(semaCodes("let x :: geo.Point <- 5;") == std::vector<std::string>{"N020"});
+    // a newtype adopts a literal and keeps its own arithmetic, but never mixes with its base
+    CHECK(symbolType("type NodeId <- i64u; let n :: NodeId <- 3; let m <- n + n;", "m") == "NodeId");
+    CHECK(semaCodes("type NodeId <- i64u; let n :: NodeId <- 3; let m :: i64u <- n;") == std::vector<std::string>{"S025"});
+    CHECK(symbolType("type NodeId <- i64u; let n <- NodeId(3);", "n") == "NodeId");
+    CHECK(symbolType("type NodeId <- i64u; let n <- NodeId(3); let m <- i64u(n);", "m") == "i64u");
+    // a refinement flows into its base freely, and its base into it with a check
+    CHECK(symbolType("type Percent <- i64 {p : 0 <= p <= 100}; let p :: Percent <- 40; let q <- p + 1;", "q") == "i64");
+    CHECK(semaErrors("type Percent <- i64 {p : 0 <= p <= 100}; let n <- 5; let p :: Percent <- n;") == 0);
+    CHECK(semaCodes("let () -> f -> () { let limit <- 10; type Small <- i64 {s : s < limit}; }") == std::vector<std::string>{"S112"});
+    // an operator's new value for a refinement is its base's, which is checked once it's written
+    CHECK(semaErrors("type Percent <- i64 {p : 0 <= p <= 100}; let p :: mut Percent <- 50; p +<- 1;") == 0);
+    // a type holds itself only through a handle
+    CHECK(semaCodes("type Loop <- [next :: Loop];") == std::vector<std::string>{"S109"});
+    CHECK(semaErrors("type Tree <- [children :: arr[Tree]];") == 0);
+    // records name their fields, in order, and convert to and from tuples of the same types
+    CHECK(symbolType("let r <- [a <- 1, b <- 2.5];", "r") == "[a :: i64, b :: f64]");
+    CHECK(symbolType("let r <- [a <- 1, b <- 2.5]; let x <- r.b;", "x") == "f64");
+    CHECK(semaErrors("let r :: [x :: f64, y :: f64] <- [y <- 1.0, x <- 2.0]; let t :: [f64, f64] <- r; let back :: [x :: f64, y :: f64] <- t;") == 0);
+    CHECK(semaCodes("let r :: [x :: f64, y :: f64] <- [x <- 1.0, y <- 2.0]; let s :: [y :: f64, x :: f64] <- r;") == std::vector<std::string>{"S025"});
+    CHECK(semaCodes("type Bad <- [x :: i64, x :: i64];") == std::vector<std::string>{"S111"});
+    CHECK(semaCodes("let r :: [x :: i64 <- 1] <- [x <- 2];") == std::vector<std::string>{"S110"});
+    CHECK(semaCodes("let r <- [a <- 1, b <- 2]; let x <- r.c;") == std::vector<std::string>{"S113"});
+    CHECK(semaCodes("let r <- [a <- 1, 2];") == std::vector<std::string>{"S114"});
+    // a product is only itself, takes its defaults for the fields a pack leaves out, and needs the rest
+    CHECK(semaErrors("type Point <- [x :: f64, y :: f64 <- 0.0]; let p :: Point <- [x <- 1.0];") == 0);
+    CHECK(semaCodes("type Point <- [x :: f64, y :: f64]; let p :: Point <- [x <- 1.0];") == std::vector<std::string>{"S115"});
+    CHECK(semaCodes("type Point <- [x :: f64, y :: f64]; let p :: Point <- [x <- 1.0, z <- 2.0];") == std::vector<std::string>{"S113"});
+    CHECK(semaCodes("type Point <- [x :: f64, y :: f64]; let p :: Point <- [x <- 1.0, y <- 2.0]; let t :: [f64, f64] <- p;") == std::vector<std::string>{"S025"});
+    // a field is written like a tuple's part, through a mutable binding
+    CHECK(semaErrors("let r :: mut [a :: i64] <- [a <- 1]; r.a <- 2;") == 0);
+    CHECK(semaCodes("let r :: [a :: i64] <- [a <- 1]; r.a <- 2;") == std::vector<std::string>{"S038"});
+}
+
+// checks construction, which makes a defined type from a pack, and record patterns, which take a record apart by its fields' names
+TEST_CASE("Sema: construction and record patterns", "[sema]") {
+    CHECK(symbolType("type Point <- [x :: f64, y :: f64 <- 0.0]; let p <- Point <- [x <- 1.0];", "p") == "Point");
+    CHECK(symbolType("type Point <- [x :: f64, y :: f64]; let p <- Point <- [1.0, 2.0];", "p") == "Point");
+    CHECK(semaCodes("let n <- 3; let p <- n <- [1];") == std::vector<std::string>{"S117"});
+    CHECK(semaCodes("let p <- Nope <- [1];") == std::vector<std::string>{"S116"});
+    CHECK(semaCodes("type NodeId <- i64u; let n <- NodeId <- [3];") == std::vector<std::string>{"S118"});
+    CHECK(semaCodes("type Point <- [x :: f64, y :: f64]; let (p :: Point) -> f -> () { } let () -> g -> () { f(Point <- [1.0, 2.0]); }") == std::vector<std::string>{"S121"});
+    CHECK(semaErrors("type Point <- [x :: f64, y :: f64]; let (p :: Point) -> f -> () { } let () -> g -> () { f((Point <- [1.0, 2.0])); }") == 0);
+    // a record pattern names every field, in any order, or ends with ...
+    CHECK(symbolType("type Point <- [x :: i64, y :: i64]; let [y -> b, x -> a] <- Point <- [1, 2];", "b") == "i64");
+    CHECK(semaErrors("let r <- [a <- 1, b <- true]; let [b -> t, ...] <- r;") == 0);
+    CHECK(semaCodes("type Point <- [x :: i64, y :: i64]; let [x -> a] <- Point <- [1, 2];") == std::vector<std::string>{"S119"});
+    CHECK(semaCodes("let [a -> x, ...] <- [1, 2];") == std::vector<std::string>{"S104"});
+    CHECK(semaCodes("let r <- [x <- 1, ...];") == std::vector<std::string>{"S120"});
+    CHECK(semaCodes("let r <- [a <- 1]; let [a -> x, a -> y] <- r;") == std::vector<std::string>{"S111"});
+    CHECK(semaCodes("let r <- [a <- 1]; let [b -> x, ...] <- r;") == std::vector<std::string>{"S113"});
+    // a field's value is given with <-, since -> is a record pattern's
+    CHECK(semaCodes("let r :: [a :: i64] <- [a -> 1];") == std::vector<std::string>{"S122"});
+    // a record pattern covers the fields it names, and the ones it leaves out match anything
+    CHECK(semaErrors("type Point <- [x :: i64, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> 0, ...] -> { 0 -| } [x -> a, y -> b] -> { a + b -| } } -| }") == 0);
+    CHECK(semaCodes("type Point <- [x :: i64, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> 0, ...] -> { 0 -| } } -| }") == std::vector<std::string>{"S033"});
+    CHECK(semaWarnings("type Point <- [x :: i64, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> a, ...] -> { a -| } [y -> 0, x -> 0] -> { 0 -| } } -| }") == 1);
+    CHECK(firstMessage("type Point <- [x :: bool, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> true, ...] -> { 0 -| } } -| }") == "cherimoya requires a match on 'Point' to cover every value, please add an arm for '[x -> false, y -> _]'");
+    // an arm with an error in its pattern leaves what the match misses unreported
+    CHECK(semaCodes("type Point <- [x :: i64, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> 0] -> { 0 -| } } -| }") == std::vector<std::string>{"S119"});
 }

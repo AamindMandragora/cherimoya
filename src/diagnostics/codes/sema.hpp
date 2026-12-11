@@ -86,7 +86,7 @@ inline constexpr Code unreachableStatement{"W001", "3.4"};
 inline constexpr Code patternNeverMatches{"W002", "3.6"};
 // an arm after ones that match every value never runs
 inline constexpr Code unreachableArm{"W003", "3.6"};
-// a type that isn't built in, which definitions, the prelude and the standard library will bring
+// retired once type definitions were built, and kept so the code is never given out again
 inline constexpr Code namedTypes{"N001", "5.1"};
 // an allocator named in a handle's brackets
 inline constexpr Code allocators{"N002", "4.9"};
@@ -96,7 +96,7 @@ inline constexpr Code witMode{"N003", "3.2"};
 inline constexpr Code modePosition{"N004", "4.1"};
 // retired once tuple types were built, and kept so the code is never given out again
 inline constexpr Code tupleTypes{"N005", "2.10"};
-// a record type
+// retired once records were built, and kept so the code is never given out again
 inline constexpr Code recordTypes{"N006", "2.10"};
 // a view among a function's several outputs, which a tuple can't hold yet
 inline constexpr Code multipleOutputs{"N007", "6.1"};
@@ -116,21 +116,21 @@ inline constexpr Code packPatterns{"N013", "3.6"};
 inline constexpr Code rangePatterns{"N014", "3.6"};
 // retired once set-builder patterns were built, and kept so the code is never given out again
 inline constexpr Code setBuilderPatterns{"N015", "3.6"};
-// a for-each loop
+// retired once for-each loops were built, and kept so the code is never given out again
 inline constexpr Code forEachLoops{"N016", "3.8"};
 // an extra operator, which programs will define
 inline constexpr Code extraOperators{"N017", "2.13"};
 // an assertion that a type follows a protocol
 inline constexpr Code protocolAssertions{"N018", "5.3"};
-// a type definition
+// a sum, an enum, or a protocol, which 6.2 and 6.3 bring
 inline constexpr Code typeDefinitions{"N019", "5.1"};
 // an import or an export, which modules bring
 inline constexpr Code modules{"N020", "8"};
 // a function used as a value rather than called
 inline constexpr Code functionValues{"N021", "2.12"};
-// a field, which records bring
+// retired once records were built, and kept so the code is never given out again
 inline constexpr Code fields{"N022", "2.10"};
-// a named pack, which is a record
+// retired once records were built, and kept so the code is never given out again
 inline constexpr Code namedPacks{"N023", "2.10"};
 // retired once slices were built, and kept so the code is never given out again
 inline constexpr Code slicing{"N024", "2.9"};
@@ -138,7 +138,7 @@ inline constexpr Code slicing{"N024", "2.9"};
 inline constexpr Code calleeName{"N025", "2.2"};
 // old outside the refinements that will give it meaning
 inline constexpr Code oldValues{"N026", "5.2"};
-// a construction from a pack
+// constructing a variant, which sums bring
 inline constexpr Code construction{"N027", "2.4"};
 // retired once ranges were built, and kept so the code is never given out again
 inline constexpr Code ranges{"N028", "2.6"};
@@ -294,6 +294,34 @@ inline constexpr Code destructureType{"S106", "3.2"};
 inline constexpr Code nanFree{"S107", "5.6"};
 // a mutable copy an arm binds of what owns memory, which would share it with the subject
 inline constexpr Code matchCopyOwns{"S108", "3.6"};
+// a type that holds itself other than through a handle, which would make it infinitely large
+inline constexpr Code typeHoldsItself{"S109", "5.1"};
+// a default on a record's field outside a type definition
+inline constexpr Code fieldDefault{"S110", "2.10"};
+// two fields of one record with the same name
+inline constexpr Code fieldsDistinct{"S111", "2.10"};
+// a type definition's predicate or default reading a local of the function it's defined in, which isn't there where the type is made
+inline constexpr Code definitionLocal{"S112", "5.1"};
+// a field a value doesn't have, or one read from something that isn't a record
+inline constexpr Code fieldUnknown{"S113", "2.10"};
+// a pack with some elements named and some not
+inline constexpr Code packNamesMixed{"S114", "2.10"};
+// a record made without a value for one of its fields, which has no default
+inline constexpr Code fieldMissing{"S115", "2.10"};
+// a type name nothing defines
+inline constexpr Code undefinedType{"S116", "5.1"};
+// a construction whose target is a value instead of a type
+inline constexpr Code constructValue{"S117", "2.4"};
+// a construction of a type that isn't made of parts, which a conversion makes from one value
+inline constexpr Code constructScalar{"S118", "2.4"};
+// a record pattern that leaves fields out without ending in ...
+inline constexpr Code fieldsUnmatched{"S119", "3.6"};
+// a pack's ... after named values outside a pattern, where the fields it leaves out have no values
+inline constexpr Code restOutsidePattern{"S120", "2.10"};
+// a construction as an argument without parentheses, which names the argument instead
+inline constexpr Code constructArgument{"S121", "2.2"};
+// a field's value is given with '<-', since '->' is a record pattern's
+inline constexpr Code valueFieldArrow{"S122", "2.10"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
 // retired once tuples were built, and kept so the code is never given out again
@@ -306,4 +334,6 @@ inline constexpr Code rangeSlice{"N037", "2.9"};
 inline constexpr Code sliceYield{"N038", "2.9"};
 // a protocol for a kind of value, like Int or String, which come with protocols
 inline constexpr Code protocolType{"N039", "5.3"};
+// a type definition with generic parameters, which generics bring
+inline constexpr Code genericTypes{"N040", "5.4"};
 }

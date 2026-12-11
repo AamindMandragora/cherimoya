@@ -26,8 +26,10 @@ public:
     };
     // the value of a pattern's literal or a range's end the program knows when it compiles, or nothing
     using Constant = std::function<std::optional<long double>(const Expr&)>;
+    // the field each element of a record pattern matches, or null for a pack whose elements are in order
+    using Parts = std::function<const std::vector<size_t>*(const PackPattern&)>;
 
-    Coverage(Builtins b, Constant c, SemaType* s) : builtins(b), constant(std::move(c)), subject(s) {}
+    Coverage(Builtins b, Constant c, Parts p, SemaType* s) : builtins(b), constant(std::move(c)), parts(std::move(p)), subject(s) {}
 
     // adds an arm's pattern, and returns whether it can match a value the arms before it don't, where a pattern coverage can't reason about, like a set-builder, covers nothing, but is still unreachable when the arms before it cover everything
     bool add(const Pattern& pattern) {
@@ -110,6 +112,7 @@ private:
 
     Builtins builtins;
     Constant constant;
+    Parts parts;
     SemaType* subject;
     std::vector<Row> rows;
 
@@ -207,6 +210,18 @@ private:
             }
             case PatternKind::Pack: {
                 auto& elems = static_cast<const PackPattern&>(pattern).elems;
+                // a record pattern matches the fields it names, and anything in the ones it leaves out
+                if (const std::vector<size_t>* fields = parts(static_cast<const PackPattern&>(pattern))) {
+                    TupleSemaType* record = asTuple(type);
+                    if (record == nullptr || domain == Domain::Opaque) {
+                        pat.kind = Pat::Kind::Opaque;
+                        return pat;
+                    }
+                    pat.kind = Pat::Kind::Pack;
+                    pat.parts.assign(record->elements.size(), Pat{});
+                    for (size_t i = 0; i < elems.size(); i++) pat.parts[(*fields)[i]] = convert(*elems[i].pattern, record->elements[(*fields)[i]]);
+                    return pat;
+                }
                 std::vector<SemaType*> types;
                 if (TupleSemaType* tuple = asTuple(type)) types = tuple->elements;
                 if (ArraySemaType* array = asArray(type)) types.assign(array->size, array->element);
@@ -216,11 +231,7 @@ private:
                     return pat;
                 }
                 pat.kind = Pat::Kind::Pack;
-                for (size_t i = 0; i < elems.size(); i++) {
-                    Pat opaque;
-                    opaque.kind = Pat::Kind::Opaque;
-                    pat.parts.push_back(elems[i].name ? opaque : convert(*elems[i].pattern, types[i]));
-                }
+                for (size_t i = 0; i < elems.size(); i++) pat.parts.push_back(convert(*elems[i].pattern, types[i]));
                 return pat;
             }
             case PatternKind::Range:
@@ -607,9 +618,12 @@ private:
 
     // writes a cell as the pattern that matches it
     std::string render(SemaType* type, const Cell& cell, const std::vector<std::string>& parts) const {
+        // a record's parts are written by their fields' names
+        TupleSemaType* record = asTuple(type);
+        bool isRecord = record && record->isRecord() && record->names.size() == parts.size();
         auto join = [&] {
             std::string text = "[";
-            for (size_t i = 0; i < parts.size(); i++) text += (i ? ", " : "") + parts[i];
+            for (size_t i = 0; i < parts.size(); i++) text += (i ? ", " : "") + (isRecord ? record->names[i] + " -> " : "") + parts[i];
             return text + "]";
         };
         switch (cell.kind) {

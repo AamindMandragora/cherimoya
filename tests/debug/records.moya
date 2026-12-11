@@ -1,0 +1,31 @@
+# dwarf: DW_AT_name	("Tree")
+# dwarf: DW_AT_name	("children")
+# gdb: break records.moya:30
+# gdb: run
+# gdb: print p
+# gdb: print r
+# gdb: print t
+# gdb: print id
+# gdb: print pct
+# gdb: whatis id
+# expect: $1 = {x = 1.5, y = 2.5}
+# expect: $2 = {a = 1, b = true}
+# expect: $3 = {value = 1, children = arr[Tree] of 1 = {{value = 2, children = arr[Tree] of 0}}}
+# expect: $4 = 4
+# expect: $5 = 30
+# expect: type = const NodeId
+# checks how gdb shows defined types: a record by its fields' names, a type that holds itself all the way down, and a newtype or a refinement as what it's made of, named the way the source names it
+
+type Point <- [x :: f64, y :: f64];
+type Tree <- [value :: i64, children :: arr[Tree]];
+type NodeId <- i64u;
+type Percent <- i64 {p : 0 <= p <= 100};
+
+let () -> start -> (code :: i64) {
+    let p :: Point <- [x <- 1.5, y <- 2.5];
+    let r <- [a <- 1, b <- true];
+    let t :: Tree <- [value <- 1, children <- arr[Tree]([[value <- 2, children <- arr[Tree]([])]])];
+    let id <- NodeId(4);
+    let pct :: Percent <- 30;
+    i64(id) + pct -|
+}

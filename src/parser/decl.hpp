@@ -7,6 +7,8 @@
 #include "diagnostics.hpp"
 #include "stmt.hpp"
 
+class NamedSemaType;
+
 struct Symbol;
 
 enum class DeclKind {
@@ -77,6 +79,8 @@ public:
     std::unique_ptr<Type> rhs;
     std::vector<Variant> variants;
     std::vector<std::unique_ptr<FnDecl>> members;
+    // the type sema made of it, or null for a form sema doesn't make yet
+    NamedSemaType* named = nullptr;
     TypeDecl(Token n, std::vector<GenericParam> g, TypeForm f, std::unique_ptr<Type> r, std::vector<Variant> v, std::vector<std::unique_ptr<FnDecl>> m, Span s) : Decl(DeclKind::Type, s), name(n), generics(std::move(g)), form(f), rhs(std::move(r)), variants(std::move(v)), members(std::move(m)) {}
 };
 

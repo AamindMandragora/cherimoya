@@ -60,11 +60,12 @@ inline size_t ownerAt(const Document& document, size_t offset) {
     return innermost ? innermost->owner : 0;
 }
 
-// checks whether a symbol can be named at an offset: inside its scope, after its declaration unless it's a function, which is hoisted, and, for a local, only inside its own function, since a nested function can't reach the one around it
+// checks whether a symbol can be named at an offset: inside its scope, after its declaration unless it's a function or a type, which are hoisted, and, for a local, only inside its own function, since a nested function can't reach the one around it
 inline bool isVisible(const Document& document, const Symbol& symbol, size_t offset) {
     if (offset < symbol.scope.start || offset > symbol.scope.end) return false;
-    if (symbol.kind != SymbolKind::Function && offset < symbol.span.end) return false;
-    if (symbol.kind == SymbolKind::Function || symbol.owner == 0) return true;
+    bool isHoisted = symbol.kind == SymbolKind::Function || symbol.kind == SymbolKind::Type;
+    if (!isHoisted && offset < symbol.span.end) return false;
+    if (isHoisted || symbol.owner == 0) return true;
     return ownerAt(document, offset) == symbol.owner;
 }
 
@@ -102,6 +103,11 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     std::string mode = symbol.kind == SymbolKind::Param && symbol.isOwned ? "unscoped " : "";
     if (symbol.kind == SymbolKind::Param) return std::string(symbol.name) + " :: " + mode + mut + symbol.type->toString() + defaultOf(document, symbol);
     if (symbol.kind == SymbolKind::Binding) return "let " + std::string(symbol.name) + " :: " + (symbol.isView ? "peek " : "") + mut + symbol.type->toString();
+    // a type shows its definition as it's written, without the ;
+    if (symbol.kind == SymbolKind::Type) {
+        const TypeDecl* decl = asNamed(symbol.type)->decl;
+        return excerpt(document, decl->rhs ? Span{decl->span.start, decl->rhs->span.end} : decl->span);
+    }
     auto& fn = *symbol.function;
     auto& type = static_cast<const FunctionSemaType&>(*symbol.type);
     std::string inputs;
@@ -284,10 +290,11 @@ inline Array semanticTokens(const Document& document) {
             const Symbol& symbol = *found->second->symbol;
             uint32_t mod = 0;
             if (found->second->isDeclaration) mod |= TokenModifier::Declaration;
-            if (!symbol.isMutable() && !(symbol.kind == SymbolKind::Function)) mod |= TokenModifier::Readonly;
+            if (!symbol.isMutable() && symbol.kind != SymbolKind::Function && symbol.kind != SymbolKind::Type) mod |= TokenModifier::Readonly;
             if (symbol.kind == SymbolKind::Binding) pieces.push_back({span, TokenType::Variable, mod});
             else if (symbol.kind == SymbolKind::Param) pieces.push_back({span, TokenType::Parameter, mod});
             else if (symbol.kind == SymbolKind::Function) pieces.push_back({span, TokenType::Function, mod});
+            else if (symbol.kind == SymbolKind::Type) pieces.push_back({span, TokenType::Type, mod});
         }
     }
     std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.span.start < b.span.start; });
@@ -449,6 +456,8 @@ inline Value rename(const Document& document, size_t offset, const std::string& 
     }
     for (auto& other : document.sema.allSymbols()) {
         if (&other == &symbol || other.name != newName) continue;
+        // types and values are named apart, so a type and a value can share a name
+        if ((other.kind == SymbolKind::Type) != (symbol.kind == SymbolKind::Type)) continue;
         if (other.scope.start == symbol.scope.start && other.scope.end == symbol.scope.end) {
             error = "'" + newName + "' is already declared in the same scope";
             return nullptr;
@@ -499,6 +508,11 @@ inline Array outlineOf(const Document& document, const std::vector<std::unique_p
             auto& decl = *static_cast<const DeclStmt&>(*top).decl;
             // a function sema declared, which is one whose decl is set, is its own entry
             if (decl.kind == DeclKind::Fn && static_cast<const FnDecl&>(decl).decl) result.push_back(outlineOf(document, static_cast<const FnDecl&>(decl)));
+            // a type sema defined is its own entry, kind 23, a struct
+            if (decl.kind == DeclKind::Type && static_cast<const TypeDecl&>(decl).named) {
+                const Symbol& symbol = *static_cast<const TypeDecl&>(decl).named->symbol;
+                result.push_back(Object{{"name", std::string(symbol.name)}, {"detail", render(document, symbol)}, {"kind", 23}, {"range", rangeOf(document, decl.span)}, {"selectionRange", rangeOf(document, symbol.span)}});
+            }
         } else if (top->kind == StmtKind::Let) {
             auto& let = static_cast<const LetStmt&>(*top);
             outlineOf(document, let, *let.pattern, result);
@@ -539,7 +553,9 @@ inline Array completion(const Document& document, size_t offset) {
         // what the name gives, where a function gives what calling it does, so it fits when its return type is the expected one
         SemaType* gives = symbol->kind == SymbolKind::Function ? static_cast<FunctionSemaType*>(symbol->type)->returns : symbol->type;
         bool fits = expected && gives == expected->type;
-        Object item{{"label", std::string(name)}, {"kind", symbol->kind == SymbolKind::Function ? 3 : 6}, {"detail", render(document, *symbol)}, {"sortText", (fits ? "0" : "1") + std::string(name)}};
+        // kind 3 is a function, 22 a struct, which is the nearest a defined type has, and 6 a variable
+        int kind = symbol->kind == SymbolKind::Function ? 3 : symbol->kind == SymbolKind::Type ? 22 : 6;
+        Object item{{"label", std::string(name)}, {"kind", kind}, {"detail", render(document, *symbol)}, {"sortText", (fits ? "0" : "1") + std::string(name)}};
         Value doc = docValue(document, *symbol);
         if (doc.kind() != Value::Null) item["documentation"] = std::move(doc);
         result.push_back(std::move(item));

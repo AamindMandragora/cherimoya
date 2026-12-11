@@ -189,6 +189,9 @@ class Ownership {
             case ExprKind::Pack:
                 for (auto& element : static_cast<PackExpr&>(e).elems) expr(*element.value);
                 return;
+            case ExprKind::Construct:
+                expr(*static_cast<ConstructExpr&>(e).pack);
+                return;
             case ExprKind::Member: {
                 auto& member = static_cast<MemberExpr&>(e);
                 if (member.object) expr(*member.object);

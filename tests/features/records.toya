@@ -1,0 +1,166 @@
+# checks type definitions, records, construction, record patterns, and the checks a predicate makes
+
+type NodeId <- i64u;
+type Percent <- i64 {p : 0 <= p <= 100};
+type Point <- [x :: f64, y :: f64 <- 0.0];
+type Pos <- [x :: i64, y :: i64] {p : p.x >= 0 && p.y >= 0};
+type Box <- [corner :: Pos, size :: i64] {b : b.size > 0};
+type Bag <- [items :: arr[i64], count :: i64];
+type Tree <- [value :: i64, children :: arr[Tree]];
+
+# a newtype's arithmetic gives the newtype
+let (a :: NodeId, b :: NodeId) -> later -> (r :: NodeId) { a + b + 1 -| }
+# a refinement flows into its base, and its base into it with a check
+let (p :: Percent) -> half -> (r :: i64) { p / 2 -| }
+let (n :: i64) -> percent -> (r :: Percent) { n -| }
+# writes through a view of part of something with a predicate
+let (v :: peek mut i64, by :: i64) -> bump -> () { v +<- by; }
+# a view of a field, yielded from a view of the product
+let (q :: peek mut Pos) -> xOf -> (r :: peek mut i64) { q.x -| }
+# a type that holds itself through a handle is walked by recursion
+let (t :: Tree) -> total -> (r :: i64) {
+    let sum :: mut i64 <- t.value;
+    repeat (c) <- t.children { sum +<- total(c); }
+    sum -|
+}
+
+# a newtype converts both ways, and a literal where one is expected takes its type
+@test
+let () -> newtypes -> () {
+    let n :: NodeId <- 3;
+    let m <- later(n, NodeId(4));
+    assert (m = NodeId(8) && i64u(m) = 8);
+}
+
+# a refinement's value is its base's, and one made in range holds
+@test
+let () -> refinements -> () {
+    let p :: mut Percent <- 40;
+    p +<- 10;
+    let q <- percent(p + 20);
+    assert (half(p) = 25 && q = 70 && Percent(100) = 100);
+}
+
+@test(traps <- "'n' isn't a Percent, since it doesn't hold '0 <= p <= 100'")
+let () -> refinementOut -> () {
+    let q <- percent(500);
+    assert (q = 500);
+}
+
+@test(traps <- "'p' isn't a Percent")
+let () -> refinementOperator -> () {
+    let p :: mut Percent <- 90;
+    p +<- 20;
+}
+
+# a named pack is a record, whose fields are read and written by name and by position
+@test
+let () -> records -> () {
+    let r :: mut [a :: i64, b :: f64] <- [b <- 2.5, a <- 1];
+    r.a <- r.a + 1;
+    assert (r.a = 2 && r[1] = 2.5 && r = [a <- 2, b <- 2.5]);
+}
+
+# a record and a tuple of the same types in the same order convert both ways
+@test
+let () -> recordsAndTuples -> () {
+    let r :: [x :: f64, y :: f64] <- [x <- 1.0, y <- 2.0];
+    let t :: [f64, f64] <- r;
+    let back :: [x :: f64, y :: f64] <- t;
+    assert (t[1] = 2.0 && back.y = 2.0);
+}
+
+# a construction names fields in any order, or none, and takes defaults for the ones it leaves out
+@test
+let () -> construction -> () {
+    let a <- Point <- [x <- 1.0];
+    let b <- Point <- [3.0, 4.0];
+    let c :: Point <- [y <- 5.0, x <- 6.0];
+    assert (a.y = 0.0 && b.y = 4.0 && c.x = 6.0 && a != b && Point([1.0, 0.0]) = a);
+}
+
+# a product that owns memory frees it, and copies it
+@test
+let () -> owning -> () {
+    let bag :: mut Bag <- [items <- arr[i64]([1, 2, 3]), count <- 3];
+    bag.items[0] <- 5;
+    let copied <- Bag <- [items <- arr[i64]([bag.items[0], 9]), count <- 2];
+    assert (bag.count = 3 && bag.items[0] = 5 && copied.items.len() = 2);
+}
+
+# a product's invariant holds where it's made, and after every write into it
+@test
+let () -> invariants -> () {
+    let p :: mut Pos <- [x <- 1, y <- 2];
+    p.x <- 5;
+    let b :: mut Box <- [corner <- p, size <- 1];
+    b.corner.y +<- 1;
+    assert (b.corner.x = 5 && b.corner.y = 3);
+}
+
+@test(traps <- "'[x <- -1, y <- 0]' isn't a Pos")
+let () -> invariantMade -> () {
+    let p <- Pos <- [x <- -1, y <- 0];
+    assert (p.x = -1);
+}
+
+@test(traps <- "'b.corner' isn't a Pos")
+let () -> invariantNested -> () {
+    let b :: mut Box <- [corner <- [x <- 1, y <- 1], size <- 1];
+    b.corner.y <- -1;
+}
+
+@test(traps <- "'b' isn't a Box")
+let () -> invariantOuter -> () {
+    let b :: mut Box <- [corner <- [x <- 1, y <- 1], size <- 1];
+    b.size <- 0;
+}
+
+# a write through a view of a field, here or in a function it's lent to, checks the product it's inside of
+@test(traps <- "'p' isn't a Pos")
+let () -> invariantLent -> () {
+    let p :: mut Pos <- [x <- 1, y <- 1];
+    bump(p.x, -5);
+}
+
+@test(traps <- "'p' isn't a Pos")
+let () -> invariantViewed -> () {
+    let p :: mut Pos <- [x <- 1, y <- 1];
+    let v :: peek mut <- p.y;
+    v <- -1;
+}
+
+@test(traps <- "'p' isn't a Pos")
+let () -> invariantYielded -> () {
+    let p :: mut Pos <- [x <- 1, y <- 1];
+    let r <- xOf(p);
+    r <- -1;
+}
+
+@test(traps <- "'p' isn't a Pos")
+let () -> invariantMatched -> () {
+    let p :: mut Pos <- [x <- 1, y <- 1];
+    match (p) { [x -> a :: peek mut, ...] -> { a <- -1; } }
+}
+
+# a record pattern says what each field matches with ->, naming every field, in any order, or ending with ...
+@test
+let () -> recordPatterns -> () {
+    let [y -> b, x -> a] <- Pos <- [x <- 3, y <- 4];
+    let [count -> n, ...] <- Bag <- [items <- arr[i64]([1, 2]), count <- 2];
+    let p :: Pos <- [x <- 0, y <- 7];
+    let kind <- match (p) {
+        [x -> 0, y -> 0] -> { 0 -| }
+        [x -> 0, ...] -> { 1 -| }
+        [x -> px, y -> py] -> { px + py -| }
+    };
+    assert (a = 3 && b = 4 && n = 2 && kind = 1);
+}
+
+# a type that holds itself through a handle is laid out, walked, and freed
+@test
+let () -> trees -> () {
+    let leaf :: Tree <- [value <- 2, children <- arr[Tree]([])];
+    let t :: Tree <- [value <- 1, children <- arr[Tree]([leaf])];
+    assert (total(t) = 3);
+}

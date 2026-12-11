@@ -154,22 +154,24 @@ class HeapArrayPrinter:
             element = (data + i).dereference()
             yield "[%d]" % i, int(element) if isByte else element
 
-# a tuple, as its elements in order, the way it's written
+# a tuple, as its elements in order, the way it's written, or a record, as each field by its name
 class TuplePrinter:
     def __init__(self, value):
         self.value = value
+        self.fields = self.value.type.strip_typedefs().fields()
+        self.isRecord = any(not field.name.isdigit() for field in self.fields)
 
     def to_string(self):
         return None
 
     def display_hint(self):
-        return "array"
+        return None if self.isRecord else "array"
 
     def children(self):
-        for i, field in enumerate(self.value.type.strip_typedefs().fields()):
+        for i, field in enumerate(self.fields):
             element = self.value[field]
             isByte = element.type.strip_typedefs().unqualified().name in BYTES
-            yield "[%d]" % i, int(element) if isByte else element
+            yield field.name if self.isRecord else "[%d]" % i, int(element) if isByte else element
 
 # an address, as hex, with how many elements there are when it names an array on the heap
 class AddressPrinter:

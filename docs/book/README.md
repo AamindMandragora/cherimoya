@@ -14,5 +14,6 @@ Chapters are outlines until they're written.
 8. [Many Values](08-many-values.md)
 9. [Who Owns What](09-who-owns-what.md)
 10. [Checking Your Work](10-checking-your-work.md)
+11. [Types of Your Own](11-types-of-your-own.md)
 
-More chapters come as the language grows: collections, types of your own, functions as values, contracts, modules, concurrency, and the outside world in full.
+More chapters come as the language grows: collections, choosing between kinds of values, functions as values, contracts, modules, concurrency, and the outside world in full.

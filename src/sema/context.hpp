@@ -16,6 +16,7 @@ class TypeContext {
     std::map<SemaType*, AddressSemaType*> addressTypes;
     std::map<SemaType*, RangeSemaType*> rangeTypes;
     std::map<std::vector<SemaType*>, TupleSemaType*> tupleTypes;
+    std::map<std::pair<std::vector<SemaType*>, std::vector<std::string>>, TupleSemaType*> recordTypes;
 
     // takes ownership of a new type and returns a pointer to it that stays valid as long as the context does
     template <typename T, typename... Args>
@@ -96,9 +97,24 @@ public:
         if (!elements.empty() && std::all_of(elements.begin(), elements.end(), [&](SemaType* element) { return element == elements[0]; })) return arrayType(elements[0], elements.size());
         auto it = tupleTypes.find(elements);
         if (it != tupleTypes.end()) return it->second;
-        auto tuple = make<TupleSemaType>(elements);
+        auto tuple = make<TupleSemaType>(elements, std::vector<std::string>{});
         tupleTypes.emplace(elements, tuple);
         return tuple;
+    }
+
+    // interns a record type keyed by its fields' names and types, in order, where the order is part of the type, and one field is still a record
+    TupleSemaType* recordType(const std::vector<SemaType*>& elements, const std::vector<std::string>& names) {
+        auto key = std::make_pair(elements, names);
+        auto it = recordTypes.find(key);
+        if (it != recordTypes.end()) return it->second;
+        auto record = make<TupleSemaType>(elements, names);
+        recordTypes.emplace(key, record);
+        return record;
+    }
+
+    // makes the type a definition names, which is never interned, since every definition is its own type
+    NamedSemaType* namedType(std::string name, NamedForm form, const TypeDecl* decl) {
+        return make<NamedSemaType>(std::move(name), form, decl);
     }
 
     // interns a fixed array type keyed by its element type and size

@@ -300,6 +300,8 @@ module.exports = grammar({
     [$._stopAtom, $._patternName],
     [$._patternBase, $._patternName],
     [$.pack, $.packPattern],
+    // a record pattern's fields, [x -> 0, ...], read the same until its ... or the ] after them
+    [$.packPattern],
     [$.range, $.rangePattern],
     // ( ) holds a closure's parameters, a fold, a grouping, or an annotation, and [ ] a closure's captures or a pack, until -> or [ comes after it, and a place in parentheses reads like an expression until <- comes after it
     [$._goAtom, $.parameter],
@@ -307,29 +309,17 @@ module.exports = grammar({
     [$._parenthesizedPlace, $._goAtom],
     [$._parenthesizedPlace, $._goPostfix],
     [$._goAtom, $.parameter, $._parenthesizedPlace],
-    // addr [ starts an address of a pack or an address type, which only a generic argument reads as a type, and everywhere else is an address, as cheri reads it
-    [$._goAtom, $._bareNamedType],
-    [$.pack, $.tupleType],
-    // let [ opens a function's generics or a pattern, which the ( after the ] settles, where a fallback after a generic parameter's <- reads like a named pattern element
+    // let [ opens a function's generics or a pattern, which the ( after the ] settles, where a fallback after a generic parameter's <- reads like an expression
     [$._patternBase, $.genericParameter],
-    // let [T :: Ord] starts a generic function and let [q :: i8, r] a destructuring, until ( or <- comes after it, and a pack in a generic parameter's default reads like a record type's fields
+    [$._goAtom, $.genericParameter],
+    // let [T :: Ord] starts a generic function and let [q :: i8, r] a destructuring, until ( or <- comes after it
     [$._type, $.genericParameter],
-    [$.typedPattern, $.recordField],
     [$._goAtom, $._patternBase, $.genericParameter],
-    [$._argumentAtom, $._patternBase],
-    [$._argumentAtom, $._patternName],
-    [$._patternBase, $._bareNamedType],
-    [$._goAtom, $._patternBase, $._bareNamedType],
-    [$._argumentAtom, $._patternBase, $._bareNamedType],
     [$.parameter, $._goAtom, $._patternBase, $._patternName],
-    [$.packPattern, $.tupleType],
-    [$.pack, $.packPattern, $.tupleType],
     // a lone name, a mode, or a type spelling where a generic argument goes is a type or a value, which cheri reads as a type, and a type definition's right side reads like a type until a | makes it a sum's first variant
     [$._argumentAtom, $._bareNamedType],
     // a dotted path in a generic argument is a type until a ( after it makes it a call
     [$._calledPathMember, $._pathNamedType],
-    [$.modeType, $._valueModeType],
-    [$.typeExpression, $._unrefinedType],
     [$.variant, $._genericArgument],
   ],
 
@@ -789,14 +779,17 @@ module.exports = grammar({
     // a name in parentheses
     _parenthesizedName: ($) => seq('(', $._patternName, ')'),
 
-    // a pack pattern for tuples, decision tables, and records: [true, _], [x <- 0, y <- py]
-    packPattern: ($) => bracketedList(choice($._pattern, $.namedPattern, $.typedPattern)),
+    // a pack pattern for tuples, decision tables, and records: [true, _], [x <- 0, y <- py], where a record's named elements can end with ..., which matches the rest of its fields
+    packPattern: ($) => choice(
+      bracketedList(choice($._pattern, $.namedPattern, $.typedPattern)),
+      seq('[', $.namedPattern, repeat(seq(',', $.namedPattern)), ',', field('rest', '...'), ']'),
+    ),
 
     // a destructured name or an arm's with its own type, q :: mut, r :: i8, n :: peek mut
     typedPattern: ($) => seq(field('name', $.identifier), '::', field('type', $._type)),
 
     // a pack pattern element a name and <- in front of it name
-    namedPattern: ($) => prec(PREC.named, seq(field('name', $.identifier), '<-', field('pattern', $._pattern))),
+    namedPattern: ($) => prec(PREC.named, seq(field('name', $.identifier), '->', field('pattern', choice($._pattern, $.typedPattern)))),
 
     // a range pattern, written like a range: [0, ..., 100], [..., <0], [>100, ...]
     rangePattern: ($) => rangeBody($),
@@ -881,8 +874,8 @@ module.exports = grammar({
     // [x :: f64, y :: f64]
     recordType: ($) => seq('[', $.recordField, repeat(seq(',', $.recordField)), ']'),
 
-    // name :: type
-    recordField: ($) => seq(field('name', $.identifier), '::', field('type', $._type)),
+    // name :: type, with a default after it in a type definition's own record, y :: f64 <- 0.0
+    recordField: ($) => seq(field('name', $.identifier), '::', field('type', $._type), optional(seq('<-', field('default', $._expression)))),
 
     // [A, B] after a named type
     typeArguments: ($) => seq('[', commaSeparated($._genericArgument), ']'),

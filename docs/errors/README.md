@@ -82,6 +82,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [P060](P060.md) | A loop is left with '-| repeat' |
 | [P061](P061.md) | A loop goes on to its next pass with a yield to its binder or its header |
 | [P062](P062.md) | A slice is written 'xs[a, ..., <b]' |
+| [P063](P063.md) | A record pattern names a field with `->` |
 | [S001](S001.md) | An index has to be unsigned |
 | [S002](S002.md) | A top-level binding can't be moved |
 | [S003](S003.md) | Only an owner can move what it holds |
@@ -190,16 +191,30 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S106](S106.md) | A destructured name says its own type |
 | [S107](S107.md) | `nan` is a NaN-carrying float |
 | [S108](S108.md) | A mutable copy in an arm owns nothing |
+| [S109](S109.md) | A type holds itself only through a handle |
+| [S110](S110.md) | A field's default is in a type definition |
+| [S111](S111.md) | A record's fields have distinct names |
+| [S112](S112.md) | A type's predicate and defaults read only what's outside every function |
+| [S113](S113.md) | A field is one the record has |
+| [S114](S114.md) | A pack's values are all named or all unnamed |
+| [S115](S115.md) | Every field of a record has a value |
+| [S116](S116.md) | A type is defined to use it |
+| [S117](S117.md) | A construction's target is a type |
+| [S118](S118.md) | A type that isn't made of parts is made by calling it |
+| [S119](S119.md) | A record pattern names every field or ends with `...` |
+| [S120](S120.md) | `...` after named values is a record pattern's |
+| [S121](S121.md) | A construction in an argument goes in parentheses |
+| [S122](S122.md) | A field's value is given with `<-` |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |
 | [W004](W004.md) | A .toya file with no test runs nothing |
-| [N001](N001.md) | Types that aren't built in aren't supported yet |
+| [N001](N001.md) | Types that aren't built in aren't supported yet (retired) |
 | [N002](N002.md) | Allocators aren't supported yet |
 | [N003](N003.md) | wit values aren't supported yet |
 | [N004](N004.md) | A mode anywhere but on an input, a binding, or an output isn't supported yet |
 | [N005](N005.md) | Tuple types aren't supported yet (retired) |
-| [N006](N006.md) | Record types aren't supported yet |
+| [N006](N006.md) | Record types aren't supported yet (retired) |
 | [N007](N007.md) | A view among several outputs isn't supported yet |
 | [N008](N008.md) | Operator overloading isn't supported yet |
 | [N009](N009.md) | Generic functions aren't supported yet |
@@ -212,15 +227,15 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N016](N016.md) | For-each loops aren't supported yet (retired) |
 | [N017](N017.md) | Extra operators aren't supported yet |
 | [N018](N018.md) | Protocol assertions aren't supported yet |
-| [N019](N019.md) | Type definitions aren't supported yet |
+| [N019](N019.md) | Sums, enums, and protocols aren't supported yet |
 | [N020](N020.md) | Modules aren't supported yet |
 | [N021](N021.md) | Functions as values aren't supported yet |
-| [N022](N022.md) | Fields aren't supported yet |
-| [N023](N023.md) | Named packs aren't supported yet |
+| [N022](N022.md) | Fields aren't supported yet (retired) |
+| [N023](N023.md) | Named packs aren't supported yet (retired) |
 | [N024](N024.md) | Slicing isn't supported yet (retired) |
 | [N025](N025.md) | Calling anything but a function's name isn't supported yet |
 | [N026](N026.md) | old isn't supported yet |
-| [N027](N027.md) | Construction isn't supported yet |
+| [N027](N027.md) | Constructing a variant isn't supported yet |
 | [N028](N028.md) | Ranges aren't supported yet (retired) |
 | [N029](N029.md) | Comprehensions aren't supported yet |
 | [N030](N030.md) | Folds aren't supported yet |
@@ -233,3 +248,4 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N037](N037.md) | Slicing a range isn't supported yet |
 | [N038](N038.md) | Yielding a slice out of a function isn't supported yet |
 | [N039](N039.md) | A protocol for a kind of value isn't supported yet |
+| [N040](N040.md) | Generic types aren't supported yet |

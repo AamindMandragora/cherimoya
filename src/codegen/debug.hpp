@@ -60,6 +60,14 @@ class DebugInfo {
         auto found = types.find(type);
         if (found != types.end()) return found->second;
         std::string name = type->toString();
+        // a defined type is a typedef of what it's made of, declared first, so a type that holds itself, through a handle, can name itself inside
+        if (NamedSemaType* named = asNamed(type)) {
+            auto* declared = builder.createReplaceableCompositeType(llvm::dwarf::DW_TAG_structure_type, name, nullptr, file, 0);
+            types[type] = declared;
+            llvm::DIType* made = builder.createTypedef(typeOf(structural(named)), name, file, 0, nullptr);
+            made = builder.replaceTemporary(llvm::TempDIType(declared), made);
+            return types[type] = made;
+        }
         llvm::DIType* made = nullptr;
         if (auto integer = asInt(type)) {
             made = builder.createBasicType(name, integer->bits, integer->isSigned ? llvm::dwarf::DW_ATE_signed : llvm::dwarf::DW_ATE_unsigned);
@@ -85,7 +93,8 @@ class DebugInfo {
                 uint64_t align = alignOf(element);
                 widest = std::max(widest, align);
                 offset = (offset + align - 1) / align * align;
-                members.push_back(builder.createMemberType(file, std::to_string(i), file, 0, element->getSizeInBits(), static_cast<uint32_t>(align), offset, llvm::DINode::FlagZero, element));
+                std::string member = tuple->isRecord() ? tuple->names[i] : std::to_string(i);
+                members.push_back(builder.createMemberType(file, member, file, 0, element->getSizeInBits(), static_cast<uint32_t>(align), offset, llvm::DINode::FlagZero, element));
                 offset += element->getSizeInBits();
             }
             uint64_t size = (offset + widest - 1) / widest * widest;
