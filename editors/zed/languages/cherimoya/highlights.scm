@@ -32,6 +32,7 @@
 (genericParameter name: (identifier) @type)
 (variant name: (identifier) @constructor)
 (variantPattern name: (identifier) @constructor)
+(variantPattern sum: (identifier) @type)
 
 ; functions: what a declaration names, what a call calls, and a method, whether called on its object or piped into
 (functionDeclaration name: (identifier) @function)
@@ -47,6 +48,7 @@
 (namedArgument name: (identifier) @property)
 (namedElement name: (identifier) @property)
 (namedPattern name: (identifier) @property)
+(namedPayload name: (identifier) @property)
 (recordField name: (identifier) @property)
 (memberExpression field: (identifier) @property)
 

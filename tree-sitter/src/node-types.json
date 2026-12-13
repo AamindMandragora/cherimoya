@@ -6313,6 +6313,60 @@
     }
   },
   {
+    "type": "namedPayload",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "addressType",
+            "named": true
+          },
+          {
+            "type": "handleType",
+            "named": true
+          },
+          {
+            "type": "modeType",
+            "named": true
+          },
+          {
+            "type": "namedType",
+            "named": true
+          },
+          {
+            "type": "qualifiedType",
+            "named": true
+          },
+          {
+            "type": "recordType",
+            "named": true
+          },
+          {
+            "type": "refinedType",
+            "named": true
+          },
+          {
+            "type": "tupleType",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "namedType",
     "named": true,
     "fields": {
@@ -10117,6 +10171,10 @@
             "named": true
           },
           {
+            "type": "namedPayload",
+            "named": true
+          },
+          {
             "type": "namedType",
             "named": true
           },
@@ -10191,6 +10249,10 @@
             "named": true
           },
           {
+            "type": "namedPattern",
+            "named": true
+          },
+          {
             "type": "nan",
             "named": true
           },
@@ -10219,11 +10281,35 @@
             "named": true
           },
           {
+            "type": "typedPattern",
+            "named": true
+          },
+          {
             "type": "variantPattern",
             "named": true
           },
           {
             "type": "wildcard",
+            "named": true
+          }
+        ]
+      },
+      "rest": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "...",
+            "named": false
+          }
+        ]
+      },
+      "sum": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]

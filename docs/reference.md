@@ -197,10 +197,11 @@ A call is `(` in LED position, at level 1, so it binds tighter than every prefix
 
 - `Point <- [1.0, 2.0]` is positional.
 - `Point <- [y <- 2.0, x <- 1.0]` uses named fields, in any order, and a field it leaves out takes its default, `Point <- [x <- 1.0]` with `type Point <- [x :: f64, y :: f64 <- 0.0];`. A field with no default has to be given: `cherimoya requires every field of 'Point' to have a value, please give 'y' one, like 'y <- ...'` (S115).
-- `Some <- [x]` builds a sum variant. A payload-free variant is a bare name: `None`.
+- `Circle <- [1.0]` and `Rect <- [w <- 2.0, h <- 3.0]` build a sum's variant from its payload, by position or by its values' names, and `Some <- [x]` builds a `Some[T]`. A variant that holds nothing is a bare name, `Dot` or `None`, so `Dot <- []` is `cherimoya requires a variant that holds nothing to be written alone, please write 'Dot'` (S127), and a variant that holds something can't be bare: `cherimoya requires 'Circle' to have what it holds, please write 'Circle <- [...]' with a 'f64'` (S126). Another language's `Some(x)`, `Ok(x)`, and `Err(e)` are `cherimoya uses 'Some <- [x]' for making a variant instead of 'Some(x)' as follows: Some <- [x]` (S129), where `Ok` is a `Some` and `Err` a `None`, with a fix.
+- **Which variant a name is.** A variant is named alone, and the type it's expected to be picks the sum it's of, so with `type Dir <- N | E | S | W;` and `type Pole <- N | S;`, `let d :: Dir <- N;` is `Dir`'s `N`. With nothing expected, a name only one sum has is that sum's, and a name two sums share says its sum, `Dir.N`: `cherimoya requires 'N' to say which sum it's a variant of, please write 'Dir.N' or 'Pole.N'` (S124), with a fix for each. `None` needs a `Maybe` expected: `cherimoya requires a type for 'None', please say which Maybe it is, like '(None :: Maybe[i64])'` (S125). A binding named like a variant hides it in its scope, and a binding and a variant in one scope is S082.
 - `Vec2 <- [1.0, 2.0] <+> Vec2 <- [3.0, 4.0]` needs no parentheses.
 
-In an expression, an infix `<-` is only ever construction, so it must be followed by `[`. Its left side has to be a type or a variant: a value there is S117, and a type nothing defines is S116. A type that isn't made of parts, like a newtype of an integer, is made by calling it instead: `cherimoya uses a call for making a 'NodeId' from one value instead of construction as follows: NodeId(3)` (S118). A product with an invariant checks it once the value is made. At the top of a statement or a comprehension clause, `<-` ends the expression instead (3.3, 2.7).
+In an expression, an infix `<-` is only ever construction, so it must be followed by `[`. Its left side has to be a type or a variant: a value there is S117, and a type nothing defines is S116. A type that isn't made of parts, like a newtype of an integer, is made by calling it instead: `cherimoya uses a call for making a 'NodeId' from one value instead of construction as follows: NodeId(3)` (S118). A product with an invariant checks it once the value is made. At the top of a statement or a comprehension clause, `<-` ends the expression instead (3.3, 2.7), so a construction yielded there goes in parentheses, `(None <- [e]) -|`: `cherimoya requires a yielded construction to be in parentheses, please write '(None <- [e]) -|', since a name and '<-' at the start of a statement assign to it` (P064), and so does one passed as an argument (S121).
 
 **Calling a type** converts or makes a value:
 
@@ -257,7 +258,7 @@ An **exclusivity marker** is a comparison on the bound, not a fixed start or end
 - **Float ranges** compute their `i`th element as `first + i * stride`, so they don't drift. Without a stride, `[0.0, ..., 1.0]` is an interval: `has` is `0.0 <= x <= 1.0` and it compares, but it needs a stride to be counted, indexed, or looped over. `[0.0, ...]` ends at infinity, or at 448 for E4M3, which has none.
 - **Methods.** `r.len()` is the unsigned integer as wide as the elements, `i8u` for `range[i8]` or `range[ascii]`, `i32u` for runes, and traps when the count is one more than that type holds. `r[i]` is the `i`th element, checked like an array's index, and `r.has(x)` is exact membership. `=` compares two ranges' elements bit for bit and `==` by value, and every empty range equals every other.
 - **No stored elements.** `r[i] <- v` is `cherimoya requires an array to assign to an element, since an array is a collection that stores its elements while a range is one that lazily calculates them from how it was made, please make an array from the range`. Counting is a range, so `range(n)` is fixed to `[0, ..., <n]`.
-- **Enums are iterable over their variants**, so `[N, ..., W]` works. Cycling uses the prelude's `succ` and `pred`, which wrap modulo the number of variants.
+- **Enums range over their variants** in the order they're defined, so `[N, ..., W]` is every `Dir`, `[W, S, ..., N]` counts down, `[E, ...]` ends at the last variant, and every marker works. Its length is counted like an integer as wide as its tag. When the first end is a variant two sums share, the other end can say which, so `[N, ..., W]` is `Dir`'s when only `Dir` has `W`. Cycling will use the prelude's `succ` and `pred`, which wrap modulo the number of variants, and ordering variants with `<` and `>` waits for `Ord` (5.3).
 - **Parsing:** `...` is a pack element, not an operator. A range has exactly one `...`, at most two values before it, and one after.
 
 ### 2.7 Comprehensions
@@ -461,7 +462,7 @@ let [xs :: peek, n] <- pair;                 # a view of one part, a copy of the
 - **Top-level bindings** are globals (6.4).
 
 **Destructuring.** A pack pattern takes a tuple or a fixed array apart, binding each of its values to a name, and a record pattern takes a record apart by its fields' names, `let [y -> b, x -> a] <- p;` or `let [count -> n, ...] <- bag;`, where the fields `...` leaves out are freed right there, like a part bound to `_`.
-- **Shape:** the pattern has a name or `_` for every value, and packs nest: `cherimoya expected 2 names to take apart '[i64, bool]', got 3 instead` (S104). Only names, `_`, and packs of them can be bound, since a binding always binds; a literal in the pattern is S105, which points at `match`.
+- **Shape:** the pattern has a name or `_` for every value, and packs nest: `cherimoya expected 2 names to take apart '[i64, bool]', got 3 instead` (S104). Only names, `_`, and packs of them can be bound, since a binding always binds; a pattern that can fail, like a literal or a variant, is `cherimoya requires a binding's pattern to match every value, please match the value instead, like 'let r <- match (s) { Circle[t] -> { t -| } _ -> { 0.0 -| f } };', since a binding's pattern is names, '_', and packs of them` (S105). A match yields the parts, and an arm that doesn't match leaves the function, which fits anywhere, so the let only ever gets the part.
 - **Types:** each name says its own type, whether it's `mut`, and whether it's a view, in the pattern, `[q :: mut, r :: i8, s :: peek]`. A type after the whole pattern is S106, with a fix that rewrites the pattern, `[g, h] :: mut` into `[g :: mut, h :: mut]` and `[a :: mut, b] :: peek` into `[a :: peek mut, b :: peek]`. The types a pattern says guide a pack written right there, so in `let [r :: i8, b] <- [1, true];` the `1` is an `i8`. Assigning to a name that isn't `mut` is S040, with a fix that adds `:: mut` in the pattern.
 - **Ownership:** the whole moves into its parts, so it can't be used afterwards, and a part bound to `_` is freed right there.
 - **Views:** `xs :: peek` makes a name a view of its part, which follows the peek rules (4.7), and `n :: peek mut` writes through to the part when the whole is `mut`. When any name views its part, the whole stays where it is, so the other names copy theirs, which they can only do for parts that own nothing (N033 otherwise, until `take`).
@@ -483,9 +484,7 @@ A statement starts with an expression, which `<-` ends, and what follows it deci
 - **Mutability:** only a `mut` binding can be assigned, and only `mut` elements written. The error says how to declare it, with a fix: `cherimoya requires 'x' to be mutable to assign to it, please declare it with 'let x :: mut <- ...;'`.
 - **Compound assignment:** `place +<- expr;` and the rest of the generated set, with the place evaluated once: `counts[hash(k) % n] +<- 1;`. `&&<-` and `||<-` short-circuit: the place is read first, and the right side only runs when the place doesn't already decide the answer.
 - **Overwriting an owning place** frees the old value first (4.10).
-- **Discards.** A value can't be dropped. An expression statement whose type isn't `void` or `never` has to be discarded explicitly, with a fix: `cherimoya requires a value to be used or discarded, please write '_ <- add(1, 2);'`. `_ <-` refuses a value that could be an error, which must be handled with a match instead, so every error is non-ignorable.
-
-  > Open: how a value that could be an error is represented (an error sum, a protocol, or something else), which `_ <-` and the "non-ignorable" rule depend on.
+- **Discards.** A value can't be dropped. An expression statement whose type isn't `void` or `never` has to be discarded explicitly, with a fix: `cherimoya requires a value to be used or discarded, please write '_ <- add(1, 2);'`. `_ <-` refuses a value that could be an error, a `Maybe[T, E]`, whose `None` holds why there's no value, which must be handled with a match instead, so every error is non-ignorable: `cherimoya requires a 'Maybe[i64, Why]' to be matched instead of discarded, please match its 'None[e]', since it holds why there's no value` (S128), with a fix that writes the match. The same goes for `let _ <-` and for leaving one as a statement. A `Maybe[T]` holds no reason, so it can be discarded. Passing an error on to the caller is a match for now, and a shorthand for it comes with effects.
 
 ### 3.4 Yields (`-|`)
 
@@ -586,16 +585,17 @@ match {
 **Patterns** (every one is written like an expression):
 
 - literals, including negated numbers, and `_`. `nan` matches every NaN, and only a NaN-carrying float's match takes it.
-- binders, visible only in their own arm. A bare name is a binder unless it names a payload-free variant.
-- variants with nested patterns, like `Some[['0', ..., '9']]`
+- binders, visible only in their own arm. A bare name is a binder unless the subject's sum has a variant of that name, which it matches instead, like `None` or `N`. A variant of another sum never matches, so it's `cherimoya expected a pattern of type 'Shape', got the variant 'N' instead` (S032).
+- variants, with patterns for their payloads in brackets, by position, `Circle[r]` and `Two[n, true]`, or by name with `->`, like a record's, `Rect[w -> a, h -> b]` or `Rect[w -> a, ...]`, nested to any depth, `Some[Some[n]]` and `Some[['0', ..., '9']]`, and with their sum's name, `Dir.N` or `Shape.Circle[r]`, which has to be the subject's. A variant that holds something is matched with its payload, `Circle[_]`, so a bare `Circle` is S126, and on a `Maybe[T, E]` that's `None` too, whose `E` is matched with `None[e]` or `None[_]`. A variant that holds nothing is matched alone (S127). A variant matched like a call, `Some(n)`, is `cherimoya uses 'Some[n]' for matching a variant instead of 'Some(n)' as follows: Some[n]` (P065), with a fix. A binder in a payload is like any other, so `Full[xs :: peek mut]` writes through to the array the subject holds.
+- literals and ranges on a `Maybe`, which match the value its `Some` holds, through every `Maybe` around it, so on a `Maybe[i64]`, `0` is `Some[0]` and `[1, ..., 9]` is `Some[[1, ..., 9]]`, and on a `Maybe[Maybe[i8]]`, `5` is `Some[Some[5]]`. They cover only those values, so a match still needs a `Some[_]` or a catch-all and a `None`.
 - packs: `[true, _]`, `[a, [b, 'x']]`, which match a tuple's or a fixed array's elements one by one, and an array on the heap with as many elements as the pack has, `[]`, `[a]`, `[a, b]`. A pack of the wrong length for a tuple or a fixed array is an error.
 - records: `[x -> 0, y -> py]`, where each field flows forward into the pattern it has to match, the way `->` always flows, so a field is never written like it's being given a value: `cherimoya uses '->' for a record pattern's field instead of '<-' as follows: [x -> 0, ...]` (P063), with a fix. A record pattern names every field, in any order, or ends with `...` to match the rest with anything, `[x -> 0, ...]`: `cherimoya requires a record pattern to name every field of 'Point', please name 'y' or end it with '...'` (S119), with a fix for each. `...` after named values is only ever a record pattern's, so a value written with it is S120. A field a record doesn't have is S113, and coverage counts the fields a pattern leaves out as `_`.
-- ranges, which match the values the range has: inclusive, exclusive, and one-sided, of the subject's type. A strided range matches only its members, so `[0, 2, ..., 254]` matches the even bytes. A float range never has NaN.
+- ranges, which match the values the range has: inclusive, exclusive, and one-sided, of the subject's type, which can be an enum, `[N, ..., E]`. A strided range matches only its members, so `[0, 2, ..., 254]` matches the even bytes. A float range never has NaN.
 - set-builder predicates such as `[x : x % 2 = 0 && x > 0]`, which name the subject for their predicates, each a `bool`, and match when every one holds. They subsume guard clauses.
 
 **A binder's type** goes after its name, like a destructured name's, in a pack, as the whole pattern, or as a set-builder's name, `[x :: mut : x > 0]`:
 
-- a bare name borrows what it matches, and can't be written.
+- a bare name borrows what it matches, and can't be written, until it's moved out, which makes the arm take the subject (4.5).
 - `n :: peek` views its part of the subject, and `n :: peek mut` writes through to it, which needs the subject to be a mutable place. A view of a value that isn't a place is an error, as in a `let`.
 - `n :: mut` is a mutable copy, which can't copy something that owns memory, since the copy would share it with the subject: `cherimoya requires 'xs' to view what it matches to be mutable, please declare it as 'xs :: peek mut', since it holds memory the subject owns`.
 - `n :: i64` says the part's type, which has to be the type the part has.
@@ -603,17 +603,17 @@ match {
 
 A tuple's parts are as writable as the tuple all the way in, so a `mut` tuple's array can be written, through `t[0][1] <- 2` or a `peek mut` binder.
 
-Integers, floats, characters, runes, and `fool`s are all valid subjects, with literal patterns that adapt to the subject's type. An array of bytes is too, with string patterns, which match an array of the same length and bytes, whatever the subject's length, and need a catch-all like a number does. A string that can never match a fixed subject, since their lengths differ, is a warning.
+Integers, floats, characters, runes, `fool`s, sums, and `Maybe`s are all valid subjects, with literal patterns that adapt to the subject's type. An array of bytes is too, with string patterns, which match an array of the same length and bytes, whatever the subject's length, and need a catch-all like a number does. A string that can never match a fixed subject, since their lengths differ, is a warning.
 
 **Exhaustiveness.** An incomplete match is an error (a case goes unhandled). The compiler finds the first value no arm matches and asks for an arm for it, with a fix that adds it: `cherimoya requires a match on 'arr[2, bool]' to cover every value, please add an arm for '[false, false]'`. When the arms only name single values, or nothing, the missing value is just "everything else", so it asks for `_ -> { }`: `cherimoya requires a match on 'i64' to cover every value, please add a '_ -> { ... }' arm`.
 
-- **When it applies:** a match must be complete whenever a missing case would matter: a match on a number, character, `fool`, array, or tuple always needs a catch-all (`_` or a binder) or patterns that cover its domain, and any match whose value is used must be complete. A subjectless match whose value is void, like the guard form, needs no `_`.
+- **When it applies:** a match must be complete whenever a missing case would matter: a match on a number, character, `fool`, array, tuple, sum, or `Maybe` always needs a catch-all (`_` or a binder) or patterns that cover its domain, and any match whose value is used must be complete. A subjectless match whose value is void, like the guard form, needs no `_`.
 - **How:** usefulness over the arms, column by column, through packs nested to any depth. Each type's values are split into pieces every pattern covers all or none of.
 - **Booleans:** `true` and `false` together cover a `bool`, and with `indet` a `tool`.
 - **Integers, characters, and `fool`s:** intervals over the subject's domain, which for a `rune` leaves out the surrogates and for a `fool` is its 256 steps. Strided ranges cover by residue, so evens and odds together cover every integer, for strides whose least common multiple is at most 64.
 - **Floats:** intervals from -inf to inf, or to ±448 for E4M3, with each end in or out. A NaN-carrying float also needs `nan` or a catch-all. A strided float range covers nothing.
 - **Arrays on the heap** need a catch-all, since no set of lengths covers every array.
-- **Sums:** variant coverage, including across packs. Refinements narrow the domain, so a `Percent` only needs 0 through 100 covered.
+- **Sums:** one piece per variant, each with its payload's pieces inside, so a missing one is asked for with its payload as `_`, `Rect[w -> _, h -> _]`, `Some[None]`, or `None[_]`. An enum's variants are pieces in order, like an integer's values, so its range patterns cover the way an integer's do, and the arm it asks for can be one, `[S, ...]`. Refinements narrow the domain, so a `Percent` only needs 0 through 100 covered.
 - **Set-builder patterns:** need Z3, and until Z3 can decide them they need `_`.
 - A pattern the compiler can't reason about covers nothing.
 - **Unreachable arms** are a warning. An arm the arms before it already cover is warned about on its own, with a fix that removes it: `cherimoya never reaches this arm, since the arms before it match every value it does`. Once the arms cover everything, the arms after are warned about once, with a note at a catch-all that covers it and a fix that removes them all. A pattern that has an error of its own isn't warned about too.
@@ -667,7 +667,7 @@ repeat ([i, x]) <- enumerate(xs) { }   # pack pattern binder
 **Loop values:**
 
 - An infinite `repeat { }` can only be left by a yield, so its type is the yielded type, or `never` if nothing leaves it.
-- A loop with a header (for-each or while) that yields values will have type `Maybe[T]`, with `None` on natural completion, once sum types arrive. Until then it can't yield a value.
+- A loop with a header (for-each or while) that yields a value has type `Maybe[T]`, where each yield leaves it as a `Some`, and its header ending it gives `None`. A loop wanted as a `Maybe[T]` wants `T` from its yields, so `let v :: Maybe[i8] <- repeat (x) <- xs { 1 -| };` yields an `i8`.
 - A loop that never yields a value is `void`.
 
 **A handle declared outside a loop** can be moved inside it only if it's assigned again before the iteration ends: `cherimoya requires 'xs' to hold a value at the end of every iteration, please assign it again after moving it on line 7`. So `repeat (...) { xs <- grow(xs); }` works.
@@ -848,7 +848,8 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 - **Destructuring** moves the whole into its parts, and frees any part bound to `_` (3.2).
 - **Elements:** moving out of an element, `let p <- ps[0];`, is an error, since it would leave a hole the array frees. `take(ps[0])` does it (3.11).
 - **Top-level bindings** can't be moved, since any function can use them at any time: `cherimoya requires 'table' to be owned by a function to move it, please use it in place, since every function can use it`.
-- **Binders** borrow the subject they match, like an input, so moving one is `cherimoya requires 'b' to be owned to move it, please move what it matched instead`.
+- **Binders** borrow the subject they match, like an input, and the subject stays where it is while one is still used: `cherimoya requires 'b' to stay where it is while 'xs' borrows from it, please use 'xs' for the last time before this` (S086).
+- **Moving out of a match:** moving a binder, like yielding the array `Full[xs] -> { xs -| }` matched, moves the subject into that arm's names, which then own their parts as a destructuring's do, so the parts no name holds are freed as the arm starts, and the names it doesn't move are freed as it ends. The subject moves on that arm's path alone, so `let xs <- match (b) { Full[ys] -> { ys -| } Empty -> { arr[i64]([0]) -| } };` leaves `b` moved only where it was `Full`. The subject has to be something a `let` could move: a binding the function owns, or a value made for the match, which the arms that don't take it free. A borrowed input is `cherimoya requires 'b' to be owned to move 'ys' out of it, please declare it 'unscoped' to take it over`, an element waits for `take`, and an arm that also views the subject is N041.
 - **Matches and loops:** see 3.6 and 3.8.
 - Ownership violations are errors.
 
@@ -927,12 +928,17 @@ Every type definition has the form `type Name[generics] <- RHS;`:
 | newtype | `type NodeId <- i64u;` | a distinct type, explicit conversion both ways, inheriting the underlying type's operators and protocol implementations, which it can override or delete. `NodeId + NodeId` is a `NodeId`, and a `NodeId` never mixes with an `i64u` |
 | refinement | `type Percent <- i64 {p : 0 <= p <= 100};` | a subtype that substitutes into its base. Values flow in when the predicate is proven, or are checked per tier. Inherits protocol implementations, and its operators give its base's type, so `Percent + i64` is an `i64` |
 | product | `type Point <- [x :: f64, y :: f64];` | a newtype over a record, which inherits like one, and only ever matches itself, optionally with an invariant `[...] {p : ...};` |
-| sum | `type Shape <- Circle[f64] \| Rect[f64, f64];` | tagged, two or more alternatives |
-| enum | `type Dir <- N \| E \| S \| W;` | a payload-free sum, iterable over its variants |
+| sum | `type Shape <- Circle[r :: f64] \| Rect[w :: f64, h :: f64] \| Dot;` | tagged, two or more variants, each holding a payload of types, `Circle[f64]`, or of named values, `Circle[r :: f64]`, or nothing |
+| enum | `type Dir <- N \| E \| S \| W;` | a payload-free sum, ordered and ranged over by its variants |
 | protocol | `type Ord[T] <- [let (a :: peek T, b :: peek T) -> cmp -> (r :: i64)];` | a pack of signatures, separated by commas, recognized by the leading `let` |
 | generic | `type Maybe[T] <- Some[T] \| None;` | |
 
 A single alternative is never a sum, so `type Wrapper <- Foo[i64];` is a newtype of `Foo[i64]`. Type aliases and unsafe unions don't exist.
+
+- **Variants** are named in their sum's scope, so two sums can share a variant's name (2.4), and have to be distinct within one. A payload's values are all named or all unnamed (S114), with distinct names (S111).
+- **`Maybe[T]` and `Maybe[T, E]`** are built in, `Some[T] | None` and `Some[T] | None[E]`, and `Maybe` takes one or two types: `cherimoya expected 1 or 2 types in 'Maybe[T]' or 'Maybe[T, E]', got 3 instead` (S123). `Some[T]` is its own type, a `T` known to be there (2.4), which tells `Maybe[Maybe[T]]`'s layers apart. Another language's `Option[T]`, `Optional[T]`, `Nullable[T]`, OCaml's `option` and `result`, `Result[T, E]`, and `null` are `Maybe[T]`, `Maybe[T, E]`, and `None` (S129), with a fix, and a bare `Option` or `Result` names the types it takes, `Maybe[T]` or `Maybe[T, E]`. User generic sums wait for generics (N040).
+- **Layout:** a sum is its tag, which variant it holds, as narrow as numbers them all, then room for its largest payload, aligned for its most aligned one. An enum is its tag alone, and a `Maybe[ptr[T]]` is the pointer, with `None` as null.
+- **Holding itself** works the same way for a sum, through a handle: `type Expr <- Num[i64] | Add[ptr[Expr], ptr[Expr]];`. Freeing and copying a sum go through the variant it holds.
 
 - **Where:** a type definition can go anywhere a function can, and is visible in its whole scope, like a function, so definitions can name each other in any order. Types and values are named apart, so a type and a value can share a name. A name no definition gives is `cherimoya requires a type to be defined to use it, please define 'Id' with 'type Id <- ...;'` (S116).
 - **Holding itself:** a type can hold itself only through a handle, `type Tree <- [value :: i64, children :: arr[Tree]];`, since holding itself directly would never end (S109).
@@ -1022,7 +1028,7 @@ type List[T, A :: Allocator <- Global] <- [...];
 - **Bounds** use `::`. Intersection bounds use `&` and are compile-time only.
 - **Defaults** use `<-`.
 - **Parameters** may be types or comptime values. A lone name in a generic argument is a type when it names one. A literal or an expression like `N * 2` is a value.
-- **Explicit instantiation:** `alloc[T](...)`, `List[i64]`.
+- **Explicit instantiation:** `alloc[T](...)`, `List[i64]`. Another language's angle brackets, `Option<i64>`, are `cherimoya uses '[...]' for a type's arguments instead of '<...>' as follows: Option[i64]` (P066), with a fix for each pair.
 - **Monomorphization:** every concrete use generates its own copy, one per combination of arguments and type-level witnesses.
 
 ### 5.5 Integers
@@ -1388,7 +1394,7 @@ this side is 'i64'
 | `-g` | every function by its source name, the line of every instruction, every binding and input with its type, and every scope |
 | `-gline-tables-only` | function names and lines, for breakpoints and backtraces |
 
-Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `fool` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[i64] of 3 = {1, 2, 3}`, show ranges the way they're written, with their real last element, `range[i64] = [0, 2, ..., 8]`, and show a tuple, a struct named like `[i64, f64, bool]`, by its elements, `{7, 2.5, true}`.
+Either works at any optimization level. Names are the source's: `clamp`, `outer.inner`, `clamp.lo<-`, and `init` (artificial). Types are described under their cherimoya names, immutable bindings are `const`, and a `fool` is fixed-point scaled by 1/255. DWARF is version 5, and an MSVC target gets CodeView. On ELF, a `-g` binary embeds gdb pretty-printers that decode FP8, bfloat16, and `f128` exactly, print 1-byte integers as numbers, print a `rune` as `955 'λ'`, show arrays by their elements, `arr[i64] of 3 = {1, 2, 3}`, show ranges the way they're written, with their real last element, `range[i64] = [0, 2, ..., 8]`, show a tuple, a struct named like `[i64, f64, bool]`, by its elements, `{7, 2.5, true}`, and show a sum as the variant it holds, `Rect[w = 2, h = 3]`, `Some[5]`, `None[W]`, an enum by its variant, `E`, and a range of one by its variants, `range[Dir] = [E, ..., W]`. Sums, and the bools in tuples, records, and payloads, are shown at every optimization level: before the optimizer runs, a copy of an aggregate between stack slots becomes a memcpy, so splitting a variable keeps the parts that were written, and each part's debug value points at what was put there, so deleting the read it came from doesn't lose it. A variable the optimizer deletes outright, like the outputs of an inlined call nothing reads, still shows as optimized out.
 
 ### 14.3 Editors
 

@@ -173,6 +173,30 @@ class TuplePrinter:
             isByte = element.type.strip_typedefs().unqualified().name in BYTES
             yield field.name if self.isRecord else "[%d]" % i, int(element) if isByte else element
 
+# a sum, as the variant it holds, Circle[1.5] or Rect[w = 2, h = 3], or the variant alone when it holds nothing
+class SumPrinter:
+    def __init__(self, value):
+        self.value = value
+
+    def to_string(self):
+        variant = str(self.value["tag"])
+        payload = self.value["payload"][variant]
+        fields = payload.type.strip_typedefs().fields()
+        if not fields:
+            return variant
+        isRecord = any(not field.name.isdigit() for field in fields)
+        shown = ["%s = %s" % (field.name, payload[field]) if isRecord else str(payload[field]) for field in fields]
+        return "%s[%s]" % (variant, ", ".join(shown))
+
+# a Maybe of a pointer, which is the pointer, null for None
+class NullablePrinter:
+    def __init__(self, value):
+        self.value = value
+
+    def to_string(self):
+        pointer = self.value.cast(self.value.type.strip_typedefs().unqualified())
+        return "None" if int(pointer) == 0 else "Some[%s]" % pointer
+
 # an address, as hex, with how many elements there are when it names an array on the heap
 class AddressPrinter:
     def __init__(self, value):
@@ -206,11 +230,16 @@ class RangePrinter:
         isDown = flags & 1
         direction = -1 if isDown else 1
         isFloat = element in FLOATS
+        # an enum's range counts by where each variant is, and shows each by its name
+        kind = value["first"].type.strip_typedefs()
+        variants = {int(field.enumval): field.name for field in kind.fields()} if kind.code == gdb.TYPE_CODE_ENUM else None
         def number(field):
             if isFloat:
                 return floatValue(value[field], element)
-            return int.from_bytes(bytes(value[field].bytes), "little", signed=element.startswith("i") and "u" not in element)
+            return int.from_bytes(bytes(value[field].bytes), "little", signed=variants is None and element.startswith("i") and "u" not in element)
         def shown(n):
+            if variants is not None:
+                return variants.get(n, str(n))
             if element == "ascii":
                 return "'%s'" % chr(n) if chr(n).isprintable() and chr(n) not in "'\\" else "'\\u{%X}'" % n
             if element == "rune":
@@ -252,6 +281,15 @@ class RangePrinter:
             return "%s = [%s, ..., %s]" % (self.name, shown(first), shown(last))
         return "%s = [%s, %s, ..., %s]" % (self.name, shown(first), shown(second), shown(last))
 
+# every name a type has on its way through its typedefs, outermost first
+def typedefNames(type):
+    names = []
+    type = type.unqualified()
+    while type.code == gdb.TYPE_CODE_TYPEDEF:
+        names.append(type.name or "")
+        type = type.target().unqualified()
+    return names
+
 # finds the printer for a value, by its type's name without const, or none for every type gdb already prints right
 def lookup(value):
     name = value.type.strip_typedefs().unqualified().name
@@ -269,6 +307,10 @@ def lookup(value):
         return AddressPrinter(value)
     if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("["):
         return TuplePrinter(value)
+    if stripped.code == gdb.TYPE_CODE_STRUCT and [field.name for field in stripped.fields()] == ["tag", "payload"]:
+        return SumPrinter(value)
+    if stripped.code == gdb.TYPE_CODE_PTR and any(named.startswith("Maybe[") for named in typedefNames(value.type)):
+        return NullablePrinter(value)
     if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("range["):
         return RangePrinter(value, stripped.tag)
     if stripped.code == gdb.TYPE_CODE_STRUCT and (stripped.tag or "").startswith("arr["):

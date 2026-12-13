@@ -254,8 +254,10 @@ static std::string dumpPattern(const Pattern& p) {
         }
         case PatternKind::Variant: {
             auto& v = static_cast<const VariantPattern&>(p);
-            std::string s = "(" + std::string(v.name.text);
-            for (auto& sub : v.payload) s += " " + dumpPattern(*sub);
+            std::string s = "(" + (v.sum ? std::string(v.sum->text) + "." : "") + std::string(v.name.text);
+            if (!v.payload) return s + ")";
+            for (auto& el : v.payload->elems) s += " " + (el.name ? std::string(el.name->text) + "->" : "") + dumpPattern(*el.pattern);
+            if (v.payload->hasRest) s += " ...";
             return s + ")";
         }
         case PatternKind::Pack: {
@@ -394,7 +396,7 @@ static std::string dumpDecl(const Decl& d) {
             for (auto& v : t.variants) {
                 if (v.payload.empty()) { s += " " + std::string(v.name.text); continue; }
                 s += " (" + std::string(v.name.text);
-                for (auto& p : v.payload) s += " " + dumpType(*p);
+                for (size_t i = 0; i < v.payload.size(); i++) s += " " + (v.names[i] ? std::string(v.names[i]->text) + ":" : "") + dumpType(*v.payload[i]);
                 s += ")";
             }
             for (auto& m : t.members) s += " " + dumpDecl(*m);
@@ -925,6 +927,9 @@ TEST_CASE("Parser: patterns", "[parser][pattern]") {
     CHECK(patternDump("Rect[w, h]") == "(Rect w h)");
     CHECK(patternDump("Some[['0', ..., '9']]") == "(Some (range '0' ... '9'))");
     CHECK(patternDump("Some[Rect[_, h]]") == "(Some (Rect _ h))");
+    CHECK(patternDump("Rect[w -> a, ...]") == "(Rect w->a ...)");
+    CHECK(patternDump("Dir.N") == "(Dir.N)");
+    CHECK(patternDump("Shape.Circle[r]") == "(Shape.Circle r)");
     CHECK(patternDump("[true, _]") == "(pack true _)");
     CHECK(patternDump("[x, y]") == "(pack x y)");
     CHECK(patternDump("[x -> 0, y -> py]") == "(pack x->0 y->py)");
@@ -937,16 +942,21 @@ TEST_CASE("Parser: patterns", "[parser][pattern]") {
         CHECK(dumpPattern(*parsed.parser->parsePattern()) == "(pack x->0 ...)");
         CHECK(parsed.diag.errorCount() == 1);
     }
-    // a rest after unnamed elements is a range, and fields are never variants
+    // a rest after unnamed elements is a range, and a name's field is a variant of the sum it names, which sema checks
     CHECK(patternDump("[0, ...]") == "(range 0 ...)");
-    CHECK(patternDump("[x -> 0, p.y]") == "(pack x->0 <error-pattern>)");
+    CHECK(patternDump("[x -> 0, p.y]") == "(pack x->0 (p.y))");
     CHECK(patternDump("[..., <0]") == "(range ... <0)");
     CHECK(patternDump("[0, ..., 100]") == "(range 0 ... 100)");
     CHECK(patternDump("[>100, ...]") == "(range >100 ...)");
     CHECK(patternDump("[x : x % 2 = 0]") == "(set x (= (% x 2) 0))");
     CHECK(patternDump("[x : x > 0 && x < 10]") == "(set x (chain x > 0) (chain x < 10))");
     CHECK(patternDump("a + b") == "<error-pattern>");
-    CHECK(patternDump("f(x)") == "<error-pattern>");
+    {
+        // a call is another language's variant pattern, reported and taken as the variant, Some(n) as Some[n]
+        Parsing parsed("Some(n)");
+        CHECK(dumpPattern(*parsed.parser->parsePattern()) == "(Some n)");
+        CHECK(parsed.diag.errorCount() == 1);
+    }
     CHECK(patternDump("[x : x <- xs]") == "<error-pattern>");
 }
 
@@ -1264,6 +1274,8 @@ TEST_CASE("Parser: type definitions", "[parser][decl]") {
     CHECK(stmtDump("type Pos <- [x :: f64, y :: f64] {p : p.x >= 0.0};") == "(type Pos product (refine (record x:f64 y:f64) p : (chain (. p x) >= 0.0)))");
     CHECK(stmtDump("type Shape <- Circle[f64] | Rect[f64, f64];") == "(type Shape sum (Circle f64) (Rect f64 f64))");
     CHECK(stmtDump("type Dir <- N | E | S | W;") == "(type Dir enum N E S W)");
+    CHECK(stmtDump("type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot;") == "(type Shape sum (Circle r:f64) (Rect w:f64 h:f64) Dot)");
+    CHECK(stmtDump("type Wrapper <- Foo[i64];") == "(type Wrapper newtype (Foo i64))");
     CHECK(stmtDump("type Maybe[T] <- Some[T] | None;") == "(type Maybe [T] sum (Some T) None)");
     CHECK(stmtDump("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];")
         == "(type Ord [T] protocol (fn-decl cmp (a:(peek T) b:(peek T)) -> (r:i64) no-body))");

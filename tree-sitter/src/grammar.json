@@ -1691,8 +1691,17 @@
                           "type": "FIELD",
                           "name": "payload",
                           "content": {
-                            "type": "SYMBOL",
-                            "name": "_argumentType"
+                            "type": "CHOICE",
+                            "members": [
+                              {
+                                "type": "SYMBOL",
+                                "name": "_argumentType"
+                              },
+                              {
+                                "type": "SYMBOL",
+                                "name": "namedPayload"
+                              }
+                            ]
                           }
                         },
                         {
@@ -1708,8 +1717,17 @@
                                 "type": "FIELD",
                                 "name": "payload",
                                 "content": {
-                                  "type": "SYMBOL",
-                                  "name": "_argumentType"
+                                  "type": "CHOICE",
+                                  "members": [
+                                    {
+                                      "type": "SYMBOL",
+                                      "name": "_argumentType"
+                                    },
+                                    {
+                                      "type": "SYMBOL",
+                                      "name": "namedPayload"
+                                    }
+                                  ]
                                 }
                               }
                             ]
@@ -1732,6 +1750,31 @@
               "type": "BLANK"
             }
           ]
+        }
+      ]
+    },
+    "namedPayload": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "::"
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_argumentType"
+          }
         }
       ]
     },
@@ -13352,19 +13395,61 @@
       ]
     },
     "variantPattern": {
-      "type": "SEQ",
+      "type": "CHOICE",
       "members": [
         {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_patternName"
-          }
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "name",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_patternName"
+              }
+            },
+            {
+              "type": "SYMBOL",
+              "name": "_variantPayload"
+            }
+          ]
         },
         {
-          "type": "SYMBOL",
-          "name": "_variantPayload"
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "sum",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              }
+            },
+            {
+              "type": "STRING",
+              "value": "."
+            },
+            {
+              "type": "FIELD",
+              "name": "name",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              }
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_variantPayload"
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -13414,8 +13499,21 @@
                       "type": "FIELD",
                       "name": "payload",
                       "content": {
-                        "type": "SYMBOL",
-                        "name": "_pattern"
+                        "type": "CHOICE",
+                        "members": [
+                          {
+                            "type": "SYMBOL",
+                            "name": "_pattern"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "namedPattern"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "typedPattern"
+                          }
+                        ]
                       }
                     },
                     {
@@ -13432,8 +13530,21 @@
                               "type": "FIELD",
                               "name": "payload",
                               "content": {
-                                "type": "SYMBOL",
-                                "name": "_pattern"
+                                "type": "CHOICE",
+                                "members": [
+                                  {
+                                    "type": "SYMBOL",
+                                    "name": "_pattern"
+                                  },
+                                  {
+                                    "type": "SYMBOL",
+                                    "name": "namedPattern"
+                                  },
+                                  {
+                                    "type": "SYMBOL",
+                                    "name": "typedPattern"
+                                  }
+                                ]
                               }
                             },
                             {
@@ -13449,8 +13560,21 @@
                                     "type": "FIELD",
                                     "name": "payload",
                                     "content": {
-                                      "type": "SYMBOL",
-                                      "name": "_pattern"
+                                      "type": "CHOICE",
+                                      "members": [
+                                        {
+                                          "type": "SYMBOL",
+                                          "name": "_pattern"
+                                        },
+                                        {
+                                          "type": "SYMBOL",
+                                          "name": "namedPattern"
+                                        },
+                                        {
+                                          "type": "SYMBOL",
+                                          "name": "typedPattern"
+                                        }
+                                      ]
                                     }
                                   }
                                 ]
@@ -13469,6 +13593,59 @@
                   "type": "BLANK"
                 }
               ]
+            },
+            {
+              "type": "STRING",
+              "value": "]"
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "["
+            },
+            {
+              "type": "FIELD",
+              "name": "payload",
+              "content": {
+                "type": "SYMBOL",
+                "name": "namedPattern"
+              }
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "FIELD",
+                    "name": "payload",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "namedPattern"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "FIELD",
+              "name": "rest",
+              "content": {
+                "type": "STRING",
+                "value": "..."
+              }
             },
             {
               "type": "STRING",
@@ -15003,6 +15180,17 @@
     [
       "variant",
       "_genericArgument"
+    ],
+    [
+      "_goAtom",
+      "variantPattern"
+    ],
+    [
+      "_variantPayload"
+    ],
+    [
+      "_stopAtom",
+      "variantPattern"
     ]
   ],
   "precedences": [],

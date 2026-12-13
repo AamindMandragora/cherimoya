@@ -1,0 +1,46 @@
+# dwarf: DW_AT_name	("Shape")
+# dwarf: DW_TAG_enumeration_type
+# dwarf: DW_TAG_union_type
+# gdb: break sums.moya:45
+# gdb: run
+# gdb: print d
+# gdb: print c
+# gdb: print r
+# gdb: print o
+# gdb: print t
+# gdb: print m
+# gdb: print n
+# gdb: print p
+# gdb: print q
+# gdb: print e
+# gdb: print range
+# expect: $1 = E
+# expect: $2 = Circle[r = 1.5]
+# expect: $3 = Rect[w = 2, h = 3]
+# expect: $4 = Dot
+# expect: $5 = Two[7, true]
+# expect: $6 = Some[5]
+# expect: $7 = None
+# expect: $9 = None
+# expect: $10 = None[W]
+# expect: $11 = range[Dir] = [E, ..., W]
+# checks how gdb shows sums: an enum by its variant's name, a variant with what it holds, by name or in order, a Maybe as Some or None, a Maybe of a pointer as the pointer or None, and a range of an enum by its variants' names
+
+type Dir <- N | E | S | W;
+type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot;
+type Pair <- Two[i64, bool] | One[i8];
+
+let () -> start -> (code :: i64) {
+    let d :: Dir <- E;
+    let c <- Circle <- [1.5];
+    let r :: Shape <- Rect <- [w <- 2.0, h <- 3.0];
+    let o :: Shape <- Dot;
+    let t <- Two <- [7, true];
+    let m :: Maybe[i64] <- 5;
+    let n :: Maybe[i64] <- None;
+    let p :: Maybe[ptr[i64]] <- ptr[i64](3);
+    let q :: Maybe[ptr[i64]] <- None;
+    let e :: Maybe[i64, Dir] <- None <- [W];
+    let range <- [E, ..., W];
+    0 -|
+}

@@ -28,8 +28,10 @@ public:
     using Constant = std::function<std::optional<long double>(const Expr&)>;
     // the field each element of a record pattern matches, or null for a pack whose elements are in order
     using Parts = std::function<const std::vector<size_t>*(const PackPattern&)>;
+    // the variant a pattern matches and the type of the payload it takes apart, or nothing when it isn't a variant
+    using Variants = std::function<std::optional<std::pair<size_t, SemaType*>>(const Pattern&)>;
 
-    Coverage(Builtins b, Constant c, Parts p, SemaType* s) : builtins(b), constant(std::move(c)), parts(std::move(p)), subject(s) {}
+    Coverage(Builtins b, Constant c, Parts p, Variants v, SemaType* s) : builtins(b), constant(std::move(c)), parts(std::move(p)), variants(std::move(v)), subject(s) {}
 
     // adds an arm's pattern, and returns whether it can match a value the arms before it don't, where a pattern coverage can't reason about, like a set-builder, covers nothing, but is still unreachable when the arms before it cover everything
     bool add(const Pattern& pattern) {
@@ -74,7 +76,7 @@ private:
     };
     // a pattern as coverage sees it
     struct Pat {
-        enum class Kind { Wild, Value, Pack, Ints, Floats, Nan, Opaque } kind = Kind::Wild;
+        enum class Kind { Wild, Value, Pack, Variant, Ints, Floats, Nan, Opaque } kind = Kind::Wild;
         int value = 0;
         std::vector<Pat> parts;
         IntAtom ints;
@@ -84,7 +86,7 @@ private:
 
     // one piece of a type's values, small enough that every pattern either covers all of it or none of it
     struct Cell {
-        enum class Kind { Value, Pack, Length, OtherLength, Ints, Point, Gap, Nan, Other } kind = Kind::Other;
+        enum class Kind { Value, Pack, Length, OtherLength, Variant, Ints, Point, Gap, Nan, Other } kind = Kind::Other;
         int value = 0;
         size_t length = 0;
         u128 lo = 0;
@@ -99,7 +101,7 @@ private:
     };
 
     // what kind of values a type has, for splitting them into cells
-    enum class Domain { Bool, Tool, Tuple, FixedArray, HeapArray, Ints, Floats, Opaque };
+    enum class Domain { Bool, Tool, Tuple, FixedArray, HeapArray, Sum, Ints, Floats, Opaque };
 
     // the values an integer-like type has, biased so they're unsigned, and the ones it skips, like a rune's surrogates
     struct IntDomain {
@@ -113,6 +115,7 @@ private:
     Builtins builtins;
     Constant constant;
     Parts parts;
+    Variants variants;
     SemaType* subject;
     std::vector<Row> rows;
 
@@ -123,6 +126,8 @@ private:
         if (type == nullptr) return Domain::Opaque;
         if (type == builtins.boolType) return Domain::Bool;
         if (type == builtins.toolType) return Domain::Tool;
+        // an enum counts like an integer, by where each variant is, so its ranges cover the way an integer's do
+        if (SumSemaType* sum = asSum(type)) return sum->isEnum() ? Domain::Ints : Domain::Sum;
         if (asTuple(type)) return Domain::Tuple;
         if (asArray(type)) return Domain::FixedArray;
         if (asHeapArray(type)) return Domain::HeapArray;
@@ -137,6 +142,8 @@ private:
             domain.isSigned = integer->isSigned;
             domain.hi = integer->bits >= 128 ? ~u128(0) : (u128(1) << integer->bits) - 1;
             domain.bias = integer->isSigned ? u128(1) << (integer->bits - 1) : 0;
+        } else if (SumSemaType* sum = asSum(type)) {
+            domain.hi = sum->variants.size() - 1;
         } else if (type == builtins.asciiType) {
             domain.hi = 0x7F;
         } else if (type == builtins.runeType) {
@@ -160,6 +167,7 @@ private:
         if (TupleSemaType* tuple = asTuple(type)) return tuple->elements;
         if (ArraySemaType* array = asArray(type)) return std::vector<SemaType*>(array->size, array->element);
         if (HandleSemaType* heap = asHeapArray(type); heap && cell.kind == Cell::Kind::Length) return std::vector<SemaType*>(cell.length, heap->element);
+        if (SumSemaType* sum = asSum(type); sum && cell.kind == Cell::Kind::Variant) return sum->variants[cell.value].elements;
         return {};
     }
 
@@ -178,6 +186,38 @@ private:
     Pat convert(const Pattern& pattern, SemaType* type) const {
         Pat pat;
         Domain domain = domainOf(type);
+        // a literal or a range on a Maybe is its Some, holding what the literal or range matches
+        if ((pattern.kind == PatternKind::Literal || pattern.kind == PatternKind::Range) && domain == Domain::Sum && asSum(type)->isMaybe() && !asNamed(type)) {
+            pat.kind = Pat::Kind::Variant;
+            pat.value = 0;
+            pat.parts.push_back(convert(pattern, asSum(type)->some));
+            return pat;
+        }
+        // a variant, written alone or with its payload, which an enum's is where it is in it
+        if (auto variant = variants(pattern)) {
+            if (domain == Domain::Ints) {
+                pat.kind = Pat::Kind::Ints;
+                pat.ints.lo = pat.ints.hi = variant->first;
+                return pat;
+            }
+            if (domain != Domain::Sum) {
+                pat.kind = Pat::Kind::Opaque;
+                return pat;
+            }
+            pat.kind = Pat::Kind::Variant;
+            pat.value = static_cast<int>(variant->first);
+            pat.parts.assign(asSum(type)->variants[variant->first].elements.size(), Pat{});
+            auto& payload = static_cast<const VariantPattern&>(pattern).payload;
+            if (pattern.kind == PatternKind::Variant && payload && variant->second) {
+                Pat inner = convert(*payload, variant->second);
+                if (inner.kind == Pat::Kind::Pack && inner.parts.size() == pat.parts.size()) {
+                    pat.parts = inner.parts;
+                } else {
+                    pat.kind = Pat::Kind::Opaque;
+                }
+            }
+            return pat;
+        }
         switch (pattern.kind) {
             case PatternKind::Wildcard:
             case PatternKind::Binder:
@@ -369,6 +409,16 @@ private:
                 cells.push_back(cell);
                 return cells;
             }
+            // a sum has a cell for each variant
+            case Domain::Sum: {
+                for (size_t i = 0; i < asSum(type)->variants.size(); i++) {
+                    Cell cell;
+                    cell.kind = Cell::Kind::Variant;
+                    cell.value = static_cast<int>(i);
+                    cells.push_back(cell);
+                }
+                return cells;
+            }
             // an array on the heap has a cell for every length a pattern names, and one for every other length
             case Domain::HeapArray: {
                 std::vector<size_t> lengths;
@@ -484,6 +534,8 @@ private:
                 return cell.kind == Cell::Kind::Value && cell.value == pat.value;
             case Pat::Kind::Pack:
                 return cell.kind == Cell::Kind::Pack || (cell.kind == Cell::Kind::Length && cell.length == pat.parts.size());
+            case Pat::Kind::Variant:
+                return cell.kind == Cell::Kind::Variant && cell.value == pat.value;
             case Pat::Kind::Ints: {
                 const IntAtom& atom = pat.ints;
                 if (cell.kind != Cell::Kind::Ints || atom.isEmpty || cell.lo < atom.lo || cell.hi > atom.hi) return false;
@@ -515,7 +567,7 @@ private:
             const Pat& head = row[0];
             if (!covers(head, cell, isAsked)) continue;
             Row next;
-            if (head.kind == Pat::Kind::Pack) {
+            if (head.kind == Pat::Kind::Pack || head.kind == Pat::Kind::Variant) {
                 next = head.parts;
             } else {
                 next.assign(arity, Pat{});
@@ -602,7 +654,7 @@ private:
         bool isNamed = false;
         for (const Row& row : matrix) {
             const Pat& head = row[0];
-            isNamed = isNamed || head.kind == Pat::Kind::Value || head.kind == Pat::Kind::Pack || head.kind == Pat::Kind::Nan
+            isNamed = isNamed || head.kind == Pat::Kind::Value || head.kind == Pat::Kind::Pack || head.kind == Pat::Kind::Variant || head.kind == Pat::Kind::Nan
                 || (head.kind == Pat::Kind::Ints && head.ints.isRange) || (head.kind == Pat::Kind::Floats && head.floats.isRange);
         }
         const Cell& cell = *absent[0];
@@ -633,6 +685,14 @@ private:
             case Cell::Kind::Pack:
             case Cell::Kind::Length:
                 return join();
+            // a variant is its name, with its payload when it holds one, by its values' names when they have them
+            case Cell::Kind::Variant: {
+                auto& variant = asSum(type)->variants[cell.value];
+                if (parts.empty()) return variant.name;
+                std::string text = variant.name + "[";
+                for (size_t i = 0; i < parts.size(); i++) text += (i ? ", " : "") + (variant.names.empty() ? "" : variant.names[i] + " -> ") + parts[i];
+                return text + "]";
+            }
             case Cell::Kind::Ints: {
                 IntDomain domain = intDomain(type);
                 if (cell.modulus > 1) {
@@ -666,6 +726,7 @@ private:
 
     // writes a value of an integer-like type the way a literal of it is written
     std::string intText(u128 value, SemaType* type) const {
+        if (SumSemaType* sum = asSum(type)) return sum->variants[static_cast<size_t>(value)].name;
         IntDomain domain = intDomain(type);
         if (type == builtins.foolType) {
             char buffer[16];

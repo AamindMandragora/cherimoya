@@ -17,4 +17,4 @@ Outline, not yet written.
 
 ## Leads To
 
-- Choosing between kinds of values, with sums and enums
+- [Choosing between kinds of values](12-one-of-several.md), with sums and enums

@@ -55,14 +55,6 @@ public:
     BinderPattern(Token n, Span s) : Pattern(PatternKind::Binder, s), name(n) {}
 };
 
-// variant patterns hold the variant's name and the patterns for its payload: Some[d], Rect[w, h]
-class VariantPattern : public Pattern {
-public:
-    Token name;
-    std::vector<std::unique_ptr<Pattern>> payload;
-    VariantPattern(Token n, std::vector<std::unique_ptr<Pattern>> p, Span s) : Pattern(PatternKind::Variant, s), name(n), payload(std::move(p)) {}
-};
-
 // a pack pattern element, optionally named for records: the x in [x -> 0, y -> py]
 struct PackPatternElem {
     std::optional<Token> name;
@@ -76,6 +68,15 @@ public:
     // whether a record pattern ends with ..., matching every field it doesn't name
     bool hasRest = false;
     PackPattern(std::vector<PackPatternElem> e, Span s) : Pattern(PatternKind::Pack, s), elems(std::move(e)) {}
+};
+
+// variant patterns hold the variant's name, the sum's when it's written, Dir.N, and a pack pattern for its payload, which a variant written without brackets has none of: Some[d], Rect[w -> a, ...], Shape.Dot
+class VariantPattern : public Pattern {
+public:
+    Token name;
+    std::optional<Token> sum;
+    std::unique_ptr<PackPattern> payload;
+    VariantPattern(Token n, std::unique_ptr<PackPattern> p, Span s) : Pattern(PatternKind::Variant, s), name(n), payload(std::move(p)) {}
 };
 
 // range patterns hold the range they're written as, which sema checks and codegen makes like any range, and asks whether it has the value: [0, ..., 100], [..., <0], [>100, ...]

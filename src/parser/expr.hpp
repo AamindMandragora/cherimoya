@@ -236,6 +236,9 @@ public:
     std::vector<std::unique_ptr<Expr>> args;
     // the field a record's index names, p.x, which picks a part the way a tuple's index known when compiling does, so it's a place wherever an index is
     std::optional<Token> field;
+    // the names its arguments are matched by, Rect[w -> a, ...], which only a variant pattern has, so sema reports them anywhere else
+    std::vector<std::optional<Token>> names;
+    bool hasRest = false;
     IndexExpr(std::unique_ptr<Expr> o, std::vector<std::unique_ptr<Expr>> a, Span s) : Expr(ExprKind::Index, s), object(std::move(o)), args(std::move(a)) {}
 };
 

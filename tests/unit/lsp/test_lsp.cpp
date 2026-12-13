@@ -128,6 +128,15 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     // range is a name, not a keyword, and hovers with what it means too
     Document ranged("file:///r.moya", "let r :: range[i64] <- [0, ..., 5];");
     CHECK(stringOf(*hover(ranged, 10).getAsObject()->get("contents"), "value").rfind("```cherimoya\nrange\n```\nA range of integers", 0) == 0);
+    // so are Maybe and its variants, until a prelude defines them, while a binding of the same name hovers as itself
+    const std::string maybes = "let m :: Maybe[i64] <- None; let k :: Maybe[i64] <- (Some <- [1]);";
+    Document maybe("file:///m.moya", maybes);
+    auto onMaybe = [&](size_t offset) { return stringOf(*hover(maybe, offset).getAsObject()->get("contents"), "value"); };
+    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\nMaybe\n```\nA value that may be missing", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "None")).rfind("```cherimoya\nNone\n```\nThe variant of a `Maybe` with no value", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "Some")).rfind("```cherimoya\nSome\n```\nThe variant of a `Maybe` that holds a value", 0) == 0);
+    Document shadowed("file:///n.moya", "let None <- 5; let x <- None;");
+    CHECK(stringOf(*hover(shadowed, 25).getAsObject()->get("contents"), "value") == "```cherimoya\nlet None :: i64\n```");
     CHECK(typeHelp("i8uw") == "An 8-bit unsigned integer that wraps on overflow, keeping the low bits like the hardware does.");
     CHECK(typeHelp("i128u") == "A 128-bit unsigned integer that traps on overflow.");
     CHECK(typeHelp("f16n") == "IEEE half precision, which can hold a NaN and orders it below every number.");
@@ -147,6 +156,13 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     auto onTaken = [&](size_t offset) { return stringOf(*hover(taken, offset).getAsObject()->get("contents"), "value"); };
     CHECK(onTaken(offsetOf(owning, "xs -|")) == "```cherimoya\nxs :: unscoped arr[i64]\n```");
     CHECK(onTaken(offsetOf(owning, "keep")) == "```cherimoya\nlet (xs :: unscoped arr[i64]) -> keep -> (r :: arr[i64])\n```");
+    // a variant shows its sum and what it holds, and is found where it's made and matched
+    std::string sums = "type Shape <- Circle[r :: f64] | Dot;\nlet (s :: Shape) -> f -> (r :: f64) { match (s) { Circle[x] -> { x -| } Dot -> { 0.0 -| } } -| }\nlet () -> g -> (s :: Shape) { (Circle <- [1.0]) -| }";
+    Document summed("file:///s.moya", sums);
+    auto onSums = [&](size_t offset) { return stringOf(*hover(summed, offset).getAsObject()->get("contents"), "value"); };
+    CHECK(onSums(offsetOf(sums, "Circle[x]")) == "```cherimoya\nShape.Circle[r :: f64]\n```");
+    CHECK(onSums(offsetOf(sums, "Dot ->")) == "```cherimoya\nShape.Dot\n```");
+    CHECK(references(summed, offsetOf(sums, "Circle <-"), true).size() == 3);
 }
 
 // checks that a declaration's documentation is the comments right above it and the one at the end of its line, and that hover, completion, and signature help show it

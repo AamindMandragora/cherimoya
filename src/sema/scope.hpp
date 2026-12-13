@@ -13,7 +13,8 @@ enum class SymbolKind {
     Binding,
     Param,
     Function,
-    Type
+    Type,
+    Variant
 };
 
 // a symbol is one declared name, physically owned by sema so pointers to it never dangle, owner numbers the function body that declared it
@@ -45,6 +46,8 @@ class Scope {
     std::unordered_map<std::string_view, uint64_t> constants;
     // the types defined here, by their symbols, which live apart from values, so a type and a value can share a name
     std::unordered_map<std::string_view, Symbol*> types;
+    // the variants of the sums defined here, by name, where two sums can each have a variant with the same name, which the type expected where it's used picks between
+    std::unordered_map<std::string_view, std::vector<Symbol*>> variants;
     Scope* parent;
     Span span;
 public:
@@ -82,17 +85,43 @@ public:
         symbol->scope = span;
     }
 
-    // finds the innermost symbol with this name, or null if nothing declares it
+    // the variants with this name in the innermost scope that declares the name, as a variant or as anything else, so a binding shadows an outer variant and a variant an outer binding, or nothing when a binding is innermost
+    std::vector<Symbol*> lookupVariants(std::string_view name) {
+        auto it = variants.find(name);
+        if (it != variants.end()) return it->second;
+        if (symbols.count(name)) return {};
+        return parent == nullptr ? std::vector<Symbol*>{} : parent->lookupVariants(name);
+    }
+
+    // declares a sum's variant here, which can share its name with another sum's but not with a binding or a function
+    void insertVariant(Symbol* symbol) {
+        auto it = symbols.find(symbol->name);
+        if (it != symbols.end()) {
+            std::string name(symbol->name);
+            engine.printError(codes::namesDistinct, "cherimoya requires names in one scope to be distinct, please rename this '" + name + "' or remove the first one", symbol->span, {{"'" + name + "' was first declared here", it->second->span}});
+        } else {
+            variants[symbol->name].push_back(symbol);
+        }
+        symbol->scope = span;
+    }
+
+    // finds the innermost symbol with this name, or null if nothing declares it, or a variant does first
     Symbol* lookup(std::string_view name) {
         auto it = symbols.find(name);
         if (it != symbols.end()) return it->second;
+        if (variants.count(name)) return nullptr;
         return (parent == nullptr) ? nullptr : parent->lookup(name);
     }
 
     // declares a symbol here, where an inner scope may shadow an outer name but one scope can't declare a name twice
     void insert(Symbol* symbol) {
         auto it = symbols.find(symbol->name);
-        if (it != symbols.end()) {
+        auto variant = variants.find(symbol->name);
+        if (variant != variants.end()) {
+            std::string name(symbol->name);
+            engine.printError(codes::namesDistinct, "cherimoya requires names in one scope to be distinct, please rename this '" + name + "' or remove the first one", symbol->span, {{"'" + name + "' was first declared here as a variant", variant->second[0]->span}});
+            symbols[symbol->name] = symbol;
+        } else if (it != symbols.end()) {
             std::string name(symbol->name);
             engine.printError(codes::namesDistinct, "cherimoya requires names in one scope to be distinct, please rename this '" + name + "' or remove the first one",
                 symbol->span, {{"'" + name + "' was first declared here", it->second->span}});

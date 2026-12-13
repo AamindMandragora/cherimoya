@@ -83,6 +83,9 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [P061](P061.md) | A loop goes on to its next pass with a yield to its binder or its header |
 | [P062](P062.md) | A slice is written 'xs[a, ..., <b]' |
 | [P063](P063.md) | A record pattern names a field with `->` |
+| [P064](P064.md) | A yielded construction goes in parentheses |
+| [P065](P065.md) | A variant's payload is matched in brackets |
+| [P066](P066.md) | A type's arguments go in brackets |
 | [S001](S001.md) | An index has to be unsigned |
 | [S002](S002.md) | A top-level binding can't be moved |
 | [S003](S003.md) | Only an owner can move what it holds |
@@ -205,6 +208,13 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S120](S120.md) | `...` after named values is a record pattern's |
 | [S121](S121.md) | A construction in an argument goes in parentheses |
 | [S122](S122.md) | A field's value is given with `<-` |
+| [S123](S123.md) | `Maybe` takes one or two types |
+| [S124](S124.md) | A variant two sums share needs its sum's name |
+| [S125](S125.md) | `None` needs to know which `Maybe` it is |
+| [S126](S126.md) | A variant that holds something is made and matched with it |
+| [S127](S127.md) | A variant that holds nothing is written alone |
+| [S128](S128.md) | A `Maybe[T, E]` is matched, not discarded |
+| [S129](S129.md) | A missing value is a `Maybe` |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |
@@ -219,15 +229,15 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N008](N008.md) | Operator overloading isn't supported yet |
 | [N009](N009.md) | Generic functions aren't supported yet |
 | [N010](N010.md) | Destructuring isn't supported yet (retired) |
-| [N011](N011.md) | A value out of a loop with a header isn't supported yet |
-| [N012](N012.md) | Variant patterns aren't supported yet |
+| [N011](N011.md) | A value out of a loop with a header isn't supported yet (retired) |
+| [N012](N012.md) | Variant patterns aren't supported yet (retired) |
 | [N013](N013.md) | Pack patterns aren't supported yet (retired) |
 | [N014](N014.md) | Range patterns aren't supported yet (retired) |
 | [N015](N015.md) | Set-builder patterns aren't supported yet (retired) |
 | [N016](N016.md) | For-each loops aren't supported yet (retired) |
 | [N017](N017.md) | Extra operators aren't supported yet |
 | [N018](N018.md) | Protocol assertions aren't supported yet |
-| [N019](N019.md) | Sums, enums, and protocols aren't supported yet |
+| [N019](N019.md) | Protocols aren't supported yet |
 | [N020](N020.md) | Modules aren't supported yet |
 | [N021](N021.md) | Functions as values aren't supported yet |
 | [N022](N022.md) | Fields aren't supported yet (retired) |
@@ -235,7 +245,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N024](N024.md) | Slicing isn't supported yet (retired) |
 | [N025](N025.md) | Calling anything but a function's name isn't supported yet |
 | [N026](N026.md) | old isn't supported yet |
-| [N027](N027.md) | Constructing a variant isn't supported yet |
+| [N027](N027.md) | Constructing from anything but a name isn't supported yet |
 | [N028](N028.md) | Ranges aren't supported yet (retired) |
 | [N029](N029.md) | Comprehensions aren't supported yet |
 | [N030](N030.md) | Folds aren't supported yet |
@@ -249,3 +259,4 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N038](N038.md) | Yielding a slice out of a function isn't supported yet |
 | [N039](N039.md) | A protocol for a kind of value isn't supported yet |
 | [N040](N040.md) | Generic types aren't supported yet |
+| [N041](N041.md) | Moving out of a match whose arm views its subject isn't supported yet |

@@ -130,4 +130,10 @@ inline constexpr Code continueKeyword{"P061", "3.8"};
 inline constexpr Code colonSlice{"P062", "2.9"};
 // a record pattern names a field with '->', '[x -> 0, ...]'
 inline constexpr Code patternFieldArrow{"P063", "3.6"};
+// a construction yielded at the start of a statement, which reads as an assignment without parentheses
+inline constexpr Code constructionYield{"P064", "2.4"};
+// a variant matched the way another language calls it, 'Some(n)', where its payload's pattern goes in brackets
+inline constexpr Code patternCall{"P065", "3.6"};
+// a type's arguments in angle brackets, 'Option<i64>', the way C++, Rust, and Java write them
+inline constexpr Code angleArguments{"P066", "5.4"};
 }

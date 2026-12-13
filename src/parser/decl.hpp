@@ -61,10 +61,12 @@ enum class TypeForm {
     Protocol,    // type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
 };
 
-// a sum's variant and its payload types: Rect[f64, f64]
+// a sum's variant and its payload's types, Rect[f64, f64], with their names when the payload is a record, Rect[w :: f64, h :: f64]
 struct Variant {
     Token name;
     std::vector<std::unique_ptr<Type>> payload;
+    // each payload value's name, or nothing for one without, which sema reports when some have names and some don't
+    std::vector<std::optional<Token>> names;
 };
 
 /*

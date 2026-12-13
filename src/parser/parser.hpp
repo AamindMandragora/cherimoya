@@ -17,6 +17,10 @@ class Parser {
         std::string_view binder;
     };
     std::vector<Loop> loops;
+    // whether a >> closing another language's nested type arguments, A<B<C>>, has closed the inner one, so its second half closes the outer
+    bool isHalfClosed = false;
+    // how many of another language's angle brackets a type's arguments are inside
+    size_t angleDepth = 0;
 
     // returns the token at an index, or EOF if that's past the end
     const Token& at(size_t index) {
@@ -552,6 +556,8 @@ class Parser {
         if (nameOnly) {
             auto next = peekAt(1).kind;
             nameOnly = next == TokenKind::Comma || next == TokenKind::RBracket || next == TokenKind::LBracket || next == TokenKind::Dot;
+            // inside another language's angle brackets, a name closes them or opens its own, Result<i64, Option<bool>>
+            if (angleDepth > 0) nameOnly = nameOnly || next == TokenKind::Gt || next == TokenKind::Shr || (next == TokenKind::Lt && startsType(peekAt(2)));
             // a dotted path called on something is a call or a method call, a value, like the xs.len() in arr[xs.len() + 1, i64](0), since a type is never called there
             if (next == TokenKind::Dot) {
                 size_t at = 1;
@@ -576,6 +582,8 @@ class Parser {
             path.push_back(advance());
         }
         std::vector<GenericArg> args;
+        // where the type ends, which for the inner of A<B<C>> is the first half of the >>
+        std::optional<SourceLoc> end;
         if (peek().kind == TokenKind::LBracket) {
             advance();
             if (peek().kind != TokenKind::RBracket) {
@@ -586,8 +594,38 @@ class Parser {
                 }
             }
             expect(codes::genericArguments, TokenKind::RBracket, "']' after the generic arguments in 'Name[A, B]'");
+        } else if (peek().kind == TokenKind::Lt && startsType(peekAt(1))) {
+            // another language's Name<A, B> is Name[A, B], where a >> closes two at once, this one with its second half
+            auto open = advance();
+            angleDepth++;
+            args.push_back(parseGenericArg());
+            while (peek().kind == TokenKind::Comma) {
+                advance();
+                args.push_back(parseGenericArg());
+            }
+            angleDepth--;
+            std::optional<SourceLoc> close;
+            if (isHalfClosed) {
+                close = prevEnd() - 1;
+                isHalfClosed = false;
+            } else if (peek().kind == TokenKind::Gt) {
+                close = advance().loc;
+            } else if (peek().kind == TokenKind::Shr) {
+                close = advance().loc;
+                isHalfClosed = true;
+            } else {
+                expect(codes::genericArguments, TokenKind::Gt, "'>' after the type's arguments, written 'Name[A, B]'");
+            }
+            if (close) end = *close + 1;
+            if (close) {
+                std::string_view text = engine.getManager().text();
+                std::string fixed = std::string(text.substr(start, open.loc - start)) + "[" + std::string(text.substr(open.loc + 1, *close - open.loc - 1)) + "]";
+                // a pair nested inside is fixed by its own edit, so the message shows its brackets the way they'll be
+                for (char& c : fixed) c = c == '<' ? '[' : c == '>' ? ']' : c;
+                engine.printError(codes::angleArguments, "cherimoya uses '[...]' for a type's arguments instead of '<...>' as follows: " + fixed, Span{start, *close + 1}, {}, {{"Write '" + fixed + "'", {{tokSpan(open), "["}, {Span{*close, *close + 1}, "]"}}}});
+            }
         }
-        return std::make_unique<NamedType>(std::move(path), std::move(args), Span{start, prevEnd()});
+        return std::make_unique<NamedType>(std::move(path), std::move(args), Span{start, end ? *end : prevEnd()});
     }
 
     // parses a refinement after its base type, naming the binder in type definitions: {p : 0 <= p}, or not on parameters: {a >= 0}
@@ -673,14 +711,30 @@ class Parser {
                 auto& identifier = static_cast<IdentifierExpr&>(*e);
                 return std::make_unique<BinderPattern>(Token(TokenKind::Identifier, identifier.name, span.start), span);
             }
-            // a variant with a payload
+            // a variant, with its sum's name, Dir.N, or with a payload, Circle[r] or Rect[w -> a, ...], or both, Shape.Circle[r]
             case ExprKind::Index: {
                 auto& index = static_cast<IndexExpr&>(*e);
-                if (index.field || index.object->kind != ExprKind::Identifier) break;
-                auto& identifier = static_cast<IdentifierExpr&>(*index.object);
-                std::vector<std::unique_ptr<Pattern>> payload;
-                for (auto& a : index.args) payload.push_back(toPattern(std::move(a)));
-                return std::make_unique<VariantPattern>(Token(TokenKind::Identifier, identifier.name, identifier.span.start), std::move(payload), span);
+                auto nameOf = [](const Expr& part) { return Token(TokenKind::Identifier, static_cast<const IdentifierExpr&>(part).name, part.span.start); };
+                if (index.field) {
+                    if (index.object->kind != ExprKind::Identifier) break;
+                    auto made = std::make_unique<VariantPattern>(*index.field, nullptr, span);
+                    made->sum = nameOf(*index.object);
+                    return made;
+                }
+                Expr& object = *index.object;
+                auto* qualified = object.kind == ExprKind::Index ? &static_cast<IndexExpr&>(object) : nullptr;
+                bool isQualified = qualified && qualified->field && qualified->args.empty() && qualified->object->kind == ExprKind::Identifier;
+                if (object.kind != ExprKind::Identifier && !isQualified) break;
+                std::vector<PackPatternElem> elems;
+                for (size_t i = 0; i < index.args.size(); i++) {
+                    std::optional<Token> name = i < index.names.size() ? index.names[i] : std::nullopt;
+                    elems.push_back({name, toPattern(std::move(index.args[i]))});
+                }
+                auto payload = std::make_unique<PackPattern>(std::move(elems), Span{object.span.end, span.end});
+                payload->hasRest = index.hasRest;
+                auto made = std::make_unique<VariantPattern>(isQualified ? *qualified->field : nameOf(object), std::move(payload), span);
+                if (isQualified) made->sum = nameOf(*qualified->object);
+                return made;
             }
             case ExprKind::Pack: {
                 std::vector<PackPatternElem> elems;
@@ -713,6 +767,22 @@ class Parser {
                 std::vector<std::unique_ptr<Expr>> predicates;
                 for (auto& cl : compr.clauses) predicates.push_back(std::move(cl.expr));
                 return std::make_unique<SetBuilderPattern>(std::move(binder), std::move(predicates), span);
+            }
+            // a variant matched like a call, Some(n) or Ok(x), is matched with its payload in brackets, Some[n], where Ok is a Some and Err a None
+            case ExprKind::Call: {
+                auto& call = static_cast<CallExpr&>(*e);
+                if (call.callee->kind != ExprKind::Identifier) break;
+                std::string_view called = static_cast<IdentifierExpr&>(*call.callee).name;
+                std::string variant = called == "Ok" ? "Some" : called == "Err" ? "None" : std::string(called);
+                std::string_view text = engine.getManager().text();
+                std::string values;
+                for (size_t i = 0; i < call.args.size(); i++) values += (i ? ", " : "") + std::string(text.substr(call.args[i].value->span.start, call.args[i].value->span.end - call.args[i].value->span.start));
+                std::string fixed = variant + "[" + values + "]";
+                engine.printError(codes::patternCall, "cherimoya uses '" + fixed + "' for matching a variant instead of '" + std::string(text.substr(span.start, span.end - span.start)) + "' as follows: " + fixed, span, {}, {{"Write '" + fixed + "'", {{span, fixed}}}});
+                std::vector<PackPatternElem> elems;
+                for (auto& arg : call.args) elems.push_back({std::nullopt, toPattern(std::move(arg.value))});
+                auto payload = std::make_unique<PackPattern>(std::move(elems), Span{call.callee->span.end, span.end});
+                return std::make_unique<VariantPattern>(Token(TokenKind::Identifier, called, call.callee->span.start), std::move(payload), span);
             }
             case ExprKind::Error:
                 return std::make_unique<ErrorPattern>(span);
@@ -1197,19 +1267,48 @@ class Parser {
         return std::make_unique<FnDecl>(std::move(generics), std::move(inputs), name, std::move(outputs), std::move(obligations), std::move(body), Span{start.loc, prevEnd()});
     }
 
-    // turns one alternative of a sum into a variant: a single name with only types in its brackets
-    Variant toVariant(std::unique_ptr<Type> type) {
-        if (type->kind == TypeKind::Named) {
-            auto& named = static_cast<NamedType&>(*type);
-            bool types = std::all_of(named.args.begin(), named.args.end(), [](const GenericArg& a) { return a.type != nullptr; });
-            if (named.path.size() == 1 && types) {
-                std::vector<std::unique_ptr<Type>> payload;
-                for (auto& a : named.args) payload.push_back(std::move(a.type));
-                return Variant{named.path[0], std::move(payload)};
+    // parses one alternative of a sum: a name, with an optional payload of types, Rect[f64, f64], or of named values, Rect[w :: f64, h :: f64]
+    Variant parseVariant() {
+        if (peek().kind != TokenKind::Identifier) {
+            auto wrong = peek();
+            engine.printError(codes::sumVariant, "cherimoya requires each variant of a sum to be a name with an optional payload, please write 'Name', 'Name[T, U]', or 'Name[a :: T, b :: U]'", tokSpan(wrong));
+            // skips to the next variant or the end of the definition
+            while (peek().kind != TokenKind::Bar && peek().kind != TokenKind::Semi && peek().kind != TokenKind::Eof && peek().kind != TokenKind::RBrace) {
+                if (peek().kind == TokenKind::LBracket || peek().kind == TokenKind::LParen) cursor = findClose(cursor);
+                advance();
             }
+            return Variant{Token(TokenKind::Error, "", wrong.loc), {}, {}};
         }
-        engine.printError(codes::sumVariant, "cherimoya requires each variant of a sum to be a name with an optional payload, please write 'Name' or 'Name[T, U]'", type->span);
-        return Variant{Token(TokenKind::Error, "", type->span.start), {}};
+        Variant variant{advance(), {}, {}};
+        if (peek().kind != TokenKind::LBracket) return variant;
+        advance();
+        while (peek().kind != TokenKind::RBracket && peek().kind != TokenKind::Eof) {
+            // a payload value has a name when one comes before its type, w :: f64
+            std::optional<Token> name = std::nullopt;
+            if (peek().kind == TokenKind::Identifier && peekAt(1).kind == TokenKind::ColonColon) {
+                name = advance();
+                advance();
+            }
+            variant.names.push_back(name);
+            variant.payload.push_back(parseType());
+            if (peek().kind != TokenKind::Comma) break;
+            advance();
+        }
+        expect(codes::sumVariant, TokenKind::RBracket, "']' after the variant's payload in 'Name[T, U]'");
+        return variant;
+    }
+
+    // checks whether a type definition's right side has a | outside any brackets before it ends, which makes it a sum or an enum
+    bool isSumAhead() {
+        int depth = 0;
+        for (size_t i = cursor; i < tokens.size(); i++) {
+            auto kind = tokens[i].kind;
+            if (kind == TokenKind::Eof || (depth == 0 && kind == TokenKind::Semi)) return false;
+            depth += depthChange(kind);
+            if (depth < 0) return false;
+            if (depth == 0 && kind == TokenKind::Bar) return true;
+        }
+        return false;
     }
 
     // parses type name[generics] <- rhs; and decides the form from the right side
@@ -1234,18 +1333,18 @@ class Parser {
                 advance();
             }
             expect(codes::protocolShape, TokenKind::RBracket, "']' after the protocol's signatures in 'type Name <- [let ..., let ...];'");
+        } else if (isSumAhead()) {
+            // a sum or an enum: more than one alternative
+            variants.push_back(parseVariant());
+            while (peek().kind == TokenKind::Bar) {
+                advance();
+                variants.push_back(parseVariant());
+            }
+            bool payloads = std::any_of(variants.begin(), variants.end(), [](const Variant& v) { return !v.payload.empty(); });
+            form = payloads ? TypeForm::Sum : TypeForm::Enum;
         } else {
             rhs = parseType();
-            // a sum or an enum: more than one alternative
-            if (peek().kind == TokenKind::Bar) {
-                variants.push_back(toVariant(std::move(rhs)));
-                while (peek().kind == TokenKind::Bar) {
-                    advance();
-                    variants.push_back(toVariant(parseType(false)));
-                }
-                bool payloads = std::any_of(variants.begin(), variants.end(), [](const Variant& v) { return !v.payload.empty(); });
-                form = payloads ? TypeForm::Sum : TypeForm::Enum;
-            } else if (rhs->kind == TypeKind::Record) {
+            if (rhs->kind == TypeKind::Record) {
                 form = TypeForm::Product;
             } else if (rhs->kind == TypeKind::Refined) {
                 bool record = static_cast<RefinedType&>(*rhs).inner->kind == TypeKind::Record;
@@ -1542,6 +1641,14 @@ public:
             if (arrow.kind == TokenKind::CompoundAssign) op = arrow;
             if (!isPlace(*expr)) engine.printError(codes::assignmentPlace, "cherimoya requires the left side of an assignment to be a place, please assign to a name, field, index, dereference, or _", expr->span);
             auto value = parseNested();
+            // a name given a pack and then yielded meant the construction, None <- [e] -|, which only parentheses keep from being an assignment
+            if (!op && peek().kind == TokenKind::Yield && expr->kind == ExprKind::Identifier && value->kind == ExprKind::Pack) {
+                std::string written = std::string(engine.getManager().text().substr(start, value->span.end - start));
+                engine.printError(codes::constructionYield, "cherimoya requires a yielded construction to be in parentheses, please write '(" + written + ") -|', since a name and '<-' at the start of a statement assign to it", Span{start, value->span.end}, {},
+                    {{"Put it in parentheses", {{Span{start, start}, "("}, {Span{value->span.end, value->span.end}, ")"}}}});
+                auto made = std::make_unique<ConstructExpr>(std::move(expr), std::move(value), Span{start, prevEnd()});
+                return parseYield(std::move(made));
+            }
             expectSemi(value.get());
             return std::make_unique<AssignStmt>(std::move(expr), op, std::move(value), Span{start, prevEnd()});
         }
@@ -1743,15 +1850,24 @@ public:
                     }
                     auto contents = parsePack(op);
                     std::vector<std::unique_ptr<Expr>> args;
+                    std::vector<std::optional<Token>> names;
+                    bool hasRest = false;
                     if (contents->kind == ExprKind::Pack) {
-                        for (auto& e : static_cast<PackExpr&>(*contents).elems) {
-                            if (e.name) engine.printError(codes::indexUnnamed, "cherimoya requires index arguments to be unnamed, please remove '" + std::string(e.name->text) + " <-'", tokSpan(*e.name), {}, {unnaming(e)});
+                        auto& pack = static_cast<PackExpr&>(*contents);
+                        hasRest = pack.hasRest;
+                        for (auto& e : pack.elems) {
+                            // a name matched with -> is a variant pattern's field, which is only wrong once sema sees it isn't one
+                            if (e.name && !e.isMatched) engine.printError(codes::indexUnnamed, "cherimoya requires index arguments to be unnamed, please remove '" + std::string(e.name->text) + " <-'", tokSpan(*e.name), {}, {unnaming(e)});
+                            names.push_back(e.isMatched ? e.name : std::nullopt);
                             args.push_back(std::move(e.value));
                         }
                     } else {
                         args.push_back(std::move(contents));
                     }
-                    left = std::make_unique<IndexExpr>(std::move(left), std::move(args), Span{start, prevEnd()});
+                    auto index = std::make_unique<IndexExpr>(std::move(left), std::move(args), Span{start, prevEnd()});
+                    if (std::any_of(names.begin(), names.end(), [](const std::optional<Token>& name) { return name.has_value(); })) index->names = std::move(names);
+                    index->hasRest = hasRest;
+                    left = std::move(index);
                     break;
                 }
 

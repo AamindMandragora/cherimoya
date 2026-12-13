@@ -21,6 +21,7 @@ enum class SemaTypeKind {
     Address,
     Range,
     Tuple,
+    Sum,
     Function,
     Named,
     Error
@@ -35,8 +36,8 @@ public:
     virtual std::string toString() const = 0;
 };
 
-// what a type definition makes: a newtype is a distinct type with its base's values and operators, a product is a newtype over a record, and a refinement is its base with a predicate every value of it holds, so it's a subtype that flows back into its base freely
-enum class NamedForm { Newtype, Product, Refinement };
+// what a type definition makes: a newtype is a distinct type with its base's values and operators, a product is a newtype over a record, a refinement is its base with a predicate every value of it holds, so it's a subtype that flows back into its base freely, and a sum is one of its variants, where Some[T] is the built-in T known to be there, which converts both ways with T
+enum class NamedForm { Newtype, Product, Refinement, Sum, Some };
 
 // a type a definition names, type NodeId <- i64u;, which is its own type, so two definitions of the same base are never the same type, where its values are its base's, laid out the same way
 class NamedSemaType : public SemaType {
@@ -71,10 +72,10 @@ inline SemaType* structural(SemaType* type) {
     return type;
 }
 
-// a type with its refinements taken off, which is what it flows into freely, where a newtype stays itself
+// a type with its refinements taken off, which is what it flows into freely, Some[T]'s T included, where a newtype stays itself
 inline SemaType* unrefined(SemaType* type) {
     while (NamedSemaType* named = asNamed(type)) {
-        if (named->form != NamedForm::Refinement || named->base == nullptr) return type;
+        if ((named->form != NamedForm::Refinement && named->form != NamedForm::Some) || named->base == nullptr) return type;
         type = named->base;
     }
     return type;
@@ -226,6 +227,62 @@ inline TupleSemaType* asTuple(SemaType* type) {
     return type != nullptr && type->kind == SemaTypeKind::Tuple ? static_cast<TupleSemaType*>(type) : nullptr;
 }
 
+// one alternative of a sum: its name, and its payload's values in order, with their names when it's a record, where a variant that holds nothing has none, like an enum's
+struct SumVariant {
+    std::string name;
+    std::vector<SemaType*> elements;
+    std::vector<std::string> names;
+    // the symbol its name is declared as, which a bare variant or a construction refers to
+    Symbol* symbol = nullptr;
+};
+
+// a sum is one of its variants, tagged with which, Circle[f64] | Rect[f64, f64], where an enum is a sum whose variants hold nothing, and Maybe[T, E] is the built-in one, Some[T] | None[E], with None holding nothing when E is void, which Maybe[T] is
+class SumSemaType : public SemaType {
+public:
+    std::vector<SumVariant> variants;
+    // a Maybe's T and E, which are null for a sum a definition makes
+    SemaType* some = nullptr;
+    SemaType* none = nullptr;
+    explicit SumSemaType(std::vector<SumVariant> v) : SemaType(SemaTypeKind::Sum), variants(std::move(v)) {}
+    bool isMaybe() const { return some != nullptr; }
+    // whether no variant holds anything, which makes it an enum, a tag alone
+    bool isEnum() const {
+        return std::all_of(variants.begin(), variants.end(), [](const SumVariant& v) { return v.elements.empty(); });
+    }
+    // the position of the variant with a name, or nothing when there's none
+    std::optional<size_t> variant(std::string_view name) const {
+        for (size_t i = 0; i < variants.size(); i++) {
+            if (variants[i].name == name) return i;
+        }
+        return std::nullopt;
+    }
+    std::string toString() const override {
+        if (isMaybe()) return "Maybe[" + some->toString() + (variants[1].elements.empty() ? "" : ", " + none->toString()) + "]";
+        std::string text;
+        for (size_t i = 0; i < variants.size(); i++) {
+            auto& v = variants[i];
+            text += (i ? " | " : "") + v.name;
+            if (v.elements.empty()) continue;
+            text += "[";
+            for (size_t j = 0; j < v.elements.size(); j++) text += (j ? ", " : "") + (v.names.empty() ? "" : v.names[j] + " :: ") + v.elements[j]->toString();
+            text += "]";
+        }
+        return text;
+    }
+};
+
+// the sum type a sema type is, or null if it isn't one
+inline SumSemaType* asSum(SemaType* type) {
+    type = structural(type);
+    return type != nullptr && type->kind == SemaTypeKind::Sum ? static_cast<SumSemaType*>(type) : nullptr;
+}
+
+// the Maybe a sema type is, or null if it isn't one
+inline SumSemaType* asMaybe(SemaType* type) {
+    SumSemaType* sum = asSum(type);
+    return sum && sum->isMaybe() ? sum : nullptr;
+}
+
 // a handle owns memory on the heap: an array's elements, as many as it was made with, or a pointer's one value, so arr[i64] is the elements' address and how many there are, and ptr[i64] is one i64's address, where like a fixed array's, whether what it holds can be written is the binding's business
 enum class HandleKind { Array, Pointer };
 class HandleSemaType : public SemaType {
@@ -264,6 +321,11 @@ inline bool owns(SemaType* type) {
     if (asHandle(type)) return true;
     if (ArraySemaType* array = asArray(type)) return owns(array->element);
     if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [](SemaType* element) { return owns(element); });
+    if (SumSemaType* sum = asSum(type)) {
+        for (auto& v : sum->variants) {
+            if (std::any_of(v.elements.begin(), v.elements.end(), [](SemaType* element) { return owns(element); })) return true;
+        }
+    }
     return false;
 }
 
@@ -326,6 +388,11 @@ inline bool holdsAddress(SemaType* type, std::vector<SemaType*>& seen) {
     if (ArraySemaType* array = asArray(type)) return holdsAddress(array->element, seen);
     if (HandleSemaType* handle = asHandle(type)) return holdsAddress(handle->element, seen);
     if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [&](SemaType* element) { return holdsAddress(element, seen); });
+    if (SumSemaType* sum = asSum(type)) {
+        for (auto& v : sum->variants) {
+            if (std::any_of(v.elements.begin(), v.elements.end(), [&](SemaType* element) { return holdsAddress(element, seen); })) return true;
+        }
+    }
     return false;
 }
 inline bool holdsAddress(SemaType* type) {

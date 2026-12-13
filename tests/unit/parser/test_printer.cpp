@@ -407,9 +407,8 @@ public:
                 return std::string(static_cast<const BinderPattern&>(p).name.text);
             case PatternKind::Variant: {
                 auto& v = static_cast<const VariantPattern&>(p);
-                std::string s = std::string(v.name.text) + "[";
-                for (size_t i = 0; i < v.payload.size(); i++) s += (i ? ", " : "") + pattern(*v.payload[i], depth);
-                return s + "]";
+                std::string s = (v.sum ? std::string(v.sum->text) + "." : "") + std::string(v.name.text);
+                return v.payload ? s + pattern(*v.payload, depth) : s;
             }
             case PatternKind::Pack: {
                 auto& pk = static_cast<const PackPattern&>(p);
@@ -519,7 +518,7 @@ public:
                         s += (i ? " | " : "") + std::string(v.name.text);
                         if (v.payload.empty()) continue;
                         s += "[";
-                        for (size_t j = 0; j < v.payload.size(); j++) s += (j ? ", " : "") + type(*v.payload[j], depth);
+                        for (size_t j = 0; j < v.payload.size(); j++) s += (j ? ", " : "") + (v.names[j] ? std::string(v.names[j]->text) + " :: " : "") + type(*v.payload[j], depth);
                         s += "]";
                     }
                 } else {
@@ -690,6 +689,9 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
     canonical("repeat { x -| repeat }\n");
     canonical("match (s) { Some[[x -> 0, y -> py]] -> { } }\n");
     canonical("match (c) { Some[['0', ..., '9']] -> { } }\n");
+    canonical("match (s) { Rect[w -> a, ...] -> { } }\n");
+    canonical("match (d) { Dir.N -> { } }\n");
+    canonical("match (s) { Shape.Circle[r] -> { } }\n");
     canonical("match (x) { [x : x % 2 = 0 && x > 0] -> { } }\n");
 }
 
@@ -720,6 +722,7 @@ TEST_CASE("Printer: declarations", "[printer]") {
     canonical("type Point <- [x :: f64, y :: f64];\n");
     canonical("type Shape <- Circle[f64] | Rect[f64, f64];\n");
     canonical("type Dir <- N | E | S | W;\n");
+    canonical("type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64];\n");
     canonical("type Maybe[T] <- Some[T] | None;\n");
     canonical("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];\n");
     canonical("type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T) ];\n");

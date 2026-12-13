@@ -563,8 +563,11 @@ TEST_CASE("Sema: ownership", "[sema]") {
     CHECK(semaErrors(K + body + "let a <- arr[k, i64](); let i :: mut <- 0; repeat (i < 3) { let b <- a; i +<- 1; } }") == 1);
     CHECK(semaErrors(K + body + "let a :: mut <- arr[k, i64](); let i :: mut <- 0; repeat (i < 3) { let b <- a; a <- arr[k, i64](); i +<- 1; } }") == 0);
     CHECK(semaErrors(K + body + "let a <- arr[k, i64](); repeat { let b <- a; -| repeat } }") == 0);
-    // a binder borrows the subject
-    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); match (a) { b -> { let c <- b; } } }") == 1);
+    // a binder borrows the subject, until it's moved out, which moves the subject into the arm's names on that arm's path alone
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); match (a) { b -> { let c <- b; } } }") == 0);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); match (a) { b -> { let c <- b; _ <- a.len(); } } }") == 1);
+    CHECK(semaErrors(K + body + "let a <- arr[k, i64](); let n <- [a, 1]; match (n) { [b, 1] -> { let c <- b; } [_, _] -> { } } }") == 0);
+    CHECK(semaErrors(K + "let (a :: arr[i64]) -> f -> () { match (a) { b -> { let c <- b; } } }") == 1);
 }
 
 // checks views: what they view, writing through them, the paths they keep in place while they're live, and returning them
@@ -663,7 +666,7 @@ TEST_CASE("Sema: addresses", "[sema]") {
 
 // checks that what sema can't check yet is reported once and poisons silently from there
 TEST_CASE("Sema: unsupported forms", "[sema]") {
-    CHECK(semaErrors("type Dir <- N | E | S | W;") == 1);
+    CHECK(semaErrors("type Shows <- [let (a :: i64) -> show -> (r :: i64)];") == 1);
     CHECK(semaErrors("import [List] <- list;") == 1);
     CHECK(semaErrors("type Box[T] <- [value :: T];") == 1);
     CHECK(semaErrors("let x <- 0; repeat (i) <- x { }") == 1);
@@ -772,8 +775,9 @@ TEST_CASE("Sema: repeat", "[sema]") {
     CHECK(semaErrors("-| repeat") == 1);
     CHECK(semaWarnings("let () -> f -> () { repeat { } let y <- 1; }") == 1);
     CHECK(semaErrors("let () -> f -> (r :: i64) { repeat { } }") == 0);
-    // a header loop that yields a value is reported once, and binding it doesn't report again
-    CHECK(semaErrors("let q :: mut <- 0; let s <- repeat (q < 3) { 5 -| };") == 1);
+    // a header loop that yields a value gives a Maybe of it, None when its header ends it
+    CHECK(semaErrors("let q :: mut <- 0; let s <- repeat (q < 3) { 5 -| }; let t :: Maybe[i64] <- s;") == 0);
+    CHECK(semaErrors("let q :: mut <- 0; let s <- repeat (q < 3) { 5 -| }; let t :: i64 <- s;") == 1);
 }
 
 // checks slices: views of part of an array, their ends, and what they can't be yet
@@ -793,6 +797,9 @@ TEST_CASE("Sema: slices", "[sema]") {
     CHECK(semaCodes("let (xs :: arr[i64]) -> f -> () { xs[0, ..., <1] <- 1; }").front() == "S039");
     // a slice lives as long as what it views can't be freed or moved
     CHECK(semaCodes("let () -> f -> () { let xs :: mut <- arr[i64]([1, 2]); let ys <- xs[0, ...]; xs <- arr[i64]([3]); _ <- ys.len(); }") == std::vector<std::string>{"S086"});
+    // an arm's name borrows memory its subject owns, so the subject can't be replaced while the name is still used, but can once it's used for the last time
+    CHECK(semaCodes("let () -> f -> (r :: i64) { let b :: mut <- [arr[i64]([1, 2]), 0]; match (b) { [xs, _] -> { b <- [arr[i64]([3]), 0]; xs[0] -| } } -| }") == std::vector<std::string>{"S086"});
+    CHECK(semaErrors("let () -> f -> (r :: i64) { let b :: mut <- [arr[i64]([1, 2]), 0]; match (b) { [xs, _] -> { let n <- xs[0]; b <- [arr[i64]([3]), 0]; n -| } } -| }") == 0);
 }
 
 // checks for-each loops over arrays and ranges, their binders, and going on to the next pass
@@ -816,8 +823,9 @@ TEST_CASE("Sema: for-each", "[sema]") {
     CHECK(semaErrors("repeat outer (i) <- [0, ..., 3] { repeat (j) <- [0, ..., 3] { -| i } }") == 0);
     CHECK(semaCodes("-| ()") == std::vector<std::string>{"S029"});
     CHECK(semaCodes("{ -| missing () }") == std::vector<std::string>{"S029"});
-    // a for-each is void, and a value out of it waits for Maybe
-    CHECK(semaCodes("let v <- repeat (i) <- [0, ..., 3] { i -| };") == std::vector<std::string>{"N011"});
+    // a for-each that yields a value gives a Maybe of it, whose yields take the type the Maybe wants
+    CHECK(semaErrors("let v :: Maybe[i64] <- repeat (i) <- [0, ..., 3] { i -| };") == 0);
+    CHECK(semaErrors("let v :: Maybe[i8] <- repeat (i) <- [0, ..., 3] { 1 -| };") == 0);
     // the binder is gone once the loop ends
     CHECK(semaCodes("repeat (i) <- [0, ..., 3] { } let j <- i;") == std::vector<std::string>{"S036"});
 }
@@ -1394,4 +1402,79 @@ TEST_CASE("Sema: construction and record patterns", "[sema]") {
     CHECK(firstMessage("type Point <- [x :: bool, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> true, ...] -> { 0 -| } } -| }") == "cherimoya requires a match on 'Point' to cover every value, please add an arm for '[x -> false, y -> _]'");
     // an arm with an error in its pattern leaves what the match misses unreported
     CHECK(semaCodes("type Point <- [x :: i64, y :: i64]; let (p :: Point) -> f -> (r :: i64) { match (p) { [x -> 0] -> { 0 -| } } -| }") == std::vector<std::string>{"S119"});
+}
+
+// checks sums, Maybe, choosing a variant, variant patterns and their coverage, enum ranges, loop values, and the habits other languages bring
+TEST_CASE("Sema: sums and Maybe", "[sema]") {
+    const std::string sums = "type Dir <- N | E | S | W; type Pole <- N | S; type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot; ";
+    // Maybe takes one or two types, and Some one
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Maybe[i64, bool, i8]) { n -| }") == std::vector<std::string>{"S123"});
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Some[i64, bool]) { n -| }") == std::vector<std::string>{"S123"});
+    // the expected type picks a variant two sums share, and nothing expected needs the sum's name
+    CHECK(semaErrors(sums + "let d :: Dir <- N; let p :: Pole <- N; let q <- Dir.N;") == 0);
+    CHECK(semaCodes(sums + "let d <- N;") == std::vector<std::string>{"S124"});
+    CHECK(semaCodes(sums + "let d <- Dir.Q;") == std::vector<std::string>{"S113"});
+    // None needs a Maybe expected, and a Some alone is a Some of what it holds
+    CHECK(semaCodes("let m <- None;") == std::vector<std::string>{"S125"});
+    CHECK(semaErrors("let m <- Some <- [5]; let n :: i64 <- m + 1;") == 0);
+    // a variant that holds something is made from it, and one that holds nothing alone
+    CHECK(semaCodes(sums + "let s :: Shape <- Circle;") == std::vector<std::string>{"S126"});
+    CHECK(semaCodes(sums + "let s :: Shape <- Dot <- [1];") == std::vector<std::string>{"S127"});
+    // a value flows into a Maybe as a Some, but a Maybe never flows out into its value
+    CHECK(semaErrors("let m :: Maybe[i64] <- 5; let b <- m = 5; let c <- m = None;") == 0);
+    CHECK(semaCodes("let m :: Maybe[i64] <- 5; let n :: i64 <- m;") == std::vector<std::string>{"S025"});
+    // a match on a sum covers every variant, which the arm it asks for names
+    CHECK(semaErrors(sums + "let (s :: Shape) -> f -> (r :: f64) { match (s) { Circle[r] -> { r -| } Rect[w -> a, ...] -> { a -| } Dot -> { 0.0 -| } } -| }") == 0);
+    CHECK(firstMessage(sums + "let (s :: Shape) -> f -> (r :: f64) { match (s) { Circle[r] -> { r -| } Dot -> { 0.0 -| } } -| }") == "cherimoya requires a match on 'Shape' to cover every value, please add an arm for 'Rect[w -> _, h -> _]'");
+    CHECK(firstMessage("let (m :: Maybe[Maybe[i64]]) -> f -> (r :: i64) { match (m) { Some[Some[n]] -> { n -| } None -> { 0 -| } } -| }") == "cherimoya requires a match on 'Maybe[Maybe[i64]]' to cover every value, please add an arm for 'Some[None]'");
+    CHECK(firstMessage(sums + "let (d :: Dir) -> f -> (r :: i64) { match (d) { [N, ..., E] -> { 1 -| } } -| }") == "cherimoya requires a match on 'Dir' to cover every value, please add an arm for '[S, ...]'");
+    // a bare None on a Maybe[T, E] holds an E, so it's matched as None[_]
+    CHECK(semaCodes(sums + "let (m :: Maybe[i64, Dir]) -> f -> (r :: i64) { match (m) { Some[n] -> { n -| } None -> { 0 -| } } -| }") == std::vector<std::string>{"S126"});
+    CHECK(semaErrors(sums + "let (m :: Maybe[i64, Dir]) -> f -> (r :: i64) { match (m) { Some[n] -> { n -| } None[N] -> { 1 -| } None[_] -> { 0 -| } } -| }") == 0);
+    // a variant pattern of the wrong sum is reported, and covers nothing, so the arms after it aren't unreachable
+    CHECK(semaCodes(sums + "let (s :: Shape) -> f -> (r :: f64) { match (s) { N -> { 0.0 -| } Dir.E -> { 0.0 -| } Square[q] -> { 0.0 -| } _ -> { 1.0 -| } } -| }") == std::vector<std::string>{"S032", "S032", "S032"});
+    CHECK(semaCodes(sums + "let (s :: Shape) -> f -> (r :: f64) { match (s) { Dot[_] -> { 0.0 -| } _ -> { 1.0 -| } } -| }") == std::vector<std::string>{"S127"});
+    // an enum ranges by its variants' order, and a shared variant is settled by the other end
+    CHECK(semaErrors(sums + "let c :: mut <- 0; repeat (d) <- [N, ..., W] { c +<- 1; }") == 0);
+    CHECK(semaCodes(sums + "let r <- [N, ..., S];") == std::vector<std::string>{"S124"});
+    // a loop with a header gives a Maybe of what it yields
+    CHECK(semaErrors("let v :: Maybe[i64] <- repeat (i) <- [0, ..., 3] { i -| };") == 0);
+    // a Maybe[T, E] is matched, never discarded, while a Maybe[T] can be
+    const std::string half = "let (n :: i64) -> half -> (r :: Maybe[i64, bool]) { n -| } let (n :: i64) -> plain -> (r :: Maybe[i64]) { n -| } ";
+    CHECK(semaCodes(half + "_ <- half(1);") == std::vector<std::string>{"S128"});
+    CHECK(semaCodes(half + "let _ <- half(1);") == std::vector<std::string>{"S128"});
+    CHECK(semaCodes(half + "half(1);") == std::vector<std::string>{"S128"});
+    CHECK(semaErrors(half + "_ <- plain(1);") == 0);
+    // other languages' optional and result types, null, and variants called like functions
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Option[i64]) { n -| }") == std::vector<std::string>{"S129"});
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Result[i64, bool]) { n -| }") == std::vector<std::string>{"S129"});
+    CHECK(semaCodes("let m :: Maybe[i64] <- null;") == std::vector<std::string>{"S129"});
+    CHECK(semaCodes("let m :: Maybe[i64] <- Some(5);") == std::vector<std::string>{"S129"});
+    CHECK(firstMessage("let m :: Maybe[i64, bool] <- Err(true);") == "cherimoya uses 'None <- [true]' for making a variant instead of 'Err(true)' as follows: None <- [true]");
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: option[i64]) { n -| }") == std::vector<std::string>{"S129"});
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Nullable[i64]) { n -| }") == std::vector<std::string>{"S129"});
+    // a bare Option is one error, naming the types it takes
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Option) { n -| }") == std::vector<std::string>{"S129"});
+    CHECK(firstMessage("let (n :: i64) -> f -> (r :: Result) { n -| }") == "cherimoya uses 'Maybe[T, E]' for a value or why there's none instead of 'Result' as follows: Maybe[T, E]");
+    // angle brackets are fixed on their own, so the habit's message shows the brackets they'll be, nested ones too
+    CHECK(semaCodes("let (n :: i64) -> f -> (r :: Result<i64, Option<bool>>) { n -| }") == std::vector<std::string>{"P066", "P066", "S129", "S129"});
+    CHECK(firstMessage("let (n :: i64) -> f -> (r :: Option<i64>) { n -| }") == "cherimoya uses '[...]' for a type's arguments instead of '<...>' as follows: Option[i64]");
+    // a literal or a range on a Maybe matches what its Some holds, through every Maybe around it, and covers only that
+    CHECK(semaErrors("let (m :: Maybe[i64]) -> f -> (r :: i64) { match (m) { 0 -> { 0 -| } [1, ..., 9] -> { 1 -| } Some[n] -> { n -| } None -> { 0 -| } } -| }") == 0);
+    CHECK(semaErrors("let (m :: Maybe[Maybe[i8]]) -> f -> (r :: i64) { match (m) { 5 -> { 5 -| } Some[None] -> { 1 -| } Some[_] -> { 2 -| } None -> { 0 -| } } -| }") == 0);
+    CHECK(firstMessage("let (m :: Maybe[i64]) -> f -> (r :: i64) { match (m) { 0 -> { 0 -| } None -> { 1 -| } } -| }") == "cherimoya requires a match on 'Maybe[i64]' to cover every value, please add an arm for 'Some[_]'");
+    CHECK(semaCodes("let (m :: Maybe[i64]) -> f -> (r :: i64) { match (m) { 'a' -> { 0 -| } _ -> { 1 -| } } -| }").front() == "S032");
+    // a payload that owns memory moves out of a match, which takes the subject on that arm's path, and a let binds what it yields
+    const std::string bags = "type Bag <- Full[arr[i64]] | Empty; let () -> make -> (b :: Bag) { Empty -| } ";
+    CHECK(semaErrors(bags + "let () -> f -> (r :: i64) { let xs <- match (make()) { Full[ys] -> { ys -| } Empty -> { 0 -| f } }; xs[0] -| }") == 0);
+    CHECK(semaErrors(bags + "let () -> f -> (r :: arr[i64]) { let b <- make(); match (b) { Full[ys] -> { ys -| } Empty -> { arr[i64]([0]) -| } } -| }") == 0);
+    // the subject is moved in the arm that takes it, and only there
+    CHECK(semaCodes(bags + "let () -> f -> (r :: arr[i64]) { let b <- make(); match (b) { Full[ys] -> { _ <- b; ys -| } Empty -> { arr[i64]([0]) -| } } -| }") == std::vector<std::string>{"S083"});
+    CHECK(semaErrors(bags + "let () -> f -> (r :: arr[i64]) { let b <- make(); match (b) { Full[ys] -> { ys -| } Empty -> { _ <- b; arr[i64]([0]) -| } } -| }") == 0);
+    // the subject has to be something a let could move
+    CHECK(firstMessage(bags + "let (b :: Bag) -> f -> (r :: arr[i64]) { match (b) { Full[ys] -> { ys -| } Empty -> { arr[i64]([0]) -| } } -| }") == "cherimoya requires 'b' to be owned to move 'ys' out of it, please declare it 'unscoped' to take it over");
+    CHECK(firstMessage(bags + "let () -> f -> (r :: arr[i64]) { let bs <- [make(), make()]; match (bs[0]) { Full[ys] -> { ys -| } Empty -> { arr[i64]([0]) -| } } -| }") == "cherimoya doesn't support moving 'ys' out of an element yet, which take will do");
+    CHECK(semaCodes(bags + "let () -> f -> (r :: arr[i64]) { let b :: mut <- make(); match (b) { Full[ys :: peek] -> { ys -| } Empty -> { arr[i64]([0]) -| } } -| }").front() == "N041");
+    // a let's pattern that can fail points at the match that takes the value apart
+    CHECK(firstMessage(sums + "let (s :: Shape) -> f -> (out :: f64) { let Circle[r] <- s; 0.0 -| }") == "cherimoya requires a binding's pattern to match every value, please match the value instead, like 'let r <- match (s) { Circle[t] -> { t -| } _ -> { 0.0 -| f } };', since a binding's pattern is names, '_', and packs of them");
 }

@@ -47,12 +47,79 @@ class DebugInfo {
         return {static_cast<unsigned>(line + 1), static_cast<unsigned>(offset - lineStarts[line] + 1)};
     }
 
+    // what a debug type is underneath its typedefs and qualifiers, which carry no size of their own
+    llvm::DIType* underlying(llvm::DIType* type) {
+        while (auto* derived = llvm::dyn_cast_or_null<llvm::DIDerivedType>(type)) {
+            auto tag = derived->getTag();
+            if (tag != llvm::dwarf::DW_TAG_typedef && tag != llvm::dwarf::DW_TAG_const_type) break;
+            type = derived->getBaseType();
+        }
+        return type;
+    }
+
+    // how many bits a debug type takes, looking through typedefs, which a defined type is
+    uint64_t bitsOf(llvm::DIType* type) {
+        return underlying(type)->getSizeInBits();
+    }
+
     // how a debug type is aligned in bits: what it says, or for an array, its elements', and otherwise its size, the way x86-64 aligns a scalar
     uint64_t alignOf(llvm::DIType* type) {
+        type = underlying(type);
         if (type->getAlignInBits()) return type->getAlignInBits();
         auto* composite = llvm::dyn_cast<llvm::DICompositeType>(type);
         if (composite && composite->getTag() == llvm::dwarf::DW_TAG_array_type) return alignOf(composite->getBaseType());
         return std::max<uint64_t>(8, type->getSizeInBits());
+    }
+
+    // a structure of values, each at the next offset its alignment allows, named by its names, or by its positions when it has none
+    llvm::DICompositeType* structOf(const std::string& name, const std::vector<SemaType*>& elements, const std::vector<std::string>& names) {
+        std::vector<llvm::Metadata*> members;
+        uint64_t offset = 0;
+        uint64_t widest = 8;
+        for (size_t i = 0; i < elements.size(); i++) {
+            llvm::DIType* element = typeOf(elements[i]);
+            uint64_t align = alignOf(element);
+            widest = std::max(widest, align);
+            offset = (offset + align - 1) / align * align;
+            std::string member = names.empty() ? std::to_string(i) : names[i];
+            members.push_back(builder.createMemberType(file, member, file, 0, bitsOf(element), static_cast<uint32_t>(align), offset, llvm::DINode::FlagZero, element));
+            offset += bitsOf(element);
+        }
+        uint64_t size = (offset + widest - 1) / widest * widest;
+        return builder.createStructType(file, name, file, 0, size, static_cast<uint32_t>(widest), llvm::DINode::FlagZero, nullptr, builder.getOrCreateArray(members));
+    }
+
+    // a sum's debug type, laid out the way codegen lays it out: an enum is an enumeration of its variants' names, a Maybe[ptr[T]] the pointer, and any other sum a structure of its tag, an enumeration, and a union of each variant's payload, named by the variant, which the embedded printers show as the variant it holds
+    llvm::DIType* sumOf(const SumSemaType& sum, const std::string& name) {
+        if (sum.isMaybe() && sum.variants[1].elements.empty() && asPointer(sum.some)) {
+            return builder.createTypedef(builder.createPointerType(typeOf(asPointer(sum.some)->element), 64), name, file, 0, nullptr);
+        }
+        uint64_t tagBits = sum.variants.size() <= 256 ? 8 : sum.variants.size() <= 65536 ? 16 : 32;
+        std::vector<llvm::Metadata*> enumerators;
+        for (size_t i = 0; i < sum.variants.size(); i++) enumerators.push_back(builder.createEnumerator(sum.variants[i].name, static_cast<uint64_t>(i), true));
+        llvm::DIType* number = builder.createBasicType("i" + std::to_string(tagBits) + "u", tagBits, llvm::dwarf::DW_ATE_unsigned);
+        bool isEnum = std::all_of(sum.variants.begin(), sum.variants.end(), [](const SumVariant& v) { return v.elements.empty(); });
+        auto* tag = builder.createEnumerationType(file, isEnum ? name : "tag", file, 0, tagBits, static_cast<uint32_t>(tagBits), builder.getOrCreateArray(enumerators), number);
+        if (isEnum) return tag;
+        // the payload is as big as the biggest variant's, aligned for the most aligned one, right after the tag
+        std::vector<llvm::DICompositeType*> payloads;
+        uint64_t size = 0;
+        uint64_t align = 8;
+        for (auto& variant : sum.variants) {
+            payloads.push_back(structOf(variant.name, variant.elements, variant.names));
+            size = std::max<uint64_t>(size, payloads.back()->getSizeInBits());
+            align = std::max<uint64_t>(align, variant.elements.empty() ? 8 : payloads.back()->getAlignInBits());
+        }
+        size = (size + align - 1) / align * align;
+        std::vector<llvm::Metadata*> cases;
+        for (size_t i = 0; i < payloads.size(); i++) cases.push_back(builder.createMemberType(file, sum.variants[i].name, file, 0, payloads[i]->getSizeInBits(), static_cast<uint32_t>(align), 0, llvm::DINode::FlagZero, payloads[i]));
+        auto* payload = builder.createUnionType(file, "payload", file, 0, size, static_cast<uint32_t>(align), llvm::DINode::FlagZero, builder.getOrCreateArray(cases));
+        uint64_t offset = (tagBits + align - 1) / align * align;
+        auto members = builder.getOrCreateArray({
+            builder.createMemberType(file, "tag", file, 0, tagBits, static_cast<uint32_t>(tagBits), 0, llvm::DINode::FlagZero, tag),
+            builder.createMemberType(file, "payload", file, 0, size, static_cast<uint32_t>(align), offset, llvm::DINode::FlagZero, payload),
+        });
+        return builder.createStructType(file, name, file, 0, offset + size, static_cast<uint32_t>(align), llvm::DINode::FlagZero, nullptr, members);
     }
 
     // a value's debug type: integers by their sign, fixed arrays as their elements, a tuple as its elements, a range as its fields, handles as pointers, an array on the heap as its address and length, bool and characters as themselves, a fool as fixed-point with a scale of 1/255, so gdb prints 179 as 0.702, the floats a debugger decodes as floats, and FP8, bfloat16, and f128, which gdb would decode wrong, as their raw bits, which the embedded printers decode, where void and never have none
@@ -82,23 +149,12 @@ class DebugInfo {
             // a fixed array is its elements one after another, counted from 0
             llvm::DIType* element = typeOf(array->element);
             auto subscripts = builder.getOrCreateArray({builder.getOrCreateSubrange(0, static_cast<int64_t>(array->size))});
-            made = builder.createArrayType(array->size * element->getSizeInBits(), 0, element, subscripts);
+            made = builder.createArrayType(array->size * bitsOf(element), 0, element, subscripts);
         } else if (auto tuple = asTuple(type)) {
-            // a tuple is a structure of its elements, each at the next offset its alignment allows, which the embedded printers show the way it's written
-            std::vector<llvm::Metadata*> members;
-            uint64_t offset = 0;
-            uint64_t widest = 8;
-            for (size_t i = 0; i < tuple->elements.size(); i++) {
-                llvm::DIType* element = typeOf(tuple->elements[i]);
-                uint64_t align = alignOf(element);
-                widest = std::max(widest, align);
-                offset = (offset + align - 1) / align * align;
-                std::string member = tuple->isRecord() ? tuple->names[i] : std::to_string(i);
-                members.push_back(builder.createMemberType(file, member, file, 0, element->getSizeInBits(), static_cast<uint32_t>(align), offset, llvm::DINode::FlagZero, element));
-                offset += element->getSizeInBits();
-            }
-            uint64_t size = (offset + widest - 1) / widest * widest;
-            made = builder.createStructType(file, name, file, 0, size, static_cast<uint32_t>(widest), llvm::DINode::FlagZero, nullptr, builder.getOrCreateArray(members));
+            // a tuple is a structure of its elements, which the embedded printers show the way it's written
+            made = structOf(name, tuple->elements, tuple->names);
+        } else if (auto sum = asSum(type)) {
+            made = sumOf(*sum, name);
         } else if (auto view = asView(type)) {
             // a view in a signature is the address of what it views
             made = builder.createReferenceType(llvm::dwarf::DW_TAG_reference_type, typeOf(view->viewed), 64);
@@ -133,14 +189,14 @@ class DebugInfo {
         } else if (auto range = asRange(type)) {
             // a range is its first element, its stride, its end, its last index, and its flags, each as wide as its elements but the flags, which the embedded printers show the way the range is written
             llvm::DIType* element = typeOf(range->element);
-            uint64_t bits = element->getSizeInBits();
+            uint64_t bits = bitsOf(element);
             llvm::DIType* count = builder.createBasicType("i" + std::to_string(bits) + "u", bits, llvm::dwarf::DW_ATE_unsigned);
             llvm::DIType* stride = asFloat(range->element) ? element : count;
             llvm::DIType* flags = builder.createBasicType("i8u", 8, llvm::dwarf::DW_ATE_unsigned);
             std::pair<const char*, llvm::DIType*> fields[] = {{"first", element}, {"stride", stride}, {"end", element}, {"last", count}, {"flags", flags}};
             std::vector<llvm::Metadata*> members;
             for (size_t i = 0; i < 5; i++) {
-                members.push_back(builder.createMemberType(file, fields[i].first, file, 0, fields[i].second->getSizeInBits(), bits, i * bits, llvm::DINode::FlagZero, fields[i].second));
+                members.push_back(builder.createMemberType(file, fields[i].first, file, 0, bitsOf(fields[i].second), bits, i * bits, llvm::DINode::FlagZero, fields[i].second));
             }
             // every field but the flags is as wide as an element, which sets the alignment, so the size rounds up to a multiple of it
             uint64_t size = (4 * bits + 8 + bits - 1) / bits * bits;

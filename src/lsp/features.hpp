@@ -13,8 +13,8 @@ using llvm::json::Object;
 using llvm::json::Value;
 
 // the kinds of token the server colors, in the order the legend tells the editor, which is what a token's type number indexes
-enum class TokenType : uint32_t { Keyword, Type, Number, String, Comment, Operator, Function, Parameter, Variable };
-inline const std::vector<std::string> tokenTypes = {"keyword", "type", "number", "string", "comment", "operator", "function", "parameter", "variable"};
+enum class TokenType : uint32_t { Keyword, Type, Number, String, Comment, Operator, Function, Parameter, Variable, EnumMember };
+inline const std::vector<std::string> tokenTypes = {"keyword", "type", "number", "string", "comment", "operator", "function", "parameter", "variable", "enumMember"};
 
 // the modifiers a token can have, as bits: where a name is declared, a name that can't be assigned to, which is every binding and parameter that isn't mut, and a ## comment, which documents what's below it
 enum TokenModifier : uint32_t { Declaration = 1, Readonly = 2, Documentation = 4 };
@@ -63,7 +63,7 @@ inline size_t ownerAt(const Document& document, size_t offset) {
 // checks whether a symbol can be named at an offset: inside its scope, after its declaration unless it's a function or a type, which are hoisted, and, for a local, only inside its own function, since a nested function can't reach the one around it
 inline bool isVisible(const Document& document, const Symbol& symbol, size_t offset) {
     if (offset < symbol.scope.start || offset > symbol.scope.end) return false;
-    bool isHoisted = symbol.kind == SymbolKind::Function || symbol.kind == SymbolKind::Type;
+    bool isHoisted = symbol.kind == SymbolKind::Function || symbol.kind == SymbolKind::Type || symbol.kind == SymbolKind::Variant;
     if (!isHoisted && offset < symbol.span.end) return false;
     if (isHoisted || symbol.owner == 0) return true;
     return ownerAt(document, offset) == symbol.owner;
@@ -103,6 +103,17 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     std::string mode = symbol.kind == SymbolKind::Param && symbol.isOwned ? "unscoped " : "";
     if (symbol.kind == SymbolKind::Param) return std::string(symbol.name) + " :: " + mode + mut + symbol.type->toString() + defaultOf(document, symbol);
     if (symbol.kind == SymbolKind::Binding) return "let " + std::string(symbol.name) + " :: " + (symbol.isView ? "peek " : "") + mut + symbol.type->toString();
+    // a variant shows its sum's name and what it holds, Shape.Rect[w :: f64, h :: f64]
+    if (symbol.kind == SymbolKind::Variant) {
+        std::string text = symbol.type->toString() + "." + name;
+        SumSemaType* sum = asSum(symbol.type);
+        auto at = sum ? sum->variant(name) : std::nullopt;
+        if (!at || sum->variants[*at].elements.empty()) return text;
+        auto& variant = sum->variants[*at];
+        text += "[";
+        for (size_t i = 0; i < variant.elements.size(); i++) text += (i ? ", " : "") + (variant.names.empty() ? "" : variant.names[i] + " :: ") + variant.elements[i]->toString();
+        return text + "]";
+    }
     // a type shows its definition as it's written, without the ;
     if (symbol.kind == SymbolKind::Type) {
         const TypeDecl* decl = asNamed(symbol.type)->decl;
@@ -295,6 +306,7 @@ inline Array semanticTokens(const Document& document) {
             else if (symbol.kind == SymbolKind::Param) pieces.push_back({span, TokenType::Parameter, mod});
             else if (symbol.kind == SymbolKind::Function) pieces.push_back({span, TokenType::Function, mod});
             else if (symbol.kind == SymbolKind::Type) pieces.push_back({span, TokenType::Type, mod});
+            else if (symbol.kind == SymbolKind::Variant) pieces.push_back({span, TokenType::EnumMember, 0});
         }
     }
     std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.span.start < b.span.start; });
@@ -382,6 +394,10 @@ inline std::string keywordHelp(std::string_view keyword) {
 // what a built-in word means, a type spelling or a keyword, or "" for anything else
 inline std::string builtinHelp(std::string_view word) {
     // range is a name sema resolves rather than a keyword, so a binding called range still hovers as itself
+    // Maybe and its variants are names sema knows, until a prelude defines them, so a binding called None still hovers as itself
+    if (word == "Maybe") return "A value that may be missing, `Maybe[T]`, which is `Some[T] | None`, or a value or why there's none, `Maybe[T, E]`, which is `Some[T] | None[E]`. A `T` flows into a `Maybe[T]` where one is expected, `let m :: Maybe[i64] <- 5;`, and a match takes it apart, `match (m) { Some[n] -> { ... } None -> { ... } }`, where a literal like `0 ->` matches `Some[0]`. A `Maybe[T, E]` has to be matched, never discarded, so its error can't be ignored.";
+    if (word == "Some") return "The variant of a `Maybe` that holds a value, `Some[T]`, made from a `T` where a `Maybe` is expected or with `Some <- [x]`, and matched with `Some[n]`. It's its own type, a `T` known to be there, which flows back into `T` and tells `Some[None]` from `None` in a `Maybe[Maybe[T]]`.";
+    if (word == "None") return "The variant of a `Maybe` with no value. In a `Maybe[T]` it's written alone, `None`, and in a `Maybe[T, E]` it holds why there's no value, made with `None <- [e]` and matched with `None[e]`, or `None[_]` to ignore the reason on purpose.";
     if (word == "range") return "A range of integers, characters, floats, or fools, `range[T]`, written `[0, ..., <n]` or `[0, 2, ..., 10]`, and worked out from its first element, its stride, and its end instead of stored. `r.len()` counts it, `r[i]` and `r.has(x)` read it, `repeat (i) <- r { ... }` loops over it, and `xs[a, ..., <b]` slices an array by it. A range of floats with no stride, `[0.0, ..., 1.0]`, is an interval, which can only say what it holds.";
     auto kind = lookupKeyword(word);
     if (!kind) return "";
@@ -553,8 +569,8 @@ inline Array completion(const Document& document, size_t offset) {
         // what the name gives, where a function gives what calling it does, so it fits when its return type is the expected one
         SemaType* gives = symbol->kind == SymbolKind::Function ? static_cast<FunctionSemaType*>(symbol->type)->returns : symbol->type;
         bool fits = expected && gives == expected->type;
-        // kind 3 is a function, 22 a struct, which is the nearest a defined type has, and 6 a variable
-        int kind = symbol->kind == SymbolKind::Function ? 3 : symbol->kind == SymbolKind::Type ? 22 : 6;
+        // kind 3 is a function, 22 a struct, which is the nearest a defined type has, 20 an enum member, which a variant is, and 6 a variable
+        int kind = symbol->kind == SymbolKind::Function ? 3 : symbol->kind == SymbolKind::Type ? 22 : symbol->kind == SymbolKind::Variant ? 20 : 6;
         Object item{{"label", std::string(name)}, {"kind", kind}, {"detail", render(document, *symbol)}, {"sortText", (fits ? "0" : "1") + std::string(name)}};
         Value doc = docValue(document, *symbol);
         if (doc.kind() != Value::Null) item["documentation"] = std::move(doc);

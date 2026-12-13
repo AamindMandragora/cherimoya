@@ -45,6 +45,9 @@ struct Facts {
     std::unordered_map<const Symbol*, std::vector<Path>> views;
     std::unordered_set<const MatchExpr*> covered;
     std::unordered_set<const Symbol*> mustMove;
+    // the arms a name is moved out of, which take their match's subject, so its names own their parts there, and the matches whose subject is a value made for them that such an arm takes
+    std::unordered_set<const MatchArm*> takingArms;
+    std::unordered_set<const MatchExpr*> takenTemporaries;
 };
 
 // a function's control-flow graph, basic blocks of the steps it takes joined by every way control goes on, and the ownership dataflow over it: moves flow forward, and where ways join that disagree, the ones still holding a value free it on their edge, views are live backward from every use, and nothing a live view points into can be freed or moved, where what's worked out goes into the frees and replacements codegen reads
@@ -280,6 +283,9 @@ class Ownership {
             case PatternKind::Pack:
                 for (auto& elem : static_cast<PackPattern&>(pattern).elems) tested(*elem.pattern);
                 return;
+            case PatternKind::Variant:
+                if (auto& payload = static_cast<VariantPattern&>(pattern).payload) tested(*payload);
+                return;
             default:
                 return;
         }
@@ -289,6 +295,10 @@ class Ownership {
     void bind(Pattern& pattern) {
         if (pattern.kind == PatternKind::Pack) {
             for (auto& elem : static_cast<PackPattern&>(pattern).elems) bind(*elem.pattern);
+            return;
+        }
+        if (pattern.kind == PatternKind::Variant) {
+            if (auto& payload = static_cast<VariantPattern&>(pattern).payload) bind(*payload);
             return;
         }
         if (pattern.kind != PatternKind::Binder) return;
@@ -379,8 +389,9 @@ class Ownership {
     }
 
     // the statements of a scope, which leave it at their end, freeing what's left in it, and go on to after, unless control never gets there
-    void body(std::vector<std::unique_ptr<Stmt>>& stmts, size_t after, Span end, bool isBack = false) {
+    void body(std::vector<std::unique_ptr<Stmt>>& stmts, size_t after, Span end, bool isBack = false, const std::function<void()>& start = nullptr) {
         scopes.emplace_back();
+        if (start) start();
         for (auto& s : stmts) stmt(*s);
         leave(scopes.size() - 1, &stmts, end);
         link(current, after, &stmts, end, isBack);
@@ -406,14 +417,21 @@ class Ownership {
             size_t armBlock = newBlock();
             size_t next = newBlock();
             tested(*arm.pattern);
-            bool isCatchAll = arm.pattern->kind == PatternKind::Wildcard || arm.pattern->kind == PatternKind::Binder;
+            // a bare variant, like None, is a name sema didn't bind, which only matches its variant
+            bool isCatchAll = arm.pattern->kind == PatternKind::Wildcard || (arm.pattern->kind == PatternKind::Binder && static_cast<BinderPattern&>(*arm.pattern).decl != nullptr);
             link(current, armBlock, nullptr, arm.span);
             if (!isCatchAll) link(current, next, nullptr, arm.span);
             current = armBlock;
-            // a name that views part of the subject starts viewing it as the arm starts
-            bind(*arm.pattern);
             exits.push_back({TargetKind::Arm, std::nullopt, after, scopes.size(), nullptr, 0});
-            body(arm.body->stmts, after, Span{arm.body->span.end - 1, arm.body->span.end});
+            // a name that views part of the subject starts viewing it as the arm starts, and an arm a name moves out of takes the subject there, whose names then own their parts in the arm's scope
+            body(arm.body->stmts, after, Span{arm.body->span.end - 1, arm.body->span.end}, false, [&] {
+                const Symbol* taken = m.subject && m.subject->kind == ExprKind::Identifier ? static_cast<IdentifierExpr&>(*m.subject).decl : nullptr;
+                if (taken && facts.takingArms.count(&arm)) {
+                    add(stepOf(Step::Move, taken, m.subject->span));
+                    add(harm({Path{taken, {}}}, true, m.subject->span));
+                }
+                bind(*arm.pattern);
+            });
             exits.pop_back();
             current = next;
         }
@@ -629,7 +647,7 @@ class Ownership {
                             if (!isHit) continue;
                             std::string root(viewed.root->name);
                             std::string name(view->name);
-                            std::string how = view->isView ? "views it" : "holds its address";
+                            std::string how = view->isView ? "views it" : !view->isOwned && view->kind == SymbolKind::Binding ? "borrows from it" : "holds its address";
                             engine.printError(codes::viewedMoved, "cherimoya requires '" + root + "' to stay where it is while '" + name + "' " + how + ", please use '" + name + "' for the last time before this", step.span, {{"'" + name + "' is used here, after it", use}});
                             break;
                         }

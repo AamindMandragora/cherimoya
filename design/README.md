@@ -92,12 +92,12 @@ The pipeline itself, from tokens to the first executable.
 - [5.1](commit_5.1.md) Ranges, For-Each Loops and Slices
 - [5.2](commit_5.2.md) Tuples, Destructuring and Several Outputs
 - [5.3](commit_5.3.md) Range, Pack and Set-Builder Patterns, and Intervals
-- Planned: comprehensions, folds and loops whose headers yield values; dictionaries
+- Planned: comprehensions and folds; dictionaries
 
 ### 6. Types
 
 - [6.1](commit_6.1.md) Type Definitions, Records, and Construction
-- 6.2 Sums (`Maybe[T]`, `Maybe[T, E]`), enums, variant patterns and their exhaustiveness, `T` and `Some[T]` converting to each other and to `Maybe[T]` where one is expected, and loops that yield a `Maybe`
+- [6.2](commit_6.2.md) Sums, Enums, Maybe, and Variant Patterns
 - 6.3 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels, and `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 

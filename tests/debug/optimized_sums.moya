@@ -1,0 +1,26 @@
+# flags: -g -O2
+# gdb: break optimized_sums.moya:25
+# gdb: run
+# gdb: print c
+# gdb: print m
+# gdb: print q
+# gdb: print o
+# gdb: print t
+# expect: $1 = Rect[w = 2, h = 3]
+# expect: $2 = Some[5]
+# expect: $3 = Two[7, true]
+# expect: $4 = Some[One[4]]
+# expect: $5 = {7, true}
+# checks that gdb shows sums, and the bools in them and in tuples, once the optimizer has split them into their parts
+
+type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot;
+type Pair <- Two[i64, bool] | One[i8];
+
+let () -> start -> (code :: i64) {
+    let c :: Shape <- Rect <- [w <- 2.0, h <- 3.0];
+    let m :: Maybe[i64] <- 5;
+    let q :: Pair <- Two <- [7, true];
+    let o :: Maybe[Pair] <- One <- [4];
+    let t <- [7, true];
+    0 -|
+}

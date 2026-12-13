@@ -37,6 +37,9 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Passes/PassBuilder.h>
+#include <llvm/Analysis/ValueTracking.h>
+#include <llvm/IR/DebugProgramInstruction.h>
+#include <llvm/Transforms/Scalar/SROA.h>
 
 // the few things that differ between platforms, so the rest of the driver reads the same everywhere
 namespace platform {
@@ -350,6 +353,69 @@ static std::unique_ptr<llvm::raw_fd_ostream> openOutput(const std::string& path,
     return nullptr;
 }
 
+// copies an aggregate loaded from a stack slot and stored right away with a memcpy, so SROA splits where it goes into the parts written to the slot,
+// rather than into the slot's whole words, where a sum's padding beside a part, like a bool's, makes gdb show the part optimized out
+static void copyAggregatesInMemory(llvm::Function& function) {
+    const llvm::DataLayout& layout = function.getDataLayout();
+    std::vector<std::pair<llvm::LoadInst*, llvm::StoreInst*>> copies;
+    for (auto& block : function) {
+        for (auto& instruction : block) {
+            auto* load = llvm::dyn_cast<llvm::LoadInst>(&instruction);
+            if (!load || !load->isSimple() || !load->getType()->isAggregateType() || !load->hasOneUse()) continue;
+            auto* store = llvm::dyn_cast<llvm::StoreInst>(load->getNextNode());
+            if (!store || !store->isSimple() || store->getValueOperand() != load) continue;
+            // a memcpy is only for a slot copied somewhere else, since one whose bytes overlap what it copies from is undefined
+            const llvm::Value* from = llvm::getUnderlyingObject(load->getPointerOperand());
+            if (!llvm::isa<llvm::AllocaInst>(from) || llvm::getUnderlyingObject(store->getPointerOperand()) == from) continue;
+            copies.push_back({load, store});
+        }
+    }
+    for (auto [load, store] : copies) {
+        llvm::IRBuilder<> builder(store);
+        builder.CreateMemCpy(store->getPointerOperand(), store->getAlign(), load->getPointerOperand(), load->getAlign(), layout.getTypeStoreSize(load->getType()));
+        store->eraseFromParent();
+        load->eraseFromParent();
+    }
+}
+
+// gives a bool part of a split variable its whole byte, since SROA describes it as one bit of the byte it's stored in, which gdb shows as optimized out
+static void widenBoolPart(llvm::DbgVariableRecord& record) {
+    llvm::DIExpression* expression = record.getExpression();
+    auto fragment = expression->getFragmentInfo();
+    if (!fragment || fragment->SizeInBits != 1 || fragment->OffsetInBits % 8 != 0 || record.getNumVariableLocationOps() != 1) return;
+    llvm::Value* value = record.getVariableLocationOp(0);
+    if (!value || !value->getType()->isIntegerTy(1)) return;
+    // the expression without its fragment, extended to a byte when the bit isn't known while compiling, then given the byte as its fragment
+    llvm::LLVMContext& context = record.getContext();
+    llvm::DIExpression* whole = llvm::DIExpression::get(context, expression->getElements().drop_back(3));
+    if (auto* bit = llvm::dyn_cast<llvm::ConstantInt>(value)) {
+        record.replaceVariableLocationOp(value, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context), bit->getZExtValue()));
+    } else if (!llvm::isa<llvm::PoisonValue>(value) && !llvm::isa<llvm::UndefValue>(value)) {
+        whole = llvm::DIExpression::appendExt(whole, 1, 8, false);
+    } else {
+        return;
+    }
+    if (auto widened = llvm::DIExpression::createFragmentExpression(whole, fragment->OffsetInBits, 8)) record.setExpression(*widened);
+}
+
+// points each debug value read out of an aggregate at what was put in it, after SROA splits a variable into its parts,
+// since the read is dead once nothing else uses it and LLVM can't carry a debug value past one it deletes, so gdb would show the part optimized out
+static void keepDebugParts(llvm::Function& function) {
+    for (auto& block : function) {
+        for (auto& instruction : block) {
+            for (llvm::DbgVariableRecord& record : llvm::filterDbgVars(instruction.getDbgRecordRange())) {
+                std::vector<llvm::Value*> reads(record.location_ops().begin(), record.location_ops().end());
+                for (llvm::Value* read : reads) {
+                    auto* extract = llvm::dyn_cast_or_null<llvm::ExtractValueInst>(read);
+                    if (!extract) continue;
+                    if (llvm::Value* part = llvm::FindInsertedValue(extract->getAggregateOperand(), extract->getIndices())) record.replaceVariableLocationOp(read, part);
+                }
+                widenBoolPart(record);
+            }
+        }
+    }
+}
+
 // runs LLVM's standard pipeline at the chosen level, which promotes every stack slot to registers and phis early on, where -O0 runs nothing
 static void optimize(llvm::Module& module, llvm::TargetMachine* machine, char level) {
     if (level == '0') return;
@@ -369,6 +435,15 @@ static void optimize(llvm::Module& module, llvm::TargetMachine* machine, char le
     builder.registerFunctionAnalyses(functions);
     builder.registerLoopAnalyses(loops);
     builder.crossRegisterProxies(loops, functions, calls, modules);
+    // SROA splits variables first, so their debug values can be pointed at their parts before the pipeline deletes what reads them
+    llvm::FunctionPassManager split;
+    split.addPass(llvm::SROAPass(llvm::SROAOptions::ModifyCFG));
+    for (auto& function : module) {
+        if (function.isDeclaration()) continue;
+        copyAggregatesInMemory(function);
+        split.run(function, functions);
+        keepDebugParts(function);
+    }
     llvm::ModulePassManager pipeline = builder.buildPerModuleDefaultPipeline(chosen);
     pipeline.run(module, modules);
 }
@@ -419,15 +494,7 @@ static std::optional<Built> buildModule(const Options& options, Checked& checked
     llvm::Triple triple(options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : options.triple);
     DebugOptions debugOptions{options.debug, options.input, options.level != '0', triple.isWindowsMSVCEnvironment(), triple.isOSBinFormatELF()};
     Built built;
-    // the module is named after the file, so prog.moya defines cheri.prog.start
-    built.codegen = std::make_unique<Codegen>(stem, checked.manager, *checked.sema, debugOptions);
-    built.module = built.codegen->generate(checked.program, tests);
-    // broken IR is a codegen bug, so it's printed along with what's wrong with it before anything else touches it
-    if (llvm::verifyModule(*built.module, &llvm::errs())) {
-        llvm::errs() << *built.module << '\n';
-        return std::nullopt;
-    }
-    // sets up the machine to build for, which the optimizer and every output after it depend on, with every target available for cross-compiling
+    // sets up the machine to build for, which how values are laid out, the optimizer, and every output after it depend on, with every target available for cross-compiling
     llvm::InitializeAllTargetInfos();
     llvm::InitializeAllTargets();
     llvm::InitializeAllTargetMCs();
@@ -446,8 +513,15 @@ static std::optional<Built> buildModule(const Options& options, Checked& checked
         : options.level == '3' ? llvm::CodeGenOptLevel::Aggressive
         : llvm::CodeGenOptLevel::Default;
     built.machine.reset(target->createTargetMachine(triple, cpu, options.features, targetOptions, options.isStatic ? llvm::Reloc::Static : llvm::Reloc::PIC_, std::nullopt, backendLevel));
-    built.module->setTargetTriple(triple);
-    built.module->setDataLayout(built.machine->createDataLayout());
+    // the module is named after the file, so prog.moya defines cheri.prog.start, and knows the machine before anything is emitted, since a sum's size is its largest payload's
+    built.codegen = std::make_unique<Codegen>(stem, checked.manager, *checked.sema, debugOptions);
+    built.codegen->target(triple, built.machine->createDataLayout());
+    built.module = built.codegen->generate(checked.program, tests);
+    // broken IR is a codegen bug, so it's printed along with what's wrong with it before anything else touches it
+    if (llvm::verifyModule(*built.module, &llvm::errs())) {
+        llvm::errs() << *built.module << '\n';
+        return std::nullopt;
+    }
     optimize(*built.module, built.machine.get(), options.level);
     return built;
 }

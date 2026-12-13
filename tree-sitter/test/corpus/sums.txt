@@ -1,0 +1,74 @@
+================================================================================
+a sum's variants with named payloads
+================================================================================
+
+type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot;
+
+---
+
+(sourceFile
+  (typeDeclaration
+    (identifier)
+    (sumType
+      (variant
+        (identifier)
+        (namedPayload
+          (identifier)
+          (namedType
+            (builtinType))))
+      (variant
+        (identifier)
+        (namedPayload
+          (identifier)
+          (namedType
+            (builtinType)))
+        (namedPayload
+          (identifier)
+          (namedType
+            (builtinType))))
+      (variant
+        (identifier)))))
+
+================================================================================
+variant patterns by name, with the sum's name, and with a typed binder
+================================================================================
+
+match (s) {
+    Rect[w -> a, ...] -> { }
+    Dir.N -> { }
+    Shape.Circle[r] -> { }
+    Full[xs :: peek mut] -> { }
+}
+
+---
+
+(sourceFile
+  (expressionStatement
+    (matchExpression
+      (identifier)
+      (matchArm
+        (variantPattern
+          (identifier)
+          (namedPattern
+            (identifier)
+            (identifier)))
+        (block))
+      (matchArm
+        (variantPattern
+          (identifier)
+          (identifier))
+        (block))
+      (matchArm
+        (variantPattern
+          (identifier)
+          (identifier)
+          (identifier))
+        (block))
+      (matchArm
+        (variantPattern
+          (identifier)
+          (typedPattern
+            (identifier)
+            (modeType
+              (qualifiedType))))
+        (block)))))

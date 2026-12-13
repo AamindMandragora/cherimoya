@@ -19,7 +19,7 @@ enum class TargetKind {
 struct Target {
     TargetKind kind;
     std::optional<std::string_view> label;
-    // the type every yield to a function has to have, or null when the type comes from the yields
+    // the type every yield to a function has to have, or, for any other scope, the type wanted where it goes, which its yields convert into when they can, or null when the type comes from the yields
     SemaType* expected;
     // the type of the first yield that reached this target, and where it was, or null if nothing has yet
     SemaType* yielded;
@@ -32,4 +32,6 @@ struct Target {
     std::string_view binder;
     // the loop itself, which a yield going on to its next pass records, or null for anything else
     const Expr* loop;
+    // the values yielded out of a loop with a header, which each leave it as a Some of the Maybe it gives
+    std::vector<const Expr*> values = {};
 };

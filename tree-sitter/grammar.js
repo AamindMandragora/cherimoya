@@ -321,6 +321,9 @@ module.exports = grammar({
     // a dotted path in a generic argument is a type until a ( after it makes it a call
     [$._calledPathMember, $._pathNamedType],
     [$.variant, $._genericArgument],
+    [$._goAtom, $.variantPattern],
+    [$._variantPayload],
+    [$._stopAtom, $.variantPattern],
   ],
 
   rules: {
@@ -463,11 +466,14 @@ module.exports = grammar({
     // two or more variants, A | B[T]
     sumType: ($) => seq($.variant, repeat1(seq('|', $.variant))),
 
-    // a variant is a single name with only types in its brackets
+    // a variant is a single name with only types in its brackets, or names with their types, Rect[w :: f64, h :: f64]
     variant: ($) => seq(
       field('name', choice($.identifier, $.builtinType)),
-      optional(seq('[', commaSeparated(field('payload', $._argumentType)), ']')),
+      optional(seq('[', commaSeparated(field('payload', choice($._argumentType, $.namedPayload))), ']')),
     ),
+
+    // a named value in a variant's payload, w :: f64
+    namedPayload: ($) => seq(field('name', $.identifier), '::', field('type', $._argumentType)),
 
     // a pack of signatures, recognized by the let that leads it
     protocol: ($) => seq('[', alias($._signature, $.functionDeclaration), repeat(seq(',', alias($._signature, $.functionDeclaration))), optional(','), ']'),
@@ -760,15 +766,19 @@ module.exports = grammar({
     // a number in parentheses
     _parenthesizedNumber: ($) => seq('(', $._negatable, ')'),
 
-    // a variant with a payload, Some[d], Rect[w, h]
-    variantPattern: ($) => seq(field('name', $._patternName), $._variantPayload),
+    // a variant with a payload, Some[d], Rect[w, h], or with its sum's name, Dir.N or Shape.Circle[r]
+    variantPattern: ($) => choice(
+      seq(field('name', $._patternName), $._variantPayload),
+      seq(field('sum', $.identifier), '.', field('name', $.identifier), optional($._variantPayload)),
+    ),
 
     // a variant after let, whose name can't be in parentheses
     _letVariantPattern: ($) => seq(field('name', choice($.identifier, $.intrinsic)), $._variantPayload),
 
     // a variant's brackets, which hold patterns, or a range or a set-builder, since cheri reads them as an index's
     _variantPayload: ($) => choice(
-      bracketedList(field('payload', $._pattern)),
+      bracketedList(field('payload', choice($._pattern, $.namedPattern, $.typedPattern))),
+      seq('[', field('payload', $.namedPattern), repeat(seq(',', field('payload', $.namedPattern))), ',', field('rest', '...'), ']'),
       field('payload', $.rangePattern),
       field('payload', $.setBuilderPattern),
     ),

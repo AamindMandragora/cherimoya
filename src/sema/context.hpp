@@ -17,6 +17,8 @@ class TypeContext {
     std::map<SemaType*, RangeSemaType*> rangeTypes;
     std::map<std::vector<SemaType*>, TupleSemaType*> tupleTypes;
     std::map<std::pair<std::vector<SemaType*>, std::vector<std::string>>, TupleSemaType*> recordTypes;
+    std::map<std::pair<SemaType*, SemaType*>, SumSemaType*> maybeTypes;
+    std::map<SemaType*, NamedSemaType*> someTypes;
 
     // takes ownership of a new type and returns a pointer to it that stays valid as long as the context does
     template <typename T, typename... Args>
@@ -110,6 +112,34 @@ public:
         auto record = make<TupleSemaType>(elements, names);
         recordTypes.emplace(key, record);
         return record;
+    }
+
+    // interns Maybe[T, E], Some[T] | None[E], where None holds nothing when E is void, which is what Maybe[T] is
+    SumSemaType* maybeType(SemaType* some, SemaType* none) {
+        auto it = maybeTypes.find({some, none});
+        if (it != maybeTypes.end()) return it->second;
+        std::vector<SemaType*> reason;
+        if (none != semaVoid) reason.push_back(none);
+        auto made = make<SumSemaType>(std::vector<SumVariant>{{"Some", {some}, {}}, {"None", reason, {}}});
+        made->some = some;
+        made->none = none;
+        maybeTypes.emplace(std::make_pair(some, none), made);
+        return made;
+    }
+
+    // interns Some[T], a T known to be there, laid out as the T it is
+    NamedSemaType* someType(SemaType* value) {
+        auto it = someTypes.find(value);
+        if (it != someTypes.end()) return it->second;
+        auto made = make<NamedSemaType>("Some[" + value->toString() + "]", NamedForm::Some, nullptr);
+        made->base = value;
+        someTypes.emplace(value, made);
+        return made;
+    }
+
+    // makes a sum a definition names, which is never interned, since every definition is its own type
+    SumSemaType* sumType(std::vector<SumVariant> variants) {
+        return make<SumSemaType>(std::move(variants));
     }
 
     // makes the type a definition names, which is never interned, since every definition is its own type

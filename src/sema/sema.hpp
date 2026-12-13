@@ -156,6 +156,18 @@ class Sema {
     std::unordered_set<const Expr*> namedConversions;
     // the refinements and invariants each expression has to hold where it flows into a type with a predicate, checked when codegen makes it, innermost first
     std::unordered_map<const Expr*, std::vector<NamedSemaType*>> refinementChecks;
+    // the Maybes each value is wrapped in as a Some where it flows into one, innermost first
+    std::unordered_map<const Expr*, std::vector<SumSemaType*>> maybeWraps;
+    // the variant each bare name, qualified name, or construction makes, by its sum and its position there
+    std::unordered_map<const Expr*, std::pair<SumSemaType*, size_t>> madeVariants;
+    // the variant a pattern matches, a bare name like None or a variant pattern like Circle[r], by its position in the subject's sum, and the type of the payload it takes apart
+    std::unordered_map<const Pattern*, size_t> patternVariants;
+    std::unordered_map<const Pattern*, SemaType*> payloadTypes;
+    // how many Maybes a literal or a range pattern looks through, which it matches the Some of, so 5 on a Maybe[i64] is Some[5]
+    std::unordered_map<const Pattern*, size_t> somePatterns;
+    // the match and arm each name an arm binds is bound in, and the names each arm binds, which an arm that's moved out of makes owners
+    std::unordered_map<const Symbol*, std::pair<const MatchExpr*, const MatchArm*>> armBinders;
+    std::unordered_map<const MatchArm*, std::vector<Symbol*>> armNames;
     // the type a name in a pattern says, which S040's fix makes mutable in place
     std::unordered_map<const Symbol*, const Type*> patternTypes;
     // the type each destructured name says it has, resolved once, and the types those say each element of a pack bound right there has, where a name with none leaves its element to itself
@@ -293,6 +305,9 @@ class Sema {
         std::string name(symbol->name);
         if (symbol->owner == 0) {
             engine.printError(codes::moveGlobal, "cherimoya requires '" + name + "' to be owned by a function to move it, please use it in place, since every function can use it", e.span, {{"'" + name + "' is declared here", symbol->span}});
+        } else if (!symbol->isOwned && takeSubject(*symbol)) {
+            facts.moves.insert(&e);
+            escaped.insert(symbol);
         } else if (!symbol->isOwned) {
             std::string fix = symbol->kind == SymbolKind::Param ? "please declare it 'unscoped' to take it over" : symbol->isView ? "please move what it views instead" : "please move what it matched instead";
             engine.printError(codes::moveBorrowed, "cherimoya requires '" + name + "' to be owned to move it, " + fix, e.span, {{"'" + name + "' is declared here", symbol->span}});
@@ -300,6 +315,70 @@ class Sema {
             (isAtCall ? facts.callMoves : facts.moves).insert(&e);
             escaped.insert(symbol);
         }
+    }
+
+    // the names a pattern binds, in order, where a bare variant binds nothing
+    void namesOf(const Pattern& pattern, std::vector<Symbol*>& names) {
+        switch (pattern.kind) {
+            case PatternKind::Binder:
+                if (Symbol* symbol = static_cast<const BinderPattern&>(pattern).decl) names.push_back(symbol);
+                return;
+            case PatternKind::Pack:
+                for (auto& elem : static_cast<const PackPattern&>(pattern).elems) namesOf(*elem.pattern, names);
+                return;
+            case PatternKind::Variant:
+                if (auto& payload = static_cast<const VariantPattern&>(pattern).payload) namesOf(*payload, names);
+                return;
+            case PatternKind::SetBuilder:
+                namesOf(*static_cast<const SetBuilderPattern&>(pattern).binder, names);
+                return;
+            default:
+                return;
+        }
+    }
+
+    // moves the subject of the match an arm's name is bound in into that arm's names, which then own their parts the way a let's do, so the name can move out, where the subject has to be something a let could move,
+    // which is a move on that arm's path alone, and returns whether the name is one an arm bound
+    bool takeSubject(Symbol& name) {
+        auto found = armBinders.find(&name);
+        if (found == armBinders.end()) return false;
+        auto [match, arm] = found->second;
+        auto& names = armNames[arm];
+        for (Symbol* named : names) {
+            if (!named->isView) continue;
+            engine.printError(codes::takeViews, "cherimoya doesn't support moving out of a match whose arm views what it matches yet, since the arm's names own their parts once one moves out", named->span);
+            return true;
+        }
+        Expr& subject = *match->subject;
+        std::string what = "'" + std::string(name.name) + "'";
+        if (subject.kind == ExprKind::Identifier) {
+            Symbol* owner = static_cast<IdentifierExpr&>(subject).decl;
+            if (owner == nullptr) return true;
+            std::string held(owner->name);
+            if (owner->owner == 0) {
+                engine.printError(codes::moveGlobal, "cherimoya requires '" + held + "' to be owned by a function to move " + what + " out of it, please use it in place, since every function can use it", name.span, {{"'" + held + "' is declared here", owner->span}});
+                return true;
+            }
+            if (!owner->isOwned) {
+                std::string fix = owner->kind == SymbolKind::Param ? "please declare it 'unscoped' to take it over" : "please move what it matched instead";
+                engine.printError(codes::moveBorrowed, "cherimoya requires '" + held + "' to be owned to move " + what + " out of it, " + fix, name.span, {{"'" + held + "' is declared here", owner->span}});
+                return true;
+            }
+            escaped.insert(owner);
+        } else if (subject.kind == ExprKind::Index || isSlice(subject)) {
+            engine.printError(codes::moveOutOfElement, "cherimoya doesn't support moving " + what + " out of an element yet, which take will do", name.span);
+            return true;
+        } else {
+            // a value made for the match isn't freed with its statement once an arm takes it, so the arms that don't free it themselves
+            fresh.erase(std::remove(fresh.begin(), fresh.end(), &subject), fresh.end());
+            facts.takenTemporaries.insert(match);
+        }
+        facts.takingArms.insert(arm);
+        for (Symbol* named : names) {
+            named->isOwned = true;
+            facts.views.erase(named);
+        }
+        return true;
     }
 
     // how many bytes a value of a type takes, which is what decides whether a handle fits on the stack, where a bool takes a byte the way it's stored
@@ -456,6 +535,7 @@ class Sema {
                     }
                 }
                 if (named.path.size() == 1 && named.path[0].text == "range") return resolveRange(named);
+                if (named.path.size() == 1 && (named.path[0].text == "Maybe" || named.path[0].text == "Some")) return resolveMaybe(named);
                 if (named.path.size() == 1) {
                     if (SemaType* defined = scope->lookupType(named.path[0].text)) {
                         uses.push_back({tokSpan(named.path[0]), asNamed(defined)->symbol, false});
@@ -466,6 +546,19 @@ class Sema {
                 // a type from another module waits for modules
                 if (named.path.size() > 1) return unsupported(codes::modules, "modules", t.span);
                 std::string name(named.path[0].text);
+                // another language's optional or result type is a Maybe, which takes the same types in the same order
+                // Rust's Option and Result, Java's Optional, OCaml's option and result, and C#'s Nullable, with or without its types
+                bool isResult = name == "Result" || name == "result";
+                if (name == "Option" || name == "option" || name == "Optional" || name == "optional" || name == "Nullable" || isResult) {
+                    std::string what = isResult ? "a value or why there's none" : "a value that may be missing";
+                    std::string fixed = named.args.empty() ? (isResult ? "Maybe[T, E]" : "Maybe[T]") : "Maybe" + textOf(Span{tokSpan(named.path[0]).end, t.span.end});
+                    // angle brackets are fixed on their own (P066), so the message shows the brackets they'll be
+                    for (char& c : fixed) c = c == '<' ? '[' : c == '>' ? ']' : c;
+                    std::vector<Fix> fixes;
+                    if (!named.args.empty()) fixes.push_back({"Write 'Maybe'", {{tokSpan(named.path[0]), "Maybe"}}});
+                    engine.printError(codes::maybeHabit, "cherimoya uses '" + fixed + "' for " + what + " instead of '" + name + "' as follows: " + fixed, tokSpan(named.path[0]), {}, fixes);
+                    return named.args.empty() ? context.semaError : resolveMaybe(named);
+                }
                 engine.printError(codes::undefinedType, "cherimoya requires a type to be defined to use it, please define '" + name + "' with 'type " + name + " <- ...;'", tokSpan(named.path[0]));
                 return context.semaError;
             }
@@ -547,6 +640,28 @@ class Sema {
         }
     }
 
+    // resolves the built-in sum, Maybe[T] or Maybe[T, E], where Maybe[T] is Maybe[T, void], or Some[T], a T known to be there
+    SemaType* resolveMaybe(const NamedType& named) {
+        bool isSome = named.path[0].text == "Some";
+        std::string shape = isSome ? "'Some[T]'" : "'Maybe[T]' or 'Maybe[T, E]'";
+        if (named.args.empty() || named.args.size() > (isSome ? 1u : 2u)) {
+            engine.printError(codes::maybeTypeArgs, "cherimoya expected " + std::string(isSome ? "1 type" : "1 or 2 types") + " in " + shape + ", got " + std::to_string(named.args.size()) + " instead", named.span);
+            return context.semaError;
+        }
+        std::vector<SemaType*> types;
+        for (auto& arg : named.args) {
+            if (!arg.type) {
+                engine.printError(codes::maybeTypeArgs, "cherimoya expected a type in " + shape + ", got '" + textOf(arg.value->span) + "' instead", arg.value->span);
+                return context.semaError;
+            }
+            SemaType* type = resolveType(*arg.type);
+            if (type == nullptr || isPoisoned(type)) return context.semaError;
+            types.push_back(type);
+        }
+        if (isSome) return context.someType(types[0]);
+        return context.maybeType(types[0], types.size() > 1 ? types[1] : context.semaVoid);
+    }
+
     // resolves a range type, range[T], whose elements are integers, characters, floats, or fools
     SemaType* resolveRange(const NamedType& named) {
         if (named.args.size() != 1) {
@@ -555,13 +670,13 @@ class Sema {
         }
         auto& arg = named.args[0];
         if (!arg.type) {
-            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or fools, got '" + textOf(arg.value->span) + "' instead", arg.value->span);
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, fools, or an enum's variants, got '" + textOf(arg.value->span) + "' instead", arg.value->span);
             return context.semaError;
         }
         SemaType* element = resolveType(*arg.type);
         if (element == nullptr || isPoisoned(element)) return context.semaError;
         if (!isRangeElement(element)) {
-            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or fools, got '" + element->toString() + "' instead", arg.type->span);
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, fools, or an enum's variants, got '" + element->toString() + "' instead", arg.type->span);
             return context.semaError;
         }
         return context.rangeType(element);
@@ -569,7 +684,33 @@ class Sema {
 
     // checks whether a type can be a range's elements: an integer, a character, a float, or a fool
     bool isRangeElement(SemaType* type) {
-        return asInt(type) || isCharacter(type) || asFloat(type) || isFool(type);
+        return asInt(type) || isCharacter(type) || asFloat(type) || isFool(type) || isEnumType(type);
+    }
+
+    // whether an expression is a variant named alone that more than one sum in scope has, which only something else can choose between
+    bool isSharedVariant(const Expr& e) {
+        if (e.kind != ExprKind::Identifier) return false;
+        auto& name = static_cast<const IdentifierExpr&>(e).name;
+        return scope->lookupVariants(name).size() > 1;
+    }
+
+    // whether a type is a Maybe whose None holds an error, Maybe[T, E], which can't be discarded
+    bool holdsError(SemaType* type) {
+        SumSemaType* maybe = asMaybe(type);
+        return maybe && !asNamed(type) && !maybe->variants[1].elements.empty();
+    }
+
+    // reports discarding a Maybe[T, E], with a match in its place that handles both ways it can go
+    void refuseDiscard(const Expr& value, SemaType* type, Span statement) {
+        std::string matched = "match (" + textOf(value.span) + ") { Some[_] -> { } None[e] -> { } }";
+        engine.printError(codes::errorDiscarded, "cherimoya requires a '" + type->toString() + "' to be matched instead of discarded, please match its 'None[e]', since it holds why there's no value", value.span, {},
+            {{"Match it", {{statement, matched}}}});
+    }
+
+    // whether a type is an enum, a sum whose variants hold nothing, which counts and ranges by its variants' order
+    bool isEnumType(SemaType* type) {
+        SumSemaType* sum = asSum(type);
+        return sum && sum->isEnum() && asNamed(type) && asNamed(type)->form == NamedForm::Sum;
     }
 
     // the type a range's length is, the unsigned integer as wide as its elements, so a range of i8 is counted by an i8u, where a char and a fool take a byte, a rune 32 bits, and a float its encoding's width
@@ -578,6 +719,7 @@ class Sema {
         if (IntSemaType* integer = asInt(range.element)) bits = integer->bits;
         if (range.element == context.semaRune) bits = 32;
         if (FloatSemaType* floating = asFloat(range.element)) bits = byteSize(floating) * 8;
+        if (isEnumType(range.element)) bits = asSum(range.element)->variants.size() <= 256 ? 8 : asSum(range.element)->variants.size() <= 65536 ? 16 : 32;
         return context.intType("i" + std::to_string(bits) + "u");
     }
 
@@ -597,6 +739,8 @@ class Sema {
             return literal == &e ? value : -value;
         }
         if (auto folded = fold(e)) return (long double)*folded;
+        // an enum's variant counts as where it is in the enum
+        if (auto variant = variantOf(&e); variant && variant->first && variant->first->isEnum()) return (long double)variant->second;
         return std::nullopt;
     }
 
@@ -632,8 +776,9 @@ class Sema {
         }
         SemaType* element = asRange(expected) ? asRange(expected)->element : nullptr;
         bool isExpected = element != nullptr;
+        // a variant two sums share waits for one that says which, so [N, ..., W] is Dir's when only Dir has W
         for (Expr* value : values) {
-            if (element == nullptr && !isLiteral(*value)) element = checkExpr(*value);
+            if (element == nullptr && !isLiteral(*value) && !isSharedVariant(*value)) element = checkExpr(*value);
         }
         for (Expr* value : values) {
             if (element == nullptr && isFloatLiteral(*value)) element = checkExpr(*value);
@@ -644,6 +789,8 @@ class Sema {
             if (value->type && !decider) decider = value;
         }
         for (Expr* value : values) {
+            // a shared variant is already reported once when nothing chose between its sums
+            if (!value->type && isPoisoned(element) && isSharedVariant(*value)) continue;
             auto type = value->type ? value->type : checkExpr(*value, element);
             if (isCompatible(element, type, value) || isPoisoned(element)) continue;
             if (isPoisoned(type)) return context.semaError;
@@ -661,7 +808,7 @@ class Sema {
         }
         if (isPoisoned(element)) return element;
         if (!isRangeElement(element)) {
-            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, or fools, got '" + element->toString() + "' instead", range.span);
+            engine.printError(codes::rangeElement, "cherimoya expected a range of integers, characters, floats, fools, or an enum's variants, got '" + element->toString() + "' instead", range.span);
             return context.semaError;
         }
         // the way it counts, when the program knows it when it compiles: by its stride, or else by a marker, where > on its start and < on its end count up
@@ -1065,7 +1212,10 @@ class Sema {
             engine.printError(codes::bindingVoid, "cherimoya requires a binding to hold a value, please write it as its own statement instead", let.init->span);
             type = context.semaError;
         }
-        if (let.pattern->kind == PatternKind::Wildcard) return;
+        if (let.pattern->kind == PatternKind::Wildcard) {
+            if (holdsError(type)) refuseDiscard(*let.init, type, let.span);
+            return;
+        }
         if (let.pattern->kind != PatternKind::Binder) {
             destructure(let, type);
             return;
@@ -1339,6 +1489,11 @@ class Sema {
                 return;
             }
             default:
+                // a let takes a value apart where it can fail with a match it binds the parts from, which yields them, or leaves
+                if (!isElement) {
+                    engine.printError(codes::bindingPattern, "cherimoya requires a binding's pattern to match every value, please match the value instead, like 'let r <- match (s) { Circle[t] -> { t -| } _ -> { 0.0 -| f } };', since a binding's pattern is names, '_', and packs of them", pattern.span);
+                    return;
+                }
                 engine.printError(codes::bindingPattern, "cherimoya requires a binding's pattern to match every value, please match it with 'match' instead, since a binding's pattern is names, '_', and packs of them", pattern.span);
                 return;
         }
@@ -1589,6 +1744,11 @@ private:
     // checks whether a value of type actual can go where expected is wanted, where errors and never fit anywhere
     bool isCompatible(SemaType* expected, SemaType* actual, const Expr* flowing = nullptr) {
         if (expected == actual || expected == context.semaError || actual == context.semaError || actual == context.semaNever || isWidening(expected, actual)) return true;
+        // a value flows into a Maybe of what it is as a Some, which only a value can, not a part of a pattern
+        if (SumSemaType* maybe = asMaybe(expected); maybe && flowing && !asNamed(expected) && isCompatible(maybe->some, actual, flowing)) {
+            maybeWraps[flowing].push_back(maybe);
+            return true;
+        }
         // a value flows into a refinement of its type when it holds the predicate, which is checked where it flows, so only a value can, not a part of a pattern
         NamedSemaType* refinement = asNamed(expected);
         if (flowing == nullptr || refinement == nullptr || refinement->form != NamedForm::Refinement || !isCompatible(refinement->base, actual, flowing)) return false;
@@ -1603,7 +1763,12 @@ private:
         // a refinement flows into its base freely, since it's a subtype, while a newtype or a product is only ever itself
         NamedSemaType* given = asNamed(actual);
         if (given && given->form == NamedForm::Refinement && given->base && isWidening(expected, given->base)) return true;
+        // Some[T] is a T known to be there, laid out as the T, so it flows both ways with T
+        if (given && given->form == NamedForm::Some && isWidening(expected, given->base)) return true;
+        if (NamedSemaType* some = asNamed(expected); some && some->form == NamedForm::Some && isWidening(some->base, actual)) return true;
         if (asNamed(expected) || given) return false;
+        // a Maybe of what a Maybe holds is one only when what each holds is, bit for bit
+        if (asMaybe(expected) && asMaybe(actual)) return asMaybe(expected)->none == asMaybe(actual)->none && isWidening(asMaybe(expected)->some, asMaybe(actual)->some) && isWidening(asMaybe(actual)->some, asMaybe(expected)->some);
         if (expected == context.intType("i8u") && actual == context.semaAscii) return true;
         if (asArray(expected) && asArray(actual)) return asArray(expected)->size == asArray(actual)->size && isWidening(asArray(expected)->element, asArray(actual)->element);
         if (asHandle(expected) && asHandle(actual)) return asHandle(expected)->handle == asHandle(actual)->handle && isWidening(asHandle(expected)->element, asHandle(actual)->element);
@@ -1676,26 +1841,31 @@ private:
         for (auto& s : stmts) {
             TypeDecl* decl = typeDeclOf(s.get());
             if (decl == nullptr) continue;
-            // sums and enums come with variant patterns, and protocols with generics
-            if (decl->form == TypeForm::Sum || decl->form == TypeForm::Enum || decl->form == TypeForm::Protocol) {
-                std::string what = decl->form == TypeForm::Sum ? "sum types" : decl->form == TypeForm::Enum ? "enums" : "protocols";
-                unsupported(codes::typeDefinitions, what, decl->span);
+            // protocols come with generics
+            if (decl->form == TypeForm::Protocol) {
+                unsupported(codes::typeDefinitions, "protocols", decl->span);
                 continue;
             }
             if (!decl->generics.empty()) {
                 unsupported(codes::genericTypes, "generic types", decl->span);
                 continue;
             }
-            NamedForm form = decl->form == TypeForm::Refinement ? NamedForm::Refinement : decl->form == TypeForm::Product ? NamedForm::Product : NamedForm::Newtype;
+            bool isSum = decl->form == TypeForm::Sum || decl->form == TypeForm::Enum;
+            NamedForm form = isSum ? NamedForm::Sum : decl->form == TypeForm::Refinement ? NamedForm::Refinement : decl->form == TypeForm::Product ? NamedForm::Product : NamedForm::Newtype;
             NamedSemaType* named = context.namedType(std::string(decl->name.text), form, decl);
             named->symbol = makeSymbol(decl->name.text, SymbolKind::Type, named, {false}, tokSpan(decl->name));
             scope->insertType(named->symbol);
             decl->named = named;
             defined.push_back(named);
+            if (isSum) declareVariants(*decl, named);
         }
         // what each is made of, where a refinement's predicate, or a product's invariant, is checked with the definition's statement, once the functions it can call are declared
         std::unordered_map<NamedSemaType*, SemaType*> bases;
         for (NamedSemaType* named : defined) {
+            if (named->form == NamedForm::Sum) {
+                bases[named] = resolveSum(*named->decl, named);
+                continue;
+            }
             const Type* rhs = named->decl->rhs.get();
             if (rhs && rhs->kind == TypeKind::Refined) rhs = static_cast<const RefinedType&>(*rhs).inner.get();
             isDefiningProduct = named->form == NamedForm::Product;
@@ -1731,9 +1901,76 @@ private:
                     if (holdsItself(element, target, bases, seen)) return true;
                 }
                 return false;
+            case SemaTypeKind::Sum:
+                for (auto& variant : static_cast<SumSemaType*>(type)->variants) {
+                    for (SemaType* element : variant.elements) {
+                        if (holdsItself(element, target, bases, seen)) return true;
+                    }
+                }
+                return false;
             default:
                 return false;
         }
+    }
+
+    // declares a sum's variants as names in the scope it's defined in, each a value of the sum, where one sum can't name two variants the same, though two sums can share one
+    void declareVariants(TypeDecl& decl, NamedSemaType* named) {
+        std::unordered_set<std::string_view> seen;
+        for (auto& variant : decl.variants) {
+            if (variant.name.kind == TokenKind::Error) continue;
+            if (!seen.insert(variant.name.text).second) {
+                std::string name(variant.name.text);
+                engine.printError(codes::namesDistinct, "cherimoya requires a sum's variants to have distinct names, please rename this '" + name + "'", tokSpan(variant.name));
+                continue;
+            }
+            Symbol* symbol = makeSymbol(variant.name.text, SymbolKind::Variant, named, {false}, tokSpan(variant.name));
+            scope->insertVariant(symbol);
+        }
+    }
+
+    // what a sum is made of: each variant's payload, positional, Circle[f64], or named, Rect[w :: f64, h :: f64], which is all one or the other
+    SemaType* resolveSum(const TypeDecl& decl, NamedSemaType* named) {
+        std::vector<SumVariant> variants;
+        std::unordered_set<std::string_view> seen;
+        bool isWrong = false;
+        for (auto& variant : decl.variants) {
+            if (variant.name.kind == TokenKind::Error || !seen.insert(variant.name.text).second) {
+                isWrong = true;
+                continue;
+            }
+            SumVariant made{std::string(variant.name.text), {}, {}};
+            size_t namedCount = std::count_if(variant.names.begin(), variant.names.end(), [](const std::optional<Token>& n) { return n.has_value(); });
+            if (namedCount > 0 && namedCount < variant.names.size()) {
+                for (size_t i = 0; i < variant.names.size(); i++) {
+                    if (variant.names[i]) continue;
+                    engine.printError(codes::packNamesMixed, "cherimoya requires a payload's values to be all named or all unnamed, please name this one, like 'name :: " + textOf(variant.payload[i]->span) + "'", variant.payload[i]->span);
+                    break;
+                }
+                isWrong = true;
+            }
+            std::unordered_set<std::string_view> fields;
+            for (size_t i = 0; i < variant.payload.size(); i++) {
+                SemaType* element = resolveType(*variant.payload[i]);
+                made.elements.push_back(element ? element : context.semaError);
+                if (namedCount != variant.names.size() || !variant.names[i]) continue;
+                if (!fields.insert(variant.names[i]->text).second) {
+                    engine.printError(codes::fieldsDistinct, "cherimoya requires a payload's values to have distinct names, please rename this '" + std::string(variant.names[i]->text) + "'", tokSpan(*variant.names[i]));
+                    isWrong = true;
+                }
+                made.names.push_back(std::string(variant.names[i]->text));
+            }
+            if (namedCount != variant.names.size()) made.names.clear();
+            variants.push_back(std::move(made));
+        }
+        if (isWrong) return context.semaError;
+        SumSemaType* sum = context.sumType(std::move(variants));
+        // each variant's symbol, which its name is declared as in this scope
+        for (auto& variant : sum->variants) {
+            for (Symbol* symbol : scope->lookupVariants(variant.name)) {
+                if (symbol->type == named) variant.symbol = symbol;
+            }
+        }
+        return sum;
     }
 
     // finds the function a statement declares, looking through any attributes on it, or null if it isn't one
@@ -1774,8 +2011,8 @@ private:
     }
 
     // checks statements as a scope a yield can target, in a new lexical scope, and gives the type of what reaches its end, where what names the scope for diagnostics
-    SemaType* checkScope(std::vector<std::unique_ptr<Stmt>>& stmts, TargetKind kind, const std::optional<Token>& name, Span span, std::string_view what) {
-        targets.push_back(Target{kind, labelOf(name), nullptr, nullptr, {}, false, span, {}, nullptr});
+    SemaType* checkScope(std::vector<std::unique_ptr<Stmt>>& stmts, TargetKind kind, const std::optional<Token>& name, Span span, std::string_view what, SemaType* expected = nullptr) {
+        targets.push_back(Target{kind, labelOf(name), expected, nullptr, {}, false, span, {}, nullptr});
         if (name) labels.push_back({span, name->text});
         bool completes = true;
         inScope(span, [&] { completes = checkStmts(stmts); });
@@ -1785,8 +2022,8 @@ private:
     }
 
     // checks a block, which is a match arm's body when kind is Arm
-    SemaType* checkBlock(BlockExpr& block, TargetKind kind = TargetKind::Block) {
-        block.type = checkScope(block.stmts, kind, block.name, block.span, "this block");
+    SemaType* checkBlock(BlockExpr& block, TargetKind kind = TargetKind::Block, SemaType* expected = nullptr) {
+        block.type = checkScope(block.stmts, kind, block.name, block.span, "this block", expected);
         return block.type;
     }
 
@@ -1830,7 +2067,7 @@ private:
         auto target = resolveTarget(y);
         bool skips = target && isSkip(y, *target);
         SemaType* wanted = nullptr;
-        if (target && !skips) wanted = target->kind == TargetKind::Function ? unview(target->expected) : target->yielded;
+        if (target && !skips) wanted = target->kind == TargetKind::Function ? unview(target->expected) : target->expected ? target->expected : target->yielded;
         bool isView = target && target->kind == TargetKind::Function && asView(target->expected);
         auto value = y.value ? checkExpr(*y.value, wanted) : context.semaVoid;
         auto span = y.value ? y.value->span : y.span;
@@ -1888,11 +2125,10 @@ private:
             }
             return;
         }
-        if (target->kind == TargetKind::Loop && !target->isInfinite && value != context.semaVoid) {
-            engine.printError(codes::loopHeaderValue, "cherimoya doesn't support yielding a value out of a loop with a header yet, which will make the loop a 'Maybe[" + value->toString() + "]'", span);
-            contribute(*target, context.semaError, span);
-            return;
-        }
+        // a value out of a loop with a header leaves it as a Some, once the loop knows what it gives
+        if (target->kind == TargetKind::Loop && !target->isInfinite && y.value && value != context.semaVoid) target->values.push_back(y.value.get());
+        // a scope wanted as a type its yields convert into gives that type, so i64 and None can both leave one wanted as a Maybe[i64]
+        if (target->expected && value != context.semaNever && isCompatible(target->expected, value, y.value.get())) value = target->expected;
         contribute(*target, value, span);
     }
 
@@ -1930,12 +2166,22 @@ private:
 
     // checks one arm's pattern against the subject's type, declaring what it binds: a name borrows what it matches, or views it with peek, or copies it with mut, a pack matches a tuple's or an array's elements, a range the values it has, and a set-builder the values its predicates hold for
     void checkPattern(Pattern& p, SemaType* subject, const PartPlace& at) {
+        // a literal or a range on a Maybe matches the Some of a value, through every Maybe around it
+        if (p.kind == PatternKind::Literal || p.kind == PatternKind::Range) {
+            size_t layers = 0;
+            while (asMaybe(subject) && !asNamed(subject)) {
+                subject = asMaybe(subject)->some;
+                layers++;
+            }
+            if (layers) somePatterns[&p] = layers;
+        }
         bool isPoisonedSubject = isPoisoned(subject);
         switch (p.kind) {
             case PatternKind::Wildcard:
             case PatternKind::Error:
                 return;
             case PatternKind::Binder:
+                if (isVariantPattern(static_cast<BinderPattern&>(p), subject)) return;
                 bindArm(static_cast<BinderPattern&>(p), subject, at);
                 return;
             case PatternKind::Literal: {
@@ -1955,7 +2201,7 @@ private:
                 expectBool(*static_cast<GuardPattern&>(p).cond, "a guard");
                 return;
             case PatternKind::Variant:
-                unsupported(codes::variantPatterns, "variant patterns", p.span);
+                checkVariantPattern(static_cast<VariantPattern&>(p), subject, at);
                 return;
             // a pack matches a tuple's elements or a fixed array's, or an array on the heap with as many as it has
             case PatternKind::Pack: {
@@ -2000,7 +2246,7 @@ private:
             // a range matches the values it has, so it's a range of the subject's type
             case PatternKind::Range: {
                 auto& range = *static_cast<RangePattern&>(p).range;
-                bool isRangeable = !isPoisonedSubject && (asInt(subject) || asFloat(subject) || isCharacter(subject) || isFool(subject));
+                bool isRangeable = !isPoisonedSubject && isRangeElement(subject);
                 if (!isRangeable) {
                     checkExpr(range, context.semaError);
                     if (!isPoisonedSubject) engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got a range instead", p.span);
@@ -2021,6 +2267,99 @@ private:
         }
     }
 
+    // the sum a pattern's subject is, a defined sum or a Maybe, or null when it's neither
+    SumSemaType* subjectSum(SemaType* subject) {
+        if (subject == nullptr || isPoisoned(subject)) return nullptr;
+        NamedSemaType* named = asNamed(subject);
+        if (named && named->form != NamedForm::Sum && named->form != NamedForm::Refinement) return nullptr;
+        return asSum(subject);
+    }
+
+    // a variant matched with each value it holds as _, Circle[_] or Rect[_, _]
+    std::string wildPayload(const std::string& written, const SumVariant& variant) {
+        std::string fixed = written + "[_";
+        for (size_t i = 1; i < variant.elements.size(); i++) fixed += ", _";
+        return fixed + "]";
+    }
+
+    // whether a name in a pattern is a variant, which it matches instead of binding: one of the subject's sum, where one that holds something needs its payload matched, Circle[_], or a variant of another sum, which is reported, since it never matches
+    bool isVariantPattern(BinderPattern& binder, SemaType* subject) {
+        std::string name(binder.name.text);
+        SumSemaType* sum = subjectSum(subject);
+        auto at = sum ? sum->variant(name) : std::nullopt;
+        if (at) {
+            auto& variant = sum->variants[*at];
+            if (variant.symbol) uses.push_back({binder.span, variant.symbol, false});
+            patternVariants[&binder] = *at;
+            if (!variant.elements.empty()) {
+                std::string fixed = wildPayload(name, variant);
+                engine.printError(codes::variantPayload, "cherimoya requires '" + name + "' to match what it holds, please write '" + fixed + "'", binder.span, {}, {{"Write '" + fixed + "'", {{binder.span, fixed}}}});
+            }
+            return true;
+        }
+        bool isVariant = !scope->lookupVariants(name).empty() || ((name == "Some" || name == "None") && scope->lookup(name) == nullptr);
+        if (!isVariant) return false;
+        if (!isPoisoned(subject)) engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got the variant '" + name + "' instead", binder.span);
+        return true;
+    }
+
+    // checks a variant pattern against the subject's sum: Circle[r] takes its payload apart like a pack, by position or by name, Rect[w -> a, ...], and Dir.N says the sum it's of, which has to be the subject's
+    void checkVariantPattern(VariantPattern& p, SemaType* subject, const PartPlace& at) {
+        std::string name(p.name.text);
+        auto skip = [&] {
+            if (p.payload) checkPattern(*p.payload, context.semaError, PartPlace{});
+        };
+        if (isPoisoned(subject)) return skip();
+        if (p.sum) {
+            std::string sumName(p.sum->text);
+            SemaType* defined = scope->lookupType(sumName);
+            if (defined == nullptr || !asNamed(defined) || asNamed(defined)->form != NamedForm::Sum) {
+                engine.printError(codes::undefinedType, "cherimoya requires a sum to be defined to match its variants, please define '" + sumName + "' with 'type " + sumName + " <- ...;'", tokSpan(*p.sum));
+                return skip();
+            }
+            uses.push_back({tokSpan(*p.sum), asNamed(defined)->symbol, false});
+            if (unrefined(defined) != unrefined(subject)) {
+                engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got '" + sumName + "." + name + "' instead", p.span);
+                return skip();
+            }
+        }
+        SumSemaType* sum = subjectSum(subject);
+        if (sum == nullptr) {
+            engine.printError(codes::patternType, "cherimoya expected a pattern of type '" + subject->toString() + "', got the variant '" + name + "' instead", p.span);
+            return skip();
+        }
+        auto index = sum->variant(name);
+        if (!index) {
+            std::string variants;
+            for (size_t i = 0; i < sum->variants.size(); i++) variants += (i ? ", '" : "'") + sum->variants[i].name + "'";
+            engine.printError(codes::patternType, "cherimoya expected a variant of '" + subject->toString() + "', which has " + variants + ", got '" + name + "' instead", tokSpan(p.name));
+            return skip();
+        }
+        auto& variant = sum->variants[*index];
+        if (variant.symbol) uses.push_back({tokSpan(p.name), variant.symbol, false});
+        patternVariants[&p] = *index;
+        std::string written = (p.sum ? std::string(p.sum->text) + "." : "") + name;
+        if (!p.payload) {
+            if (variant.elements.empty()) return;
+            std::string fixed = wildPayload(written, variant);
+            engine.printError(codes::variantPayload, "cherimoya requires '" + name + "' to match what it holds, please write '" + fixed + "'", p.span, {}, {{"Write '" + fixed + "'", {{p.span, fixed}}}});
+            return;
+        }
+        if (variant.elements.empty()) {
+            engine.printError(codes::variantEmpty, "cherimoya requires a variant that holds nothing to be matched alone, please write '" + written + "'", p.span, {}, {{"Write '" + written + "'", {{p.span, written}}}});
+            return skip();
+        }
+        // the payload is a pack of its values, which a pack pattern takes apart, where a named payload is a record
+        SemaType* payload = variant.names.empty() ? context.tupleType(variant.elements) : static_cast<SemaType*>(context.recordType(variant.elements, variant.names));
+        payloadTypes[&p] = payload;
+        PartPlace part = at;
+        if (part.paths) {
+            for (auto& path : *part.paths) path.steps.push_back(PathStep{false, *index});
+        }
+        part.levels = tuplePart(at.levels, payload);
+        checkPattern(*p.payload, payload, part);
+    }
+
     // declares a name an arm binds: it borrows what it matches, or views it with peek, which writes through with peek mut when the subject's place is mutable, or is a mutable copy with mut, which can only copy what owns nothing
     void bindArm(BinderPattern& binder, SemaType* subject, const PartPlace& at) {
         std::string name(binder.name.text);
@@ -2037,6 +2376,8 @@ private:
             engine.printError(codes::matchCopyOwns, "cherimoya requires '" + name + "' to view what it matches to be mutable, please declare it as '" + name + " :: peek mut', since it holds memory the subject owns", binder.span);
         }
         Symbol* symbol = makeSymbol(binder.name.text, SymbolKind::Binding, subject, levels, binder.span, false);
+        // a name that borrows memory the subject owns points into it as much as a view does, so the subject can't be replaced or moved while the name is used
+        if (!isView && at.paths && owns(subject) && !isPoisoned(subject)) facts.views[symbol] = *at.paths;
         if (isView) {
             symbol->isView = true;
             facts.views[symbol] = *at.paths;
@@ -2057,9 +2398,9 @@ private:
     }
 
     // checks a match: each arm is a target of its own whose value goes to the match, and the arms have to cover every value when a missing one would matter, which coverage works out arm by arm, warning about an arm no value reaches
-    SemaType* checkMatch(MatchExpr& m) {
+    SemaType* checkMatch(MatchExpr& m, SemaType* expected) {
         auto subject = m.subject ? checkExpr(*m.subject) : nullptr;
-        targets.push_back(Target{TargetKind::Match, labelOf(m.name), nullptr, nullptr, {}, false, m.span, {}, nullptr});
+        targets.push_back(Target{TargetKind::Match, labelOf(m.name), expected, nullptr, {}, false, m.span, {}, nullptr});
         if (m.name) labels.push_back({m.span, m.name->text});
         bool isPoisonedSubject = subject && isPoisoned(subject);
         // where the subject is, when it's a place, which an arm's view views
@@ -2070,8 +2411,9 @@ private:
         }
         // an arm whose pattern has an error matches nothing coverage can tell, so what the match misses is only reported once they're right
         bool isAnyArmWrong = false;
-        Coverage coverage({context.semaBool, context.semaTool, context.semaAscii, context.semaRune, context.semaFool}, [this](const Expr& e) { return constantOf(e); }, [this](const PackPattern& pack) { return partsOf(&pack); }, isPoisonedSubject ? nullptr : subject);
-        std::optional<size_t> completedAt;
+        Coverage coverage({context.semaBool, context.semaTool, context.semaAscii, context.semaRune, context.semaFool}, [this](const Expr& e) { return constantOf(e); }, [this](const PackPattern& pack) { return partsOf(&pack); },
+            [this](const Pattern& pattern) { return patternVariant(&pattern); }, isPoisonedSubject ? nullptr : subject);
+        const Pattern* completedBy = nullptr;
         bool isWarnedAll = false;
         for (size_t i = 0; i < m.arms.size(); i++) {
             auto& arm = m.arms[i];
@@ -2079,17 +2421,24 @@ private:
             inScope(arm.span, [&] {
                 size_t errors = engine.errorCount();
                 checkPattern(*arm.pattern, subject ? subject : context.semaError, at);
+                // the names it bound, which moving one out of makes the arm take the subject
+                if (m.subject) {
+                    std::vector<Symbol*> names;
+                    namesOf(*arm.pattern, names);
+                    for (Symbol* named : names) armBinders[named] = {&m, &arm};
+                    armNames[&arm] = std::move(names);
+                }
                 // a pattern with an error already has its own message, which is all it needs
                 bool isWrong = engine.errorCount() > errors;
                 isAnyArmWrong = isAnyArmWrong || isWrong;
-                bool isUseful = coverage.add(*arm.pattern);
+                // a wrong pattern, like a variant of another sum, covers nothing, so it doesn't make later arms look unreachable
+                bool isUseful = isWrong || coverage.add(*arm.pattern);
                 if (!isUseful && !isPoisonedSubject && !isWrong && !isWarnedAll) {
-                    if (completedAt) {
+                    if (completedBy) {
                         // every arm from here on is just as unreachable, so the fix removes them all
                         std::vector<Note> notes;
-                        auto& complete = m.arms[*completedAt];
-                        bool isCatchAll = complete.pattern->kind == PatternKind::Wildcard || complete.pattern->kind == PatternKind::Binder;
-                        if (isCatchAll) notes.push_back({"this arm matches every value", complete.pattern->span});
+                        bool isCatchAll = completedBy->kind == PatternKind::Wildcard || (completedBy->kind == PatternKind::Binder && !patternVariants.count(completedBy));
+                        if (isCatchAll) notes.push_back({"this arm matches every value", completedBy->span});
                         Fix fix{"Remove the arms that never run", {}};
                         for (size_t j = i; j < m.arms.size(); j++) fix.edits.push_back(removal(engine.getManager().text(), m.arms[j].span));
                         engine.printWarning(codes::unreachableArm, "cherimoya never reaches this arm, since the arms before it match every value", arm.pattern->span, notes, {fix});
@@ -2099,12 +2448,12 @@ private:
                             {{"Remove the arm", {removal(engine.getManager().text(), arm.span)}}});
                     }
                 }
-                if (!completedAt && coverage.isComplete()) completedAt = i;
-                type = checkBlock(*arm.body, TargetKind::Arm);
+                if (!completedBy && coverage.isComplete()) completedBy = arm.pattern.get();
+                type = checkBlock(*arm.body, TargetKind::Arm, expected);
             });
             contribute(targets.back(), type, arm.body->span);
         }
-        bool isCovered = completedAt.has_value();
+        bool isCovered = completedBy != nullptr;
         // a match that covers every value has no way past its arms, which the control-flow graph needs to know
         if (isCovered) facts.covered.insert(&m);
         auto target = targets.back();
@@ -2112,7 +2461,7 @@ private:
         if (isCovered || isPoisonedSubject) return finish(target, false, "this match");
         if (isAnyArmWrong) return context.semaError;
         bool yieldsValue = target.yielded != nullptr && target.yielded != context.semaVoid && !isPoisoned(target.yielded);
-        if (isNumeric(subject) || isCharacter(subject) || subject == context.semaFool || asArray(subject) || asHeapArray(subject) || asTuple(subject) || yieldsValue) {
+        if (isNumeric(subject) || isCharacter(subject) || subject == context.semaFool || asArray(subject) || asHeapArray(subject) || asTuple(subject) || subjectSum(subject) || yieldsValue) {
             std::string what = subject ? "a match on '" + subject->toString() + "'" : "a match that yields a value";
             // the value it misses, when that's more than a catch-all, is the arm it asks for
             std::string missed = coverage.missing().value_or("_");
@@ -2123,12 +2472,16 @@ private:
         return finish(target, true, "this match");
     }
 
-    // checks a loop: a for-each binds each element of an array or a range in turn, one with a condition is void, and one without a header only ends by a yield, so it takes that yield's type
-    SemaType* checkRepeat(RepeatExpr& r) {
+    // checks a loop: a for-each binds each element of an array or a range in turn, and one with a condition goes on while it holds, where either gives a Maybe of what it yields, None when its header ends it, or nothing when it yields no value, and one without a header only ends by a yield, so it takes that yield's type
+    SemaType* checkRepeat(RepeatExpr& r, SemaType* expected = nullptr) {
         SemaType* element = r.binder ? checkLoopSource(r) : nullptr;
         if (r.cond) expectBool(*r.cond, "a loop's condition");
         std::string_view binder = r.binder && r.binder->kind == PatternKind::Binder ? static_cast<BinderPattern&>(*r.binder).name.text : std::string_view{};
-        targets.push_back(Target{TargetKind::Loop, labelOf(r.name), nullptr, nullptr, {}, !r.cond && !r.binder, r.span, binder, &r});
+        bool hasHeader = r.cond || r.binder;
+        // a loop with a header wanted as a Maybe[T] wants T from its yields, which it wraps itself
+        SemaType* wanted = expected;
+        if (hasHeader) wanted = asMaybe(expected) && !asNamed(expected) ? asMaybe(expected)->some : nullptr;
+        targets.push_back(Target{TargetKind::Loop, labelOf(r.name), wanted, nullptr, {}, !hasHeader, r.span, binder, &r});
         if (r.name) labels.push_back({r.span, r.name->text});
         // an array a for-each views the elements of stays the same array until the loop ends
         auto viewed = r.binder && !asRange(r.source->type) ? pathsOf(*r.source) : std::nullopt;
@@ -2142,8 +2495,13 @@ private:
         auto target = targets.back();
         targets.pop_back();
         r.body->type = context.semaVoid;
-        if (r.cond || r.binder) return target.yielded == context.semaError ? static_cast<SemaType*>(context.semaError) : context.semaVoid;
-        return target.yielded ? target.yielded : context.semaNever;
+        if (!hasHeader) return target.yielded ? target.yielded : context.semaNever;
+        SemaType* yielded = target.yielded;
+        if (yielded == nullptr || yielded == context.semaVoid) return context.semaVoid;
+        if (isPoisoned(yielded)) return context.semaError;
+        SumSemaType* maybe = context.maybeType(yielded, context.semaVoid);
+        for (const Expr* value : target.values) maybeWraps[value].push_back(maybe);
+        return maybe;
     }
 
     // checks taking an address, which has to be of a place
@@ -2178,6 +2536,7 @@ private:
                 if (assign.place->kind == ExprKind::Wildcard) {
                     auto value = checkExpr(*assign.value);
                     assign.place->type = value;
+                    if (holdsError(value)) refuseDiscard(*assign.value, value, s.span);
                     return value == context.semaNever;
                 }
                 // the place is checked first, so the value can take its type: x <- 5 and x +<- 1 both make the literal x's type
@@ -2220,6 +2579,10 @@ private:
                 auto& expr = *static_cast<ExprStmt&>(s).expr;
                 auto type = checkExpr(expr);
                 if (type == context.semaVoid || isPoisoned(type)) return type == context.semaNever;
+                if (holdsError(type)) {
+                    refuseDiscard(expr, type, s.span);
+                    return false;
+                }
                 engine.printError(codes::valueDiscarded, "cherimoya requires a value to be used or discarded, please write '_ <- " + textOf(expr.span) + ";'", expr.span, {}, {{"Discard it with '_ <- '", {insertion(expr.span.start, "_ <- ")}}});
                 return false;
             }
@@ -2268,6 +2631,11 @@ private:
         auto symbol = scope->lookup(id.name);
         if (symbol == nullptr) {
             std::string name(id.name);
+            // another language's word for no value is None
+            if (name == "null" || name == "nil" || name == "NULL" || name == "nullptr" || name == "undefined" || name == "Nothing") {
+                engine.printError(codes::maybeHabit, "cherimoya uses 'None' for a missing value instead of '" + name + "' as follows: None", id.span, {}, {{"Write 'None'", {{id.span, "None"}}}});
+                return context.semaError;
+            }
             engine.printError(codes::undeclaredName, "cherimoya requires names to be declared before they're used, please declare '" + name + "' with 'let " + name + " <- ...;'", id.span);
             return context.semaError;
         }
@@ -2690,6 +3058,15 @@ private:
     }
 
     // checks whether an expression is a number literal, possibly negated, a char literal, or a bool literal, which takes its type from around it instead of deciding one
+    // whether an expression names a variant, alone or constructed, which takes its sum from where it goes
+    bool isVariantName(const Expr& e) {
+        const Expr* named = e.kind == ExprKind::Construct ? static_cast<const ConstructExpr&>(e).target.get() : &e;
+        if (named->kind != ExprKind::Identifier) return false;
+        std::string_view name = static_cast<const IdentifierExpr&>(*named).name;
+        if (scope->lookup(name) != nullptr) return false;
+        return name == "Some" || name == "None" || !scope->lookupVariants(name).empty();
+    }
+
     bool isLiteral(const Expr& e) {
         // indet is only ever a tool, so it decides the type the way a binding would
         if (e.kind == ExprKind::BoolLiteral && static_cast<const BoolLiteralExpr&>(e).isIndet) return false;
@@ -3055,15 +3432,21 @@ private:
             std::optional<size_t> slot;
             if (arg.name) {
                 auto found = std::find_if(params.begin(), params.end(), [&](const Param& p) { return p.name.text == arg.name->text; });
-                // a type's name and a pack after it were meant as a construction, which goes on as the argument it was meant to be
-                bool isConstruction = found == params.end() && arg.value->kind == ExprKind::Pack && scope->lookupType(arg.name->text);
+                // a type's or a variant's name and a pack after it were meant as a construction, which goes on as the argument it was meant to be
+                std::string_view called = arg.name->text;
+                bool isMade = scope->lookupType(called) || !scope->lookupVariants(called).empty() || called == "Some" || called == "None";
+                bool isConstruction = found == params.end() && arg.value->kind == ExprKind::Pack && isMade;
                 isNamed = isNamed || !isConstruction;
                 if (isConstruction) {
                     std::string written = textOf(Span{arg.name->loc, arg.value->span.end});
                     engine.printError(codes::constructArgument, "cherimoya requires a construction in an argument to be in parentheses, please write '(" + written + ")', since a name and '<-' in front of an argument name it", Span{arg.name->loc, arg.value->span.end}, {},
                         {{"Wrap it in parentheses", {insertion(arg.name->loc, "("), insertion(arg.value->span.end, ")")}}});
                 }
-                if (isConstruction && position < params.size()) {
+                // a variant's pack isn't the variant, so its input is taken without checking the pack against it
+                if (isConstruction && position < params.size() && !scope->lookupType(called)) {
+                    inputs[position++] = arg.value;
+                    continue;
+                } else if (isConstruction && position < params.size()) {
                     slot = position++;
                 } else if (isConstruction) {
                     continue;
@@ -3422,6 +3805,7 @@ private:
 
     // checks a field, p.x, which picks a record's part by its name, where a method's name written without its call is reported as that
     SemaType* checkField(IndexExpr& index) {
+        if (auto qualified = qualifiedVariant(index)) return bareVariant(index, *qualified);
         auto object = checkExpr(*index.object);
         if (isPoisoned(object)) return object;
         std::string_view name = index.field->text;
@@ -3449,6 +3833,12 @@ private:
 
     // checks indexing an array, xs[i], by one unsigned integer, where a literal index is an i64u, and one into a fixed array known when the program compiles has to be below its length, and gives the element's type, or dereferencing a pointer, p[], which gives its value
     SemaType* checkIndex(IndexExpr& index) {
+        // a name matched with -> only takes a variant's payload apart in a pattern
+        for (size_t i = 0; i < index.names.size(); i++) {
+            if (!index.names[i]) continue;
+            auto& name = *index.names[i];
+            engine.printError(codes::indexUnnamed, "cherimoya requires index arguments to be unnamed, please remove '" + std::string(name.text) + " ->'", tokSpan(name), {}, {{"Remove '" + std::string(name.text) + " ->'", {{Span{name.loc, index.args[i]->span.start}, ""}}}});
+        }
         if (index.field) return checkField(index);
         if (isSlice(index)) return checkSlice(index);
         // other languages count from the end with a negative index
@@ -3542,6 +3932,17 @@ private:
         if (callee.kind == ExprKind::Identifier && scope->lookup(static_cast<IdentifierExpr&>(callee).name) == nullptr) {
             std::string_view name = static_cast<IdentifierExpr&>(callee).name;
             if (SemaType* defined = scope->lookupType(name)) return checkNamedConversion(call, callee, defined, args, span);
+            // a variant called like a function, Some(x), or another language's Ok(x) and Err(e), is a construction, where Ok is a Some and Err a None
+            bool isVariantCall = !scope->lookupVariants(name).empty() || name == "Some" || name == "None" || name == "Ok" || name == "Err";
+            if (isVariantCall && !isPipe) {
+                std::string variant = name == "Ok" ? "Some" : name == "Err" ? "None" : std::string(name);
+                std::string values;
+                for (size_t i = 0; i < args.size(); i++) values += (i ? ", " : "") + textOf(args[i].value->span);
+                std::string fixed = variant + " <- [" + values + "]";
+                engine.printError(codes::maybeHabit, "cherimoya uses '" + fixed + "' for making a variant instead of '" + textOf(span) + "' as follows: " + fixed, span, {}, {{"Write '" + fixed + "'", {{span, fixed}}}});
+                for (auto& arg : args) checkExpr(*arg.value);
+                return context.semaError;
+            }
             if (auto habit = typeHabit(name)) {
                 for (auto& arg : args) checkExpr(*arg.value);
                 habitSpan = span;
@@ -3678,9 +4079,17 @@ private:
     // gives an expression its type and returns it, where expected is the type the context wants, if it knows, which literals adapt to
     SemaType* checkExpr(Expr& e, SemaType* expected = nullptr) {
         if (expected) expectations.push_back({e.span, expected});
-        e.type = adopted(e, typeOf(e, expected), expected);
+        // a literal or a pack where a Maybe or a Some is wanted is what it holds, which then flows into it
+        SemaType* wanted = expected;
+        bool isWritten = isLiteral(e) || e.kind == ExprKind::Pack || e.kind == ExprKind::StringLiteral || e.kind == ExprKind::Range;
+        while (isWritten && wanted && !isPoisoned(wanted)) {
+            if (SumSemaType* maybe = asMaybe(wanted); maybe && !asNamed(wanted)) wanted = maybe->some;
+            else if (NamedSemaType* some = asNamed(wanted); some && some->form == NamedForm::Some) wanted = some->base;
+            else break;
+        }
+        e.type = adopted(e, typeOf(e, wanted), wanted);
         // an owning value made here, by a call, a pack, or a scope's yield, is the statement's to free unless something takes it
-        bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk;
+        bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk || madeVariants.count(&e);
         if (isMade && owns(e.type) && !isPoisoned(e.type) && !viewCalls.count(&e)) fresh.push_back(&e);
         return e.type;
     }
@@ -3702,14 +4111,164 @@ private:
     }
 
     // checks a construction, Point <- [x <- 1.0, y <- 2.0], which makes a defined type from a pack of what it's made of, and gives that type
-    SemaType* checkConstruct(ConstructExpr& construct) {
+    // a variant a name was taken to be: the type of its values, the sum that type is, and where the variant is in it, which a Some makes a Some[T] of instead
+    struct VariantChoice {
+        SemaType* type;
+        SumSemaType* sum;
+        size_t index;
+        Symbol* symbol = nullptr;
+    };
+
+    // whether a name is a variant of the sum a value is expected to be
+    bool isVariantOf(std::string_view name, SemaType* expected) {
+        if (expected == nullptr) return false;
+        if (asMaybe(expected) && !asNamed(expected)) return name == "Some" || name == "None";
+        SumSemaType* sum = asSum(expected);
+        return sum && asNamed(expected) && asNamed(expected)->form == NamedForm::Sum && sum->variant(name).has_value();
+    }
+
+    // the variant a name is: the one of the sum expected, or the only sum's in scope with the name, or a Maybe's Some or None, where a name two sums share needs its sum's name when nothing expected says which, and None needs a Maybe expected
+    std::optional<VariantChoice> chooseVariant(std::string_view name, SemaType* expected, Span span) {
+        std::vector<VariantChoice> choices;
+        for (Symbol* symbol : scope->lookupVariants(name)) {
+            SumSemaType* sum = asSum(symbol->type);
+            if (sum == nullptr || isPoisoned(structural(symbol->type))) continue;
+            if (auto index = sum->variant(name)) choices.push_back({symbol->type, sum, *index, symbol});
+        }
+        auto chosen = [&](const VariantChoice& choice) {
+            uses.push_back({span, choice.symbol, false});
+            return choice;
+        };
+        for (auto& choice : choices) {
+            if (choice.type == expected) return chosen(choice);
+        }
+        bool isBuiltin = name == "Some" || name == "None";
+        if (isBuiltin && asMaybe(expected) && !asNamed(expected)) return VariantChoice{expected, asMaybe(expected), name == "Some" ? 0u : 1u};
+        if (choices.size() == 1) return chosen(choices[0]);
+        if (choices.size() > 1) {
+            std::string named(name);
+            std::string options;
+            std::vector<Fix> fixes;
+            for (size_t i = 0; i < choices.size(); i++) {
+                std::string qualified = choices[i].type->toString() + "." + named;
+                options += (i == 0 ? "'" : i + 1 == choices.size() ? "' or '" : "', '") + qualified;
+                fixes.push_back({"Write '" + qualified + "'", {{span, qualified}}});
+            }
+            engine.printError(codes::variantAmbiguous, "cherimoya requires '" + named + "' to say which sum it's a variant of, please write " + options + "'", span, {}, fixes);
+            return std::nullopt;
+        }
+        // a Some with nothing expected is a Some[T] of whatever it holds, which is decided once it's checked
+        if (name == "Some") return VariantChoice{nullptr, nullptr, 0};
+        engine.printError(codes::noneType, "cherimoya requires a type for 'None', please say which Maybe it is, like '(None :: Maybe[i64])'", span);
+        return std::nullopt;
+    }
+
+    // the variant a qualified name is, Shape.Circle, where the sum's name isn't a value, or nothing when it isn't one
+    std::optional<VariantChoice> qualifiedVariant(Expr& e) {
+        if (e.kind != ExprKind::Index) return std::nullopt;
+        auto& index = static_cast<IndexExpr&>(e);
+        if (!index.field || index.object->kind != ExprKind::Identifier) return std::nullopt;
+        auto& id = static_cast<IdentifierExpr&>(*index.object);
+        if (scope->lookup(id.name) != nullptr || !scope->lookupVariants(id.name).empty()) return std::nullopt;
+        SemaType* defined = scope->lookupType(id.name);
+        SumSemaType* sum = defined ? asSum(defined) : nullptr;
+        if (sum == nullptr || asNamed(defined)->form != NamedForm::Sum) return std::nullopt;
+        uses.push_back({id.span, asNamed(defined)->symbol, false});
+        id.type = defined;
+        auto at = sum->variant(index.field->text);
+        if (!at) {
+            std::string variants;
+            for (size_t i = 0; i < sum->variants.size(); i++) variants += (i ? ", '" : "'") + sum->variants[i].name + "'";
+            engine.printError(codes::fieldUnknown, "cherimoya expected a variant of '" + defined->toString() + "', which has " + variants + ", got '" + std::string(index.field->text) + "' instead", tokSpan(*index.field));
+            return VariantChoice{context.semaError, nullptr, 0};
+        }
+        if (Symbol* symbol = sum->variants[*at].symbol) uses.push_back({tokSpan(*index.field), symbol, false});
+        return VariantChoice{defined, sum, *at};
+    }
+
+    // a variant named alone, which has to be one that holds nothing
+    SemaType* bareVariant(Expr& e, const VariantChoice& choice) {
+        if (choice.sum == nullptr) {
+            if (choice.type == context.semaError) return context.semaError;
+            engine.printError(codes::variantPayload, "cherimoya requires 'Some' to have what it holds, please write 'Some <- [...]'", e.span);
+            return context.semaError;
+        }
+        auto& variant = choice.sum->variants[choice.index];
+        if (!variant.elements.empty()) {
+            std::string what = variant.elements.size() == 1 ? "a '" + variant.elements[0]->toString() + "'" : "its payload";
+            engine.printError(codes::variantPayload, "cherimoya requires '" + variant.name + "' to have what it holds, please write '" + variant.name + " <- [...]' with " + what, e.span);
+            return context.semaError;
+        }
+        madeVariants[&e] = {choice.sum, choice.index};
+        return choice.type;
+    }
+
+    // a variant made from a pack of what it holds, Circle <- [1.0] or Rect <- [w <- 2.0, h <- 3.0], where Some <- [x] is the x it holds, a Some[T]
+    SemaType* constructVariant(ConstructExpr& construct, const VariantChoice& choice) {
+        Expr& pack = *construct.pack;
+        if (choice.type == context.semaError) {
+            checkExpr(pack);
+            return context.semaError;
+        }
+        std::string name = choice.sum ? choice.sum->variants[choice.index].name : "Some";
+        auto& elems = static_cast<PackExpr&>(pack).elems;
+        if (choice.sum && choice.sum->variants[choice.index].elements.empty()) {
+            checkExpr(pack);
+            engine.printError(codes::variantEmpty, "cherimoya requires a variant that holds nothing to be written alone, please write '" + name + "'", construct.span, {}, {{"Write '" + name + "'", {{construct.span, name}}}});
+            return context.semaError;
+        }
+        // a Some holds one value, which it is
+        if (name == "Some" && (choice.sum == nullptr || choice.sum->isMaybe())) {
+            if (pack.kind != ExprKind::Pack || elems.size() != 1 || elems[0].name) {
+                checkExpr(pack);
+                engine.printError(codes::variantPayload, "cherimoya requires 'Some' to hold one value, please write 'Some <- [x]'", pack.span);
+                return context.semaError;
+            }
+            SemaType* held = checkExpr(*elems[0].value, choice.sum ? choice.sum->some : nullptr);
+            if (isPoisoned(held)) return held;
+            if (choice.sum && !isCompatible(choice.sum->some, held, elems[0].value.get())) {
+                mismatch(choice.sum->some, held, elems[0].value->span);
+                return context.semaError;
+            }
+            pack.type = held;
+            consume(*elems[0].value);
+            // a Some is the value it holds, which becomes a Maybe where it flows into one
+            madeVariants[&construct] = {nullptr, 0};
+            return context.someType(choice.sum ? choice.sum->some : held);
+        }
+        auto& variant = choice.sum->variants[choice.index];
+        SemaType* payload = variant.names.empty() ? context.tupleType(variant.elements) : context.recordType(variant.elements, variant.names);
+        SemaType* made = checkExpr(pack, payload);
+        if (isPoisoned(made)) return context.semaError;
+        if (!isCompatible(payload, made, &pack)) {
+            mismatch(payload, made, pack.span);
+            return context.semaError;
+        }
+        consume(pack);
+        madeVariants[&construct] = {choice.sum, choice.index};
+        return choice.type;
+    }
+
+    SemaType* checkConstruct(ConstructExpr& construct, SemaType* expected) {
         Expr& target = *construct.target;
+        // a variant, by its name or qualified by its sum's, Shape.Circle
+        if (auto qualified = qualifiedVariant(target)) return constructVariant(construct, *qualified);
         if (target.kind != ExprKind::Identifier) {
             checkExpr(*construct.pack);
-            return unsupported(codes::construction, "constructing anything but a defined type's name", target.span);
+            return unsupported(codes::construction, "constructing anything but a defined type's name or a variant", target.span);
         }
         std::string name(static_cast<IdentifierExpr&>(target).name);
         SemaType* defined = scope->lookupType(name);
+        // a name that's a variant of the sum expected is that variant, even when a type has the name too, like a product a variant holds
+        bool isVariant = !scope->lookupVariants(name).empty() || name == "Some" || name == "None";
+        if (isVariant && (defined == nullptr || isVariantOf(name, expected))) {
+            auto choice = chooseVariant(name, expected, target.span);
+            if (!choice) {
+                checkExpr(*construct.pack);
+                return context.semaError;
+            }
+            return constructVariant(construct, *choice);
+        }
         if (defined == nullptr) {
             checkExpr(*construct.pack);
             if (scope->lookup(name)) {
@@ -3748,6 +4307,11 @@ private:
 
     // checks both operands of a binary operator, where a literal on one side takes the other side's type, so in 1 + x the 1 is x's type whichever side x is on
     std::pair<SemaType*, SemaType*> checkOperands(Expr& lhs, Expr& rhs, SemaType* expected) {
+        // a variant takes its sum from the other side, so None = m works like m = None
+        if (isVariantName(lhs) && !isVariantName(rhs)) {
+            auto right = checkExpr(rhs, expected);
+            return {checkExpr(lhs, right), right};
+        }
         // two literals of different kinds, like 1 + 2.5, are typed from the float side
         if (isLiteral(lhs) && (!isLiteral(rhs) || isFloatLiteral(rhs))) {
             auto right = checkExpr(rhs, expected);
@@ -3774,8 +4338,16 @@ private:
                 return stringLiteral(static_cast<StringLiteralExpr&>(e), expected);
             case ExprKind::Ann:
                 return checkAnnotation(static_cast<AnnExpr&>(e));
-            case ExprKind::Identifier:
-                return checkIdentifier(static_cast<IdentifierExpr&>(e), false);
+            case ExprKind::Identifier: {
+                // a name a variant has, where no binding is nearer, is that variant
+                auto& id = static_cast<IdentifierExpr&>(e);
+                bool isBuiltin = (id.name == "Some" || id.name == "None") && scope->lookup(id.name) == nullptr;
+                if (!scope->lookupVariants(id.name).empty() || isBuiltin) {
+                    auto choice = chooseVariant(id.name, expected, id.span);
+                    return choice ? bareVariant(e, *choice) : context.semaError;
+                }
+                return checkIdentifier(id, false);
+            }
             case ExprKind::Wildcard:
                 engine.printError(codes::wildcardValue, "cherimoya requires '_' to be a place or an initializer, please use a value here", e.span);
                 return context.semaError;
@@ -3797,6 +4369,11 @@ private:
                 auto category = binary.op.op->category;
                 bool passes = category == OpCategory::Arithmetic || category == OpCategory::Bitwise || category == OpCategory::Logical;
                 auto [lhs, rhs] = checkOperands(*binary.lhs, *binary.rhs, passes ? expected : nullptr);
+                // a value compares with a Maybe of what it is as that Maybe's Some, so m = 5 works
+                if (category == OpCategory::Equality && lhs != rhs && !isPoisoned(lhs) && !isPoisoned(rhs)) {
+                    if (asMaybe(lhs) && isCompatible(lhs, rhs, binary.rhs.get())) rhs = lhs;
+                    else if (asMaybe(rhs) && isCompatible(rhs, lhs, binary.lhs.get())) lhs = rhs;
+                }
                 return binaryType(*binary.op.op, lhs, binary.lhs->span, rhs, binary.rhs->span);
             }
             // a chain is each neighboring pair compared, all joined with &&
@@ -3873,11 +4450,11 @@ private:
                 return type;
             }
             case ExprKind::Block:
-                return checkBlock(static_cast<BlockExpr&>(e));
+                return checkBlock(static_cast<BlockExpr&>(e), TargetKind::Block, expected ? unview(expected) : nullptr);
             case ExprKind::Match:
-                return checkMatch(static_cast<MatchExpr&>(e));
+                return checkMatch(static_cast<MatchExpr&>(e), expected ? unview(expected) : nullptr);
             case ExprKind::Repeat:
-                return checkRepeat(static_cast<RepeatExpr&>(e));
+                return checkRepeat(static_cast<RepeatExpr&>(e), expected);
             case ExprKind::Chunk:
                 return checkChunk(static_cast<ChunkExpr&>(e));
             case ExprKind::Error:
@@ -3888,7 +4465,7 @@ private:
             case ExprKind::Old:
                 return unsupported(codes::oldValues, "'old'", e.span);
             case ExprKind::Construct:
-                return checkConstruct(static_cast<ConstructExpr&>(e));
+                return checkConstruct(static_cast<ConstructExpr&>(e), expected);
             case ExprKind::Range:
                 return checkRange(static_cast<RangeExpr&>(e), expected);
             case ExprKind::Compr:
@@ -3966,6 +4543,10 @@ public:
     // whether an expression makes an owning value that nothing moves, which its statement frees once it's done with it
     bool isTemporary(const Expr* e) const { return temporaries.count(e) > 0; }
 
+    // whether an arm takes its match's subject, since a name is moved out of it, and whether a match's subject is a value made for it that such an arm takes
+    bool isTakingArm(const MatchArm* arm) const { return facts.takingArms.count(arm) > 0; }
+    bool isTakenTemporary(const MatchExpr* match) const { return facts.takenTemporaries.count(match) > 0; }
+
     // what an assignment writes inside of whose type has a predicate, innermost first, or null when there's nothing
     const std::vector<std::pair<const Expr*, NamedSemaType*>>* invariantsOf(const AssignStmt* assign) const {
         auto found = invariantWrites.find(assign);
@@ -3991,6 +4572,33 @@ public:
     const std::vector<NamedSemaType*>* refinementsOf(const Expr* e) const {
         auto found = refinementChecks.find(e);
         return found == refinementChecks.end() ? nullptr : &found->second;
+    }
+
+    // the Maybes a value is wrapped in as a Some where it flows into one, innermost first, or null when it isn't
+    const std::vector<SumSemaType*>* wrapsOf(const Expr* e) const {
+        auto found = maybeWraps.find(e);
+        return found == maybeWraps.end() ? nullptr : &found->second;
+    }
+
+    // how many Maybes a literal or a range pattern looks through to the value it compares with, or 0
+    size_t someLayers(const Pattern* p) const {
+        auto found = somePatterns.find(p);
+        return found == somePatterns.end() ? 0 : found->second;
+    }
+
+    // the variant a pattern matches by its position in the subject's sum, and the type of the payload it takes apart, which is null when it takes none apart, or nothing when it isn't a variant
+    std::optional<std::pair<size_t, SemaType*>> patternVariant(const Pattern* p) const {
+        auto found = patternVariants.find(p);
+        if (found == patternVariants.end()) return std::nullopt;
+        auto payload = payloadTypes.find(p);
+        return std::make_pair(found->second, payload == payloadTypes.end() ? nullptr : payload->second);
+    }
+
+    // the variant a bare name, a qualified name, or a construction makes, by its sum and position, where a Some's sum is null, since it's the value it holds, or nothing when it doesn't make one
+    std::optional<std::pair<SumSemaType*, size_t>> variantOf(const Expr* e) const {
+        auto found = madeVariants.find(e);
+        if (found == madeVariants.end()) return std::nullopt;
+        return found->second;
     }
 
     // whether a handle is made on the stack, which codegen puts in the function's frame instead of allocating, with as many elements as sema folded, and whether a binding holds one, which frees what its elements own but not the handle's own memory

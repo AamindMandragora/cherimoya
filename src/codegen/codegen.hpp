@@ -139,6 +139,23 @@ class Codegen {
                 for (SemaType* param : function.params) params.push_back(lower(param));
                 return lowered[type] = llvm::FunctionType::get(lower(function.returns), params, false);
             }
+            // a sum is its tag, which variant it holds, then room for its largest payload, aligned for its most aligned one, where an enum is its tag alone, and a Maybe[ptr[T]] is the pointer, null for None
+            case SemaTypeKind::Sum: {
+                auto& sum = static_cast<SumSemaType&>(*type);
+                if (isNullable(sum)) return lowered[type] = irbuilder.getPtrTy();
+                llvm::Type* tag = tagType(sum);
+                if (sum.isEnum()) return lowered[type] = tag;
+                const llvm::DataLayout& layout = module->getDataLayout();
+                uint64_t size = 0;
+                uint64_t align = 1;
+                for (size_t i = 0; i < sum.variants.size(); i++) {
+                    llvm::StructType* payload = payloadType(sum, i);
+                    size = std::max<uint64_t>(size, layout.getTypeAllocSize(payload));
+                    align = std::max<uint64_t>(align, layout.getABITypeAlign(payload).value());
+                }
+                llvm::Type* unit = irbuilder.getIntNTy(static_cast<unsigned>(align * 8));
+                return lowered[type] = llvm::StructType::get(context, {tag, llvm::ArrayType::get(unit, (size + align - 1) / align)});
+            }
             // a named type is laid out like what it's made of
             case SemaTypeKind::Named:
                 return lowered[type] = lower(structural(type));
@@ -146,6 +163,90 @@ class Codegen {
                 llvm_unreachable("error type reached codegen");
         }
         llvm_unreachable("unknown type");
+    }
+
+    // whether a sum is a Maybe[ptr[T]], which is the pointer, with None as null, since a pointer is never null otherwise
+    bool isNullable(const SumSemaType& sum) {
+        return sum.isMaybe() && sum.variants[1].elements.empty() && asPointer(sum.some);
+    }
+
+    // the integer a sum's tag is, wide enough to number its variants
+    llvm::IntegerType* tagType(const SumSemaType& sum) {
+        if (sum.variants.size() <= 256) return irbuilder.getInt8Ty();
+        return sum.variants.size() <= 65536 ? irbuilder.getInt16Ty() : irbuilder.getInt32Ty();
+    }
+
+    // a variant's payload as a struct of its values, in order, which an empty payload has none of
+    llvm::StructType* payloadType(const SumSemaType& sum, size_t variant) {
+        std::vector<llvm::Type*> elements;
+        for (SemaType* element : sum.variants[variant].elements) elements.push_back(lower(element));
+        return llvm::StructType::get(context, elements);
+    }
+
+    // which variant a sum's value holds, as its tag
+    llvm::Value* tagOf(SumSemaType& sum, llvm::Value* value) {
+        if (isNullable(sum)) return irbuilder.CreateZExt(irbuilder.CreateIsNull(value), tagType(sum));
+        if (sum.isEnum()) return value;
+        return irbuilder.CreateExtractValue(value, {0});
+    }
+
+    // makes a sum's value holding a variant with its payload's values, where the bytes past a smaller payload are left as they are
+    llvm::Value* makeVariant(SumSemaType& sum, size_t variant, const std::vector<llvm::Value*>& elements) {
+        if (isNullable(sum)) return variant == 0 ? elements[0] : llvm::ConstantPointerNull::get(irbuilder.getPtrTy());
+        llvm::Constant* tag = llvm::ConstantInt::get(tagType(sum), variant);
+        if (sum.isEnum()) return tag;
+        llvm::Type* layout = lower(&sum);
+        llvm::AllocaInst* slot = makeAlloca(layout, "variant");
+        irbuilder.CreateStore(tag, irbuilder.CreateStructGEP(layout, slot, 0));
+        llvm::StructType* payload = payloadType(sum, variant);
+        llvm::Value* at = irbuilder.CreateStructGEP(layout, slot, 1);
+        for (size_t i = 0; i < elements.size(); i++) storeWhole(elements[i], irbuilder.CreateStructGEP(payload, at, i));
+        return irbuilder.CreateLoad(layout, slot);
+    }
+
+    // stores a value with each bool in it as its whole byte, part by part, so a copy of the bytes later on reads what was stored,
+    // where a bool stored as one bit leaves the rest of its byte unknown to the optimizer, which then shows it to gdb as optimized out
+    void storeWhole(llvm::Value* value, llvm::Value* address) {
+        llvm::Type* type = value->getType();
+        if (type->isIntegerTy(1)) {
+            irbuilder.CreateStore(irbuilder.CreateZExt(value, irbuilder.getInt8Ty()), address);
+        } else if (auto* parts = llvm::dyn_cast<llvm::StructType>(type)) {
+            for (unsigned i = 0; i < parts->getNumElements(); i++) storeWhole(irbuilder.CreateExtractValue(value, {i}), irbuilder.CreateStructGEP(parts, address, i));
+        } else {
+            irbuilder.CreateStore(value, address);
+        }
+    }
+
+    // the address of a variant's payload inside a sum at an address, which a Maybe[ptr[T]]'s pointer is itself
+    llvm::Value* payloadAddress(SumSemaType& sum, llvm::Value* address) {
+        if (isNullable(sum)) return address;
+        return irbuilder.CreateStructGEP(lower(&sum), address, 1);
+    }
+
+    // a variant's payload out of a sum's value, as a struct of its values, which only means anything when the value holds that variant
+    llvm::Value* payloadOf(SumSemaType& sum, llvm::Value* value, size_t variant) {
+        llvm::StructType* payload = payloadType(sum, variant);
+        if (isNullable(sum)) return irbuilder.CreateInsertValue(llvm::PoisonValue::get(payload), value, {0});
+        llvm::AllocaInst* slot = makeAlloca(lower(&sum), "payload");
+        irbuilder.CreateStore(value, slot);
+        return irbuilder.CreateLoad(payload, payloadAddress(sum, slot));
+    }
+
+    // runs code for each variant of a sum's value whose payload owns something, given that payload, which is how a sum is freed or copied
+    void forOwningVariants(SumSemaType& sum, llvm::Value* value, const std::function<void(size_t, llvm::Value*)>& each) {
+        llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
+        llvm::BasicBlock* done = llvm::BasicBlock::Create(context, "variant.done", f);
+        llvm::SwitchInst* which = irbuilder.CreateSwitch(tagOf(sum, value), done, sum.variants.size());
+        for (size_t i = 0; i < sum.variants.size(); i++) {
+            auto& elements = sum.variants[i].elements;
+            if (!std::any_of(elements.begin(), elements.end(), [](SemaType* element) { return owns(element); })) continue;
+            llvm::BasicBlock* block = llvm::BasicBlock::Create(context, "variant." + sum.variants[i].name, f, done);
+            which->addCase(llvm::ConstantInt::get(tagType(sum), i), block);
+            irbuilder.SetInsertPoint(block);
+            each(i, payloadOf(sum, value, i));
+            irbuilder.CreateBr(done);
+        }
+        irbuilder.SetInsertPoint(done);
     }
 
     // the LLVM function for every function symbol, filled in before any body is emitted so calls can reach functions defined later
@@ -377,6 +478,8 @@ class Codegen {
     // frees what a value owns, all the way down: an array on the heap frees each element that owns something, then its memory, a pointer its value, then its memory, and a fixed array each element, where a pointer that's null, which only a top-level binding that hasn't been written yet holds, frees nothing
     void drop(llvm::Value* value, SemaType* type, bool isFreed = true) {
         if (!owns(type)) return;
+        // Some[T] is the T it holds
+        if (NamedSemaType* named = asNamed(type); named && named->form == NamedForm::Some) return drop(value, named->base, isFreed);
         // a defined type is freed by a function of its own, which a type holding itself calls from inside
         if (NamedSemaType* named = asNamed(type); named && isFreed) {
             irbuilder.CreateCall(ownedFunction(*named, false), {value});
@@ -403,6 +506,17 @@ class Codegen {
             }
             // a handle on the stack frees what its elements own, but its own memory goes with the function's frame
             if (isFreed) irbuilder.CreateCall(release, {data});
+            return;
+        }
+        // a sum frees what its variant's payload owns, where a Maybe[ptr[T]] is the pointer, which frees nothing when it's null
+        if (SumSemaType* sum = asSum(type)) {
+            if (isNullable(*sum)) return drop(value, sum->some, isFreed);
+            forOwningVariants(*sum, value, [&](size_t i, llvm::Value* payload) {
+                auto& elements = sum->variants[i].elements;
+                for (size_t j = 0; j < elements.size(); j++) {
+                    if (owns(elements[j])) drop(irbuilder.CreateExtractValue(payload, {static_cast<unsigned>(j)}), elements[j]);
+                }
+            });
             return;
         }
         // a tuple frees each element that owns something
@@ -447,8 +561,35 @@ class Codegen {
     // a deep copy of a value, which only differs from the value when it owns something: an array on the heap gets new memory holding a copy of each element, a pointer a new value, and a fixed array a copy of each element, where span is what's being made, for the trap when it doesn't fit
     llvm::Value* copy(llvm::Value* value, SemaType* type, Span span) {
         if (!owns(type)) return value;
+        // Some[T] is the T it holds
+        if (NamedSemaType* named = asNamed(type); named && named->form == NamedForm::Some) return copy(value, named->base, span);
         // a defined type is copied by a function of its own, which a type holding itself calls from inside
         if (NamedSemaType* named = asNamed(type)) return irbuilder.CreateCall(ownedFunction(*named, true), {value});
+        // a sum copies what its variant's payload owns into a new value holding the same variant, where a Maybe[ptr[T]] copies the pointer's value unless it's null
+        if (SumSemaType* sum = asSum(type)) {
+            llvm::AllocaInst* slot = makeAlloca(lower(sum), "copied");
+            irbuilder.CreateStore(value, slot);
+            if (isNullable(*sum)) {
+                llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
+                llvm::BasicBlock* held = llvm::BasicBlock::Create(context, "copy.held", f);
+                llvm::BasicBlock* done = llvm::BasicBlock::Create(context, "copy.done", f);
+                irbuilder.CreateCondBr(irbuilder.CreateIsNull(value), done, held);
+                irbuilder.SetInsertPoint(held);
+                irbuilder.CreateStore(copy(value, sum->some, span), slot);
+                irbuilder.CreateBr(done);
+                irbuilder.SetInsertPoint(done);
+                return irbuilder.CreateLoad(lower(sum), slot);
+            }
+            forOwningVariants(*sum, value, [&](size_t i, llvm::Value* payload) {
+                auto& elements = sum->variants[i].elements;
+                for (size_t j = 0; j < elements.size(); j++) {
+                    unsigned at = static_cast<unsigned>(j);
+                    payload = irbuilder.CreateInsertValue(payload, copy(irbuilder.CreateExtractValue(payload, {at}), elements[j], span), {at});
+                }
+                irbuilder.CreateStore(payload, payloadAddress(*sum, slot));
+            });
+            return irbuilder.CreateLoad(lower(sum), slot);
+        }
         if (HandleSemaType* handle = asHandle(type)) {
             llvm::Type* element = lower(handle->element);
             if (handle->handle == HandleKind::Pointer) {
@@ -529,13 +670,16 @@ class Codegen {
 
     // works out a place's address, which placeAddress then keeps track of
     llvm::Value* findPlace(Expr& e) {
-        if (e.kind == ExprKind::Ann) return placeAddress(*static_cast<AnnExpr&>(e).expr);
-        if (e.kind == ExprKind::Identifier) return addressOf(static_cast<IdentifierExpr&>(e).decl);
-        if (e.kind == ExprKind::Index && !isSlice(e)) return elementAddress(static_cast<IndexExpr&>(e));
+        // a variant named alone isn't a place, and a value wrapped in a Some is a new one, so either is put in a slot like a call's result
+        bool isMade = sema.variantOf(&e) || sema.wrapsOf(&e);
+        if (e.kind == ExprKind::Ann && !isMade) return placeAddress(*static_cast<AnnExpr&>(e).expr);
+        if (e.kind == ExprKind::Identifier && !isMade) return addressOf(static_cast<IdentifierExpr&>(e).decl);
+        if (e.kind == ExprKind::Index && !isSlice(e) && !isMade) return elementAddress(static_cast<IndexExpr&>(e));
         // a call that yields a view yields the address of what it views, which is the place
         if (Symbol* function = viewCallee(e)) return emitView(e, function);
         llvm::Value* value = emitExpr(e);
-        llvm::AllocaInst* slot = makeAlloca(lower(e.type), "temporary");
+        // a value wrapped in a Some is the Maybe, so the slot is as big as what was made, not the type written
+        llvm::AllocaInst* slot = makeAlloca(value->getType(), "temporary");
         irbuilder.CreateStore(value, slot);
         return slot;
     }
@@ -835,6 +979,8 @@ class Codegen {
         llvm::Type* type = lower(element);
         if (element == sema.charType()) return llvm::ConstantInt::get(type, 0x7F);
         if (element == sema.runeType()) return llvm::ConstantInt::get(type, 0x10FFFF);
+        // an enum's keys are its variants' tags, so its last is its last variant's
+        if (SumSemaType* sum = asSum(element)) return llvm::ConstantInt::get(type, sum->variants.size() - 1);
         return llvm::ConstantInt::getAllOnesValue(type);
     }
 
@@ -1627,6 +1773,7 @@ class Codegen {
 
     // emits one built-in comparison on two values of the same type, where FP8's = and != compare its bytes and everything else compares in f32, a character compares as its code point, a fool as its byte, and a bool, the one other type that's compared, only has equality, and its bits are its value
     llvm::Value* compare(TokenKind op, llvm::Value* lhs, llvm::Value* rhs, SemaType* type) {
+        if (SumSemaType* sum = asSum(type); sum && !sum->isEnum()) return compareSums(op, lhs, rhs, *sum);
         if (ArraySemaType* array = asArray(type)) return compareArrays(op, lhs, rhs, *array);
         if (TupleSemaType* tuple = asTuple(type)) return compareTuples(op, lhs, rhs, *tuple);
         if (HandleSemaType* handle = asHandle(type)) return compareHandles(op, lhs, rhs, *handle);
@@ -1642,6 +1789,47 @@ class Codegen {
         if (isFool(type)) return intCompare(op, lhs, rhs, foolBits);
         if (isTool(type)) return intCompare(op, lhs, rhs, toolBits);
         return op == TokenKind::Eq || op == TokenKind::EqEq ? irbuilder.CreateICmpEQ(lhs, rhs) : irbuilder.CreateICmpNE(lhs, rhs);
+    }
+
+    // compares two values of a sum: equal when they hold the same variant and its payloads are equal value by value, with the same operator, so = compares them bit for bit and == by value
+    llvm::Value* compareSums(TokenKind op, llvm::Value* lhs, llvm::Value* rhs, SumSemaType& sum) {
+        bool isNegated = op == TokenKind::Ne || op == TokenKind::NeEq;
+        TokenKind same = op == TokenKind::Eq || op == TokenKind::Ne ? TokenKind::Eq : TokenKind::EqEq;
+        llvm::Value* tag = tagOf(sum, lhs);
+        llvm::AllocaInst* result = makeAlloca(irbuilder.getInt1Ty(), "equal");
+        irbuilder.CreateStore(irbuilder.CreateICmpEQ(tag, tagOf(sum, rhs)), result);
+        llvm::Function* f = irbuilder.GetInsertBlock()->getParent();
+        llvm::BasicBlock* payloads = llvm::BasicBlock::Create(context, "compare.payloads", f);
+        llvm::BasicBlock* done = llvm::BasicBlock::Create(context, "compare.done", f);
+        irbuilder.CreateCondBr(irbuilder.CreateLoad(irbuilder.getInt1Ty(), result), payloads, done);
+        irbuilder.SetInsertPoint(payloads);
+        // the variant both hold decides which payloads there are to compare
+        llvm::SwitchInst* which = irbuilder.CreateSwitch(tag, done, sum.variants.size());
+        for (size_t i = 0; i < sum.variants.size(); i++) {
+            auto& elements = sum.variants[i].elements;
+            if (elements.empty()) continue;
+            llvm::BasicBlock* block = llvm::BasicBlock::Create(context, "compare." + sum.variants[i].name, f, done);
+            which->addCase(llvm::ConstantInt::get(tagType(sum), i), block);
+            irbuilder.SetInsertPoint(block);
+            llvm::Value* left = payloadOf(sum, lhs, i);
+            llvm::Value* right = payloadOf(sum, rhs, i);
+            llvm::Value* equal = irbuilder.getTrue();
+            for (size_t j = 0; j < elements.size(); j++) {
+                unsigned at = static_cast<unsigned>(j);
+                equal = irbuilder.CreateAnd(equal, compare(same, irbuilder.CreateExtractValue(left, {at}), irbuilder.CreateExtractValue(right, {at}), elements[j]));
+            }
+            irbuilder.CreateStore(equal, result);
+            irbuilder.CreateBr(done);
+        }
+        irbuilder.SetInsertPoint(done);
+        llvm::Value* equal = irbuilder.CreateLoad(irbuilder.getInt1Ty(), result);
+        return isNegated ? irbuilder.CreateNot(equal) : equal;
+    }
+
+    // the type a value has once it's flowed where it goes, which is the Maybe it's wrapped in, if it is
+    SemaType* flowedType(const Expr& e) {
+        if (auto wraps = sema.wrapsOf(&e)) return wraps->back();
+        return e.type;
     }
 
     // negates a number: a float flips its sign bit, which for FP8 is the byte's top bit, and never makes a NaN, a wrapping integer wraps, and a trapping one is 0 - x through the checked subtraction, since only the minimum overflows
@@ -2162,6 +2350,10 @@ class Codegen {
             for (NamedSemaType* refinement : *checks) checkRefinement(value, *refinement, e.span);
         }
         if (value && sema.isTemporary(&e) && !temporaries.empty()) temporaries.back().push_back({value, e.type, sema.isOnStack(&e)});
+        // a value flowing into a Maybe of what it is is its Some, once it's checked
+        if (auto wraps = sema.wrapsOf(&e); wraps && value) {
+            for (SumSemaType* maybe : *wraps) value = makeVariant(*maybe, 0, {value});
+        }
         return value;
     }
 
@@ -2247,7 +2439,7 @@ class Codegen {
                     case TokenKind::EqEq:
                     case TokenKind::Ne:
                     case TokenKind::NeEq:
-                        return compareAny(binary.op.kind, lhs, binary.lhs->type, rhs, binary.rhs->type);
+                        return compareAny(binary.op.kind, lhs, flowedType(*binary.lhs), rhs, flowedType(*binary.rhs));
                     default:
                         llvm_unreachable("sema rejected every other binary operator");
                 }
@@ -2264,8 +2456,9 @@ class Codegen {
                 }
                 return result;
             }
-            // a name reads its stack slot or its global
+            // a name reads its stack slot or its global, where a variant's name is that variant
             case ExprKind::Identifier: {
+                if (auto variant = sema.variantOf(&e)) return makeVariant(*variant->first, variant->second, {});
                 Symbol* symbol = static_cast<IdentifierExpr&>(e).decl;
                 return irbuilder.CreateLoad(lower(symbol->type), addressOf(symbol));
             }
@@ -2274,10 +2467,19 @@ class Codegen {
                 return emitPack(static_cast<PackExpr&>(e));
             case ExprKind::Range:
                 return emitRange(static_cast<RangeExpr&>(e));
-            // a construction is its pack, laid out as the type it makes
-            case ExprKind::Construct:
-                return emitExpr(*static_cast<ConstructExpr&>(e).pack);
+            // a construction is its pack, laid out as the type it makes, where a variant holds the pack's values as its payload, and a Some is the value it holds
+            case ExprKind::Construct: {
+                auto& pack = *static_cast<ConstructExpr&>(e).pack;
+                auto variant = sema.variantOf(&e);
+                if (!variant) return emitExpr(pack);
+                if (variant->first == nullptr) return emitExpr(*static_cast<PackExpr&>(pack).elems[0].value);
+                llvm::Value* held = emitExpr(pack);
+                std::vector<llvm::Value*> elements;
+                for (size_t i = 0; i < variant->first->variants[variant->second].elements.size(); i++) elements.push_back(irbuilder.CreateExtractValue(held, {static_cast<unsigned>(i)}));
+                return makeVariant(*variant->first, variant->second, elements);
+            }
             case ExprKind::Index: {
+                if (auto variant = sema.variantOf(&e)) return makeVariant(*variant->first, variant->second, {});
                 if (isSlice(e)) return emitSlice(static_cast<IndexExpr&>(e));
                 // a range's elements aren't in memory, so one is worked out instead of loaded
                 if (asRange(static_cast<IndexExpr&>(e).object->type)) return emitRangeIndex(static_cast<IndexExpr&>(e));
@@ -2600,6 +2802,24 @@ class Codegen {
             irbuilder.CreateCondBr(cond, pass, fail);
             irbuilder.SetInsertPoint(pass);
         };
+        // a literal or a range on a Maybe tests that it's a Some, then compares what it holds, through every Maybe around it
+        for (size_t layer = sema.someLayers(&pattern); layer > 0; layer--) {
+            SumSemaType& maybe = *asSum(type);
+            check(irbuilder.CreateICmpEQ(tagOf(maybe, value), llvm::ConstantInt::get(tagType(maybe), 0)));
+            value = irbuilder.CreateExtractValue(payloadOf(maybe, value, 0), {0});
+            address = nullptr;
+            type = maybe.some;
+        }
+        // a variant tests its tag, and then its payload, like a pack of what it holds
+        if (auto variant = sema.patternVariant(&pattern)) {
+            SumSemaType& sum = *asSum(type);
+            check(irbuilder.CreateICmpEQ(tagOf(sum, value), llvm::ConstantInt::get(tagType(sum), variant->first)));
+            if (variant->second == nullptr) return;
+            llvm::Value* payload = payloadOf(sum, value, variant->first);
+            llvm::Value* payloadAt = address ? payloadAddress(sum, address) : nullptr;
+            testPattern(*static_cast<VariantPattern&>(pattern).payload, payload, payloadAt, variant->second, equality, fail);
+            return;
+        }
         switch (pattern.kind) {
             case PatternKind::Literal: {
                 Expr& literal = *static_cast<LiteralPattern&>(pattern).literal;
@@ -2670,6 +2890,15 @@ class Codegen {
             bindArm(*static_cast<SetBuilderPattern&>(pattern).binder, value, address, type, guards, what);
             return;
         }
+        // a variant's names are in its payload, which the arm only reaches once the tag says it holds it
+        if (pattern.kind == PatternKind::Variant) {
+            auto variant = sema.patternVariant(&pattern);
+            if (!variant || variant->second == nullptr) return;
+            SumSemaType& sum = *asSum(type);
+            llvm::Value* payloadAt = address ? payloadAddress(sum, address) : nullptr;
+            bindArm(*static_cast<VariantPattern&>(pattern).payload, payloadOf(sum, value, variant->first), payloadAt, variant->second, guards, what);
+            return;
+        }
         if (pattern.kind != PatternKind::Pack) return;
         // what's taken apart is inside of this part, which writing through its names can break
         if (address) guards = guardWhole(address, type, called, guards);
@@ -2707,19 +2936,33 @@ class Codegen {
         llvm::BasicBlock* end = llvm::BasicBlock::Create(context, "match.end", f);
         llvm::AllocaInst* result = carriesValue(match.type) ? makeAlloca(lower(match.type), "result") : nullptr;
         exits.push_back(Exit{TargetKind::Match, labelOf(match.name), end, result, temporaries.size(), nullptr, nullptr});
+        SemaType* type = match.subject ? match.subject->type : nullptr;
+        // a value made for the match that an arm takes isn't freed with its statement, so each arm that doesn't take it frees it as it ends or leaves
+        bool isTaken = sema.isTakenTemporary(&match);
         for (auto& arm : match.arms) {
             llvm::BasicBlock* body = llvm::BasicBlock::Create(context, "match.arm", f);
             llvm::BasicBlock* next = llvm::BasicBlock::Create(context, "match.next", f);
             // the test, which goes on to the next arm's the moment any part of the pattern fails
-            testPattern(*arm.pattern, subject, address, match.subject ? match.subject->type : nullptr, equality, next);
+            testPattern(*arm.pattern, subject, address, type, equality, next);
             irbuilder.CreateBr(body);
-            // the body: the names the pattern binds hold what they matched, then the statements run as their own scope
+            // the body: the names the pattern binds hold what they matched, or own their parts in an arm that takes the subject, then the statements run as their own scope
             irbuilder.SetInsertPoint(body);
             if (debug) debug->enterScope(arm.body->span);
-            if (match.subject) bindArm(*arm.pattern, subject, address, match.subject->type, guards, quoted(match.subject->span));
+            bool isTaking = sema.isTakingArm(&arm);
+            if (type && isTaking) {
+                bindParts(*arm.pattern, subject, type, false);
+            } else if (type) {
+                bindArm(*arm.pattern, subject, address, type, guards, quoted(match.subject->span));
+            }
             exits.push_back(Exit{TargetKind::Arm, std::nullopt, end, result, temporaries.size(), nullptr, nullptr});
+            bool isFreed = isTaken && !isTaking;
+            if (isFreed) temporaries.push_back({{subject, type, false}});
             emitStmts(arm.body->stmts);
             if (!irbuilder.GetInsertBlock()->getTerminator()) dropAll(sema.dropsAt(&arm.body->stmts));
+            if (isFreed) {
+                if (!irbuilder.GetInsertBlock()->getTerminator()) dropTemporaries(temporaries.size() - 1);
+                temporaries.pop_back();
+            }
             exits.pop_back();
             if (debug) debug->leaveScope();
             if (!irbuilder.GetInsertBlock()->getTerminator()) irbuilder.CreateBr(end);
@@ -2731,6 +2974,7 @@ class Codegen {
         if (carriesValue(match.type)) {
             irbuilder.CreateUnreachable();
         } else {
+            if (isTaken) drop(subject, type);
             dropAll(sema.dropsAt(&match));
             irbuilder.CreateBr(end);
         }
@@ -2759,14 +3003,15 @@ class Codegen {
             irbuilder.SetInsertPoint(header);
             irbuilder.CreateCondBr(withTemporaries([&] { return emitExpr(*repeat.cond); }), body, leave);
         }
+        // where a value the loop yields goes, which a loop with a header gives as a Some, and None when its header ends it
+        llvm::AllocaInst* result = carriesValue(repeat.type) ? makeAlloca(lower(repeat.type), "result") : nullptr;
         // leaving when the header says to frees what sema found has to be freed there
         if (leave) {
             irbuilder.SetInsertPoint(leave);
             dropAll(sema.dropsAt(&repeat));
+            if (result) irbuilder.CreateStore(makeVariant(*asSum(repeat.type), 1, {}), result);
             irbuilder.CreateBr(end);
         }
-        // only an infinite loop can yield a value, so only it needs somewhere to put one
-        llvm::AllocaInst* result = carriesValue(repeat.type) ? makeAlloca(lower(repeat.type), "result") : nullptr;
         exits.push_back(Exit{TargetKind::Loop, labelOf(repeat.name), end, result, temporaries.size(), &repeat, next});
         irbuilder.SetInsertPoint(body);
         if (debug) debug->enterScope(repeat.body->span);
@@ -2859,6 +3104,10 @@ class Codegen {
             return std::any_of(elems.begin(), elems.end(), [&](const PackPatternElem& elem) { return bindsView(*elem.pattern); });
         }
         if (pattern.kind == PatternKind::SetBuilder) return bindsView(*static_cast<const SetBuilderPattern&>(pattern).binder);
+        if (pattern.kind == PatternKind::Variant) {
+            auto& payload = static_cast<const VariantPattern&>(pattern).payload;
+            return payload && bindsView(*payload);
+        }
         if (pattern.kind != PatternKind::Binder) return false;
         Symbol* symbol = static_cast<const BinderPattern&>(pattern).decl;
         return symbol && symbol->isView;
@@ -2911,6 +3160,24 @@ class Codegen {
                 }
                 return;
             }
+            // a variant's payload is taken apart like a pack, which an arm that takes its subject only reaches once the tag says it holds it
+            case PatternKind::Variant: {
+                auto variant = sema.patternVariant(&pattern);
+                auto& payload = static_cast<VariantPattern&>(pattern).payload;
+                if (!variant || !payload || variant->second == nullptr) return;
+                SumSemaType& sum = *asSum(type);
+                llvm::Value* inside = isAddress ? payloadAddress(sum, value) : payloadOf(sum, value, variant->first);
+                bindParts(*payload, inside, variant->second, isAddress, guards);
+                return;
+            }
+            case PatternKind::SetBuilder:
+                bindParts(*static_cast<SetBuilderPattern&>(pattern).binder, value, type, isAddress, guards, what);
+                return;
+            // a literal or a range binds nothing, so what it matched is freed, like a part bound to _
+            case PatternKind::Literal:
+            case PatternKind::Range:
+                if (!isAddress && owns(type)) drop(value, type);
+                return;
             default:
                 return;
         }
@@ -3000,6 +3267,11 @@ public:
     // name is the module's name, the source file's stem, the source manager is only read, for trap messages and debug info, and the debug options say how much debug info to write
     Codegen(std::string_view name, SourceManager& m, const Sema& checked, DebugOptions debugOptions = {}) : module(std::make_unique<llvm::Module>(name, context)), irbuilder(context), symbolPrefix("cheri." + std::string(name)), manager(m), sema(checked) {
         if (debugOptions.level != DebugLevel::None) debug = std::make_unique<DebugInfo>(*module, manager.text(), std::move(debugOptions));
+    }
+    // says which machine the module is for before anything is emitted, since a sum is as big as its largest payload, which the machine decides
+    void target(const llvm::Triple& triple, const llvm::DataLayout& layout) {
+        module->setTargetTriple(triple);
+        module->setDataLayout(layout);
     }
     // makes cheri_run_test, which the test runtime calls with a test's number, its place among the tests, and which calls that test and returns, where a number that's no test's does nothing
     void emitTestRunner(const std::vector<Test>& tests) {

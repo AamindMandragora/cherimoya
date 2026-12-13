@@ -106,9 +106,9 @@ inline constexpr Code operatorOverloading{"N008", "5.3"};
 inline constexpr Code genericFunctions{"N009", "5.4"};
 // retired once destructuring was built, and kept so the code is never given out again
 inline constexpr Code destructuring{"N010", "3.2"};
-// a value yielded out of a loop with a header, which will make the loop a Maybe
+// retired once a loop with a header gave a Maybe of what it yields, and kept so the code is never given out again
 inline constexpr Code loopHeaderValue{"N011", "3.8"};
-// a variant pattern, which sums bring
+// retired once variant patterns were built, and kept so the code is never given out again
 inline constexpr Code variantPatterns{"N012", "3.6"};
 // retired once pack patterns were built, and kept so the code is never given out again
 inline constexpr Code packPatterns{"N013", "3.6"};
@@ -122,7 +122,7 @@ inline constexpr Code forEachLoops{"N016", "3.8"};
 inline constexpr Code extraOperators{"N017", "2.13"};
 // an assertion that a type follows a protocol
 inline constexpr Code protocolAssertions{"N018", "5.3"};
-// a sum, an enum, or a protocol, which 6.2 and 6.3 bring
+// a protocol, which generics bring
 inline constexpr Code typeDefinitions{"N019", "5.1"};
 // an import or an export, which modules bring
 inline constexpr Code modules{"N020", "8"};
@@ -138,7 +138,7 @@ inline constexpr Code slicing{"N024", "2.9"};
 inline constexpr Code calleeName{"N025", "2.2"};
 // old outside the refinements that will give it meaning
 inline constexpr Code oldValues{"N026", "5.2"};
-// constructing a variant, which sums bring
+// constructing from a path that isn't a type's or a variant's name, like another module's type, which modules bring
 inline constexpr Code construction{"N027", "2.4"};
 // retired once ranges were built, and kept so the code is never given out again
 inline constexpr Code ranges{"N028", "2.6"};
@@ -322,6 +322,20 @@ inline constexpr Code restOutsidePattern{"S120", "2.10"};
 inline constexpr Code constructArgument{"S121", "2.2"};
 // a field's value is given with '<-', since '->' is a record pattern's
 inline constexpr Code valueFieldArrow{"S122", "2.10"};
+// Maybe takes one or two types, and Some one
+inline constexpr Code maybeTypeArgs{"S123", "2.4"};
+// a variant two sums share, with nothing to say which one it is
+inline constexpr Code variantAmbiguous{"S124", "5.1"};
+// None with no Maybe expected to say which one it is
+inline constexpr Code noneType{"S125", "2.4"};
+// a variant that holds something, named without it
+inline constexpr Code variantPayload{"S126", "2.4"};
+// a variant that holds nothing, constructed from a pack
+inline constexpr Code variantEmpty{"S127", "2.4"};
+// a Maybe whose None holds an error, discarded with _ <-, which would drop the error
+inline constexpr Code errorDiscarded{"S128", "2.4"};
+// a missing value written the way another language writes it, like Option[T], Result[T, E], null, Some(x), or Err(e)
+inline constexpr Code maybeHabit{"S129", "2.4"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
 // retired once tuples were built, and kept so the code is never given out again
@@ -336,4 +350,6 @@ inline constexpr Code sliceYield{"N038", "2.9"};
 inline constexpr Code protocolType{"N039", "5.3"};
 // a type definition with generic parameters, which generics bring
 inline constexpr Code genericTypes{"N040", "5.4"};
+// moving a name out of a match whose arm also views what it matches, since moving out makes the arm's names own their parts
+inline constexpr Code takeViews{"N041", "3.6"};
 }
