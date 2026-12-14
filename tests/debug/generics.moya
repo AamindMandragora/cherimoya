@@ -1,0 +1,55 @@
+# dwarf: DW_AT_name	("id[i64]")
+# dwarf: DW_AT_name	("id[arr[i64]]")
+# dwarf: DW_AT_name	("pair[bool, f64]")
+# dwarf: DW_AT_name	("List[i64]")
+# dwarf: DW_AT_name	("size[i64]")
+# gdb: break generics.moya:42
+# gdb: break generics.moya:45
+# gdb: break generics.moya:54
+# gdb: break generics.moya:37
+# gdb: run
+# gdb: info args
+# gdb: backtrace
+# gdb: continue
+# gdb: info args
+# gdb: continue
+# gdb: info args
+# gdb: continue
+# gdb: info locals
+# gdb: whatis l
+# gdb: continue
+# gdb: info args
+# expect: id[i64] (a=5) at
+# expect: in start () at
+# expect: a = arr[i64] of 2 = {1, 2}
+# expect: pair[bool, f64] (a=true, b=2.5) at
+# expect: q = {first = 4, second = true}
+# expect: l = Cons[1, 0x
+# expect: type = const List[i64]
+# expect: l = @0x
+# checks how a debugger sees a generic's copies: each by its name and the types it was given, with its inputs as those types, and a generic type's values by their copy
+
+type Pair[A, B] <- [first :: A, second :: B];
+type List[T] <- Cons[T, ptr[List[T]]] | Nil;
+
+let [T] (l :: List[T]) -> size -> (n :: i64) {
+    match (l) {
+        Cons[_, rest] -> { 1 + size(rest[]) -| }
+        Nil -> { 0 -| }
+    } -|
+}
+let [T] (a :: unscoped T) -> id -> (r :: T) {
+    a -|
+}
+let [A, B] (a :: unscoped A, b :: unscoped B) -> pair -> (p :: [A, B]) {
+    [a, b] -|
+}
+
+let () -> start -> (code :: i64) {
+    let x <- id(5);
+    let s <- id(arr[i64]([1, 2]));
+    let p <- pair(true, 2.5);
+    let q <- Pair <- [first <- 4, second <- true];
+    let l <- Cons <- [1, ptr[List[i64]](Nil)];
+    size(l) + x - 6 -|
+}

@@ -661,13 +661,13 @@ public:
     Ownership(DiagnosticEngine& e, const Facts& f, std::unordered_map<const void*, std::vector<Symbol*>>& d, std::unordered_set<const AssignStmt*>& r)
         : engine(e), facts(f), drops(d), replaces(r) {}
 
-    // builds a function's graph from its body, with its unscoped inputs as the owners of its own scope along with its body's bindings, and works out its ownership
+    // builds a function's graph from its body, with its inputs that take over what they're given, scoped or unscoped, as the owners of its own scope along with its body's bindings, and works out its ownership
     void check(FnDecl& fn, std::string_view name) {
         function = name;
         current = newBlock();
         scopes.emplace_back();
         for (auto& input : fn.inputs) {
-            if (input.decl && facts.mustMove.count(input.decl)) {
+            if (input.decl && (facts.mustMove.count(input.decl) || input.decl->isScoped)) {
                 scopes.back().push_back(input.decl);
                 add(stepOf(Step::Bind, input.decl, input.decl->span));
             }

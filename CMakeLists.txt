@@ -30,6 +30,14 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/codegen/printers.py)
 configure_file(src/codegen/printers.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/printers.hpp @ONLY)
 
+# the prelude is cherimoya in a file of its own, embedded the same way
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/prelude/prelude.moya CHERI_PRELUDE)
+if(CHERI_PRELUDE MATCHES "\\)moya\"")
+  message(FATAL_ERROR "src/prelude/prelude.moya can't contain )moya\", which ends the raw string it's embedded in")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/prelude/prelude.moya)
+configure_file(src/prelude/prelude.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/prelude.hpp @ONLY)
+
 # every file in docs/errors explains one code, and they're embedded as raw strings keyed by the file's name, so cheri guide works offline
 file(GLOB CHERI_ERROR_DOCS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/docs/errors/*.md)
 set(CHERI_EXPLANATIONS "")

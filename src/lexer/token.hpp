@@ -19,7 +19,7 @@ enum class TokenKind {
     // scope keywords
     KwMatch, KwRepeat, KwChunk,
     // modes, qualifiers, handles, and addresses
-    KwUnscoped, KwPeek, KwMut, KwPtr, KwArr, KwAddr,
+    KwUnscoped, KwScoped, KwPeek, KwMut, KwPtr, KwArr, KwAddr,
     // place intrinsics
     KwTake, KwSwap, KwReplace,
     // verification keywords

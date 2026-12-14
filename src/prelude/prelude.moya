@@ -1,0 +1,12 @@
+# the prelude: what every program can use without importing it, written in cherimoya, where what the compiler gives a declaration here on top of what it says is noted on it
+
+# A value that may be missing, `Maybe[T]`, which is `Some[T] | None`, or a value or why there's none, `Maybe[T, E]`, which is `Some[T] | None[E]`.
+# A `T` flows into a `Maybe[T]` where one is expected, `let m :: Maybe[i64] <- 5;`, and a match takes it apart, `match (m) { Some[n] -> { ... } None -> { ... } }`, where a literal like `0 ->` matches `Some[0]`.
+# A `Maybe[T, E]` has to be matched, never discarded, so its error can't be ignored.
+# Built in: a `T` flowing into a `Maybe[T]` as its `Some`, a match narrowing it to `Some[T]`, and `Maybe[ptr[T]]` being the pointer, with `None` as null.
+type Maybe[T, E <- void] <-
+    # The variant of a `Maybe` that holds a value, `Some[T]`, made from a `T` where a `Maybe` is expected or with `Some <- [x]`, and matched with `Some[n]`.
+    # It's its own type, a `T` known to be there, which flows back into `T` and tells `Some[None]` from `None` in a `Maybe[Maybe[T]]`.
+    Some[T]
+    # The variant of a `Maybe` with no value. In a `Maybe[T]` it's written alone, `None`, and in a `Maybe[T, E]` it holds why there's no value, made with `None <- [e]` and matched with `None[e]`, or `None[_]` to ignore the reason on purpose.
+    | None[E];

@@ -20,4 +20,5 @@ Outline, not yet written.
 
 ## Leads To
 
+- Types that hold any type, like `Maybe` does
 - Functions as values, with closures

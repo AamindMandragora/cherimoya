@@ -829,3 +829,29 @@ let c :: addr[arr[i64]] <- d;
         type: (namedType
           name: (builtinType))))
     value: (identifier)))
+
+================================================================================
+A scoped input
+================================================================================
+
+let [T] (m :: scoped Maybe[T]) -> f -> () { }
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (functionDeclaration
+    generics: (genericParameters
+      (genericParameter
+        name: (identifier)))
+    parameters: (parameterList
+      (parameter
+        name: (identifier)
+        type: (modeType
+          type: (namedType
+            name: (identifier)
+            arguments: (typeArguments
+              (namedType
+                name: (identifier)))))))
+    name: (identifier)
+    outputs: (parameterList)
+    body: (block)))

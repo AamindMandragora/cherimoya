@@ -14604,6 +14604,10 @@
                 },
                 {
                   "type": "STRING",
+                  "value": "scoped"
+                },
+                {
+                  "type": "STRING",
                   "value": "peek"
                 },
                 {
@@ -14647,6 +14651,10 @@
                 {
                   "type": "STRING",
                   "value": "unscoped"
+                },
+                {
+                  "type": "STRING",
+                  "value": "scoped"
                 },
                 {
                   "type": "STRING",
@@ -15291,6 +15299,10 @@
       {
         "type": "STRING",
         "value": "unscoped"
+      },
+      {
+        "type": "STRING",
+        "value": "scoped"
       },
       {
         "type": "STRING",

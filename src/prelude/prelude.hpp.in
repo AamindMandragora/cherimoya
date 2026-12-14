@@ -1,0 +1,4 @@
+#pragma once
+
+// the prelude's text, which CMake fills in from prelude.moya, so the editor can show what it declares and open it
+inline const char* preludeSource = R"moya(@CHERI_PRELUDE@)moya";

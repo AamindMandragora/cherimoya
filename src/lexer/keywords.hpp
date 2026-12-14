@@ -19,6 +19,7 @@ inline const std::unordered_map<std::string_view, TokenKind>& keywordTable() {
         {"chunk",     TokenKind::KwChunk},
         // modes, qualifiers, handles, and addresses
         {"unscoped",  TokenKind::KwUnscoped},
+        {"scoped",    TokenKind::KwScoped},
         {"peek",      TokenKind::KwPeek},
         {"mut",       TokenKind::KwMut},
         {"ptr",       TokenKind::KwPtr},

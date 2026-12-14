@@ -77,8 +77,16 @@ class DiagnosticEngine {
     std::vector<Diagnostic> diagnostics;
     std::ostream* output;
 
+    // how many checks that report nothing are running, like a generic's copy, which only counts what it would have reported
+    size_t muting = 0;
+    size_t mutedErrors = 0;
+
     // records a diagnostic, then prints it formatted, if there's anywhere to print it
     void report(Code code, std::string_view message, Span span, std::vector<Note> notes, std::vector<Fix> fixes, bool isWarning) {
+        if (muting > 0) {
+            if (!isWarning) mutedErrors++;
+            return;
+        }
         diagnostics.push_back({code, std::string(message), span, std::move(notes), std::move(fixes), isWarning});
         if (output) *output << getErrorN(diagnostics.size() - 1) << std::endl;
     }
@@ -148,6 +156,16 @@ public:
     const std::vector<Diagnostic>& all() const { return diagnostics; }
 
     bool hadErrors() const { return errorCount() > 0; }
+
+    // runs a check whose diagnostics are dropped, and gives how many errors it would have reported
+    template <typename F>
+    size_t muted(F check) {
+        size_t before = mutedErrors;
+        muting++;
+        check();
+        muting--;
+        return mutedErrors - before;
+    }
 
     // the code of the first error, which the driver points cheri guide at, or nothing when there was none
     std::string_view firstErrorCode() const {

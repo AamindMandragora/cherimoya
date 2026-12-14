@@ -102,7 +102,7 @@ Anything else after a `\` is an error that lists the escapes. A `\u{...}` naming
 |---|---|
 | Declarations | `let` `type` `export` `import` |
 | Scopes | `match` `repeat` `chunk` |
-| Modes, qualifiers, handles, addresses | `unscoped` `peek` `mut` `ptr` `arr` `addr` |
+| Modes, qualifiers, handles, addresses | `unscoped` `scoped` `peek` `mut` `ptr` `arr` `addr` |
 | Place intrinsics | `take` `swap` `replace` |
 | Verification | `wit` `assert` `old` |
 | Literals | `true` `false` `indet` |
@@ -732,9 +732,9 @@ These are keywords written like calls, but they take **places, not values**, so 
 
 ### 4.1 Modes
 
-**Modes** (`unscoped`, `peek`, `wit`) say how a binding relates to its memory, and the **qualifier** `mut` says what can change.
+**Modes** (`unscoped`, `scoped`, `peek`, `wit`) say how a binding relates to its memory, and the **qualifier** `mut` says what can change.
 
-**Scoped** (the default, with no keyword) owns its memory, which is freed at the end of its scope unless the value was moved out first.
+**Scoped** (a binding's default, with no keyword) owns its memory, which is freed at the end of its scope unless the value was moved out first. An input with no mode borrows instead, so an input that owns what it's given this way says `scoped` (4.6), which is the only place the keyword goes: on a binding it's S133, since a binding already is, and so is an output, which its caller frees.
 
 **`unscoped`** owns heap memory that must be discharged before its scope ends. The ways to discharge it:
 
@@ -849,15 +849,28 @@ cherimoya requires 'a' to hold a value to use it, please assign it again after m
 - **Elements:** moving out of an element, `let p <- ps[0];`, is an error, since it would leave a hole the array frees. `take(ps[0])` does it (3.11).
 - **Top-level bindings** can't be moved, since any function can use them at any time: `cherimoya requires 'table' to be owned by a function to move it, please use it in place, since every function can use it`.
 - **Binders** borrow the subject they match, like an input, and the subject stays where it is while one is still used: `cherimoya requires 'b' to stay where it is while 'xs' borrows from it, please use 'xs' for the last time before this` (S086).
-- **Moving out of a match:** moving a binder, like yielding the array `Full[xs] -> { xs -| }` matched, moves the subject into that arm's names, which then own their parts as a destructuring's do, so the parts no name holds are freed as the arm starts, and the names it doesn't move are freed as it ends. The subject moves on that arm's path alone, so `let xs <- match (b) { Full[ys] -> { ys -| } Empty -> { arr[i64]([0]) -| } };` leaves `b` moved only where it was `Full`. The subject has to be something a `let` could move: a binding the function owns, or a value made for the match, which the arms that don't take it free. A borrowed input is `cherimoya requires 'b' to be owned to move 'ys' out of it, please declare it 'unscoped' to take it over`, an element waits for `take`, and an arm that also views the subject is N041.
+- **Moving out of a match:** moving a binder, like yielding the array `Full[xs] -> { xs -| }` matched, moves the subject into that arm's names, which then own their parts as a destructuring's do, so the parts no name holds are freed as the arm starts, and the names it doesn't move are freed as it ends. The subject moves on that arm's path alone, so `let xs <- match (b) { Full[ys] -> { ys -| } Empty -> { arr[i64]([0]) -| } };` leaves `b` moved only where it was `Full`. The subject has to be something a `let` could move: a binding the function owns, or a value made for the match, which the arms that don't take it free. A borrowed input is `cherimoya requires 'b' to be owned to move 'ys' out of it, please declare it 'scoped' to take it over`, an element waits for `take`, and an arm that also views the subject is N041.
 - **Matches and loops:** see 3.6 and 3.8.
 - Ownership violations are errors.
 
 ### 4.6 Inputs and outputs
 
-**An input borrows.** `total(xs)` lends `xs` for the call, so the caller still owns and frees it, and the callee works on it in place: it can read it, write its elements when they're `mut`, and pass it on to another call. It can't keep it, so moving, rebinding, or yielding it is an error: `cherimoya requires 'xs' to be owned to move it, please declare it 'unscoped' to take it over`. A borrowed input follows the peek rules (4.7).
+**An input borrows.** `total(xs)` lends `xs` for the call, so the caller still owns and frees it, and the callee works on it in place: it can read it, write its elements when they're `mut`, and pass it on to another call. It can't keep it, so moving, rebinding, or yielding it is an error: `cherimoya requires 'xs' to be owned to move it, please declare it 'scoped' to take it over`. A borrowed input follows the peek rules (4.7).
 
 **An `unscoped` input takes ownership.** `(xs :: unscoped arr[mut i64])` owns what it's given, so a call moves the caller's argument in, without saying so, the way a binding moves, and the caller can't use it until it's assigned again. The callee must discharge it (4.1), and binding it is one way, so `let given <- xs;` makes the callee's own binding the owner, which frees it at the end of its scope. One moved in only some arms of a match is an error on the others, since freeing it there would be letting it go. That is how a function hands an array back changed: `xs <- grow(xs);`.
+
+**A `scoped` input takes ownership and frees what it doesn't keep.** `(xs :: scoped arr[i64])` owns what it's given, so the caller's argument moves in as it does for `unscoped`, but the callee frees it wherever it isn't moved, the way a binding is freed at the end of its scope. It's for an input the function keeps on some paths and not others, like a `Maybe` it takes apart, keeping one variant's payload, or a value it stores only when it's new:
+
+```
+let [T] (m :: scoped Maybe[T], fallback :: scoped T) -> orElse -> (r :: T) {
+    match (m) {
+        Some[x] -> { x -| }
+        None -> { fallback -| }
+    } -|
+}
+```
+
+From the caller's side the two are the same, since the value is gone either way. `unscoped` adds a check inside the function that it's handed on, which is for a function whose job is to give it back, like `grow`, where freeing it would be a mistake. Moving a borrowed input suggests `scoped`, which never asks for more than the move. Only an input holding an array or a pointer can be either (S005), but a type parameter can be both, since it could be one.
 
 **Outputs move out.** A function can yield a handle it owns, one it made or took over, and the caller owns it from then on.
 
@@ -1019,17 +1032,32 @@ Every built-in method a type has comes from a protocol it follows: arrays have `
 ### 5.4 Generics
 
 ```
-let [T :: Ord] (a :: T, b :: T) -> max -> (m :: T) { ... }
-let [T, A :: Allocator & Default <- Global] () -> listNew -> (l :: List[T, A]) { ... }
-type List[T, A :: Allocator <- Global] <- [...];
+let [T] (a :: unscoped T) -> id -> (r :: T) { a -| }
+let [T, N :: i64u] (xs :: arr[N, T]) -> count -> (n :: i64u) { N -| }
+type Pair[A, B] <- [first :: A, second :: B];
+type List[T] <- Cons[T, ptr[List[T]]] | Nil;
+type Vec[N :: i64u] <- arr[N, f64];
 ```
 
-- **Generics are built on comptime.** A type is a value known while compiling, so a generic is an ordinary function or type the compiler evaluates with its comptime arguments (section 7).
-- **Bounds** use `::`. Intersection bounds use `&` and are compile-time only.
-- **Defaults** use `<-`.
-- **Parameters** may be types or comptime values. A lone name in a generic argument is a type when it names one. A literal or an expression like `N * 2` is a value.
-- **Explicit instantiation:** `alloc[T](...)`, `List[i64]`. Another language's angle brackets, `Option<i64>`, are `cherimoya uses '[...]' for a type's arguments instead of '<...>' as follows: Option[i64]` (P066), with a fix for each pair.
-- **Monomorphization:** every concrete use generates its own copy, one per combination of arguments and type-level witnesses.
+- **Parameters** go in brackets after `let` or a type's name. A bare name is a type parameter, and `N :: i64u` is a comptime integer, an integer of that type known when the program compiles. Any integer type works, but only an unsigned one can size an array (S134).
+- **Checked where it's written.** A generic's body is checked once, with each type parameter standing for a type it knows nothing about, so a mistake is reported in the generic, not in some call of it. A type parameter behaves like an owning type: it moves rather than copies, an input of it borrows, `(a :: unscoped T)` takes it over, and `(a :: scoped T)` takes it over and frees what it doesn't move on (4.6).
+- **A comptime integer reads as a value** in the body, `N`, which is a constant in each copy. `arr[N, T]` is a fixed array sized by it, as an input, an output, or made with `arr[N, T](fill)`. A length that only uses `N`, like `N + 1`, makes an `arr[T]` on the heap, in the generic and its copies alike. An index into an `arr[N, T]` is checked when the program runs.
+- **Arguments are worked out** from what a generic is given, then from the type its value is expected to be: `id(5)`, `count([1, 2, 3])`, `let n :: List[bool] <- Nil;`, `Pair <- [first <- 4, second <- true]`. They can also be written, `id[i64](5)`, `count[bool, 2](bs)`, and a generic type is always written with them where it's a type, `List[i64]`, `Vec[3]`. One nothing decides is S130, with how to write it.
+- **Comptime integers written in brackets** are values the program knows when it compiles, `filled[i64, 4](0)`, `shifted[-3]()`, or an immutable binding of one (S135), checked as the parameter's type.
+- **A generic type** can hold itself through a handle with its own parameters, `List[T]` inside `List[T]`, but not with other ones, `Nest[arr[T]]`, which would need copies without end (N040). A refinement over a type parameter waits for bounds (N040).
+- **Copies:** every combination of arguments a program uses gets its own copy, `id[i64]`, `count[bool, 2]`, `List[i64]`, which is what gdb shows.
+- **Brackets, not angles:** another language's angle brackets, `Option<i64>`, are `cherimoya uses '[...]' for a type's arguments instead of '<...>' as follows: Option[i64]` (P066), with a fix for each pair.
+- **Later:** bounds, `[T :: Ord]`, with `&` for several, arrive with protocols in 6.4, and defaults, `[A :: Allocator <- Global]`, with them (N043). A type as a value, `(T :: type)`, waits for the comptime evaluator in 6.5.
+
+#### The Prelude
+
+`src/prelude/prelude.moya` holds what every program can use without importing it, written in cherimoya. Today that's `Maybe`:
+
+```
+type Maybe[T, E <- void] <- Some[T] | None[E];
+```
+
+The compiler gives `Maybe` what no other sum has: a `T` flows into a `Maybe[T]` as its `Some`, a match narrows a `Maybe` to `Some[T]`, a `Maybe[ptr[T]]` is the pointer with `None` as null, and `Maybe[T]` is `Maybe[T, void]`, whose `None` holds nothing. The editor shows `Maybe`, `Some`, and `None` as the prelude declares them, with what it says about them, and opens the prelude on going to their definition.
 
 ### 5.5 Integers
 

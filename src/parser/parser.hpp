@@ -542,6 +542,7 @@ class Parser {
             case TokenKind::KwMut:
             case TokenKind::KwPeek:
             case TokenKind::KwUnscoped:
+            case TokenKind::KwScoped:
             case TokenKind::KwWit:
             case TokenKind::LBracket:
                 return true;
@@ -1237,6 +1238,7 @@ class Parser {
 
     // parses everything after let in [generics] (inputs) -> name -> (outputs) wit {obligations} body, where a member has no body, an extern ends with ;, and anything else has a block
     std::unique_ptr<FnDecl> parseFnDecl(const Token& start, bool member) {
+        size_t first = cursor;
         std::vector<GenericParam> generics;
         if (peek().kind == TokenKind::LBracket) generics = parseGenericParams();
         expect(codes::signatureShape, TokenKind::LParen, "'(' before the inputs in 'let (inputs) -> name -> (outputs) { body }'");
@@ -1264,7 +1266,10 @@ class Parser {
                 body = parseBlock(std::nullopt);
             }
         }
-        return std::make_unique<FnDecl>(std::move(generics), std::move(inputs), name, std::move(outputs), std::move(obligations), std::move(body), Span{start.loc, prevEnd()});
+        auto fn = std::make_unique<FnDecl>(std::move(generics), std::move(inputs), name, std::move(outputs), std::move(obligations), std::move(body), Span{start.loc, prevEnd()});
+        fn->tokens = &tokens;
+        fn->first = first;
+        return fn;
     }
 
     // parses one alternative of a sum: a name, with an optional payload of types, Rect[f64, f64], or of named values, Rect[w :: f64, h :: f64]
@@ -1439,6 +1444,12 @@ public:
         return parseStmts(TokenKind::Eof);
     }
 
+    // parses a function again from its own tokens, which gives a generic's copy a tree of its own with the same spans
+    std::unique_ptr<FnDecl> reparse(const FnDecl& fn) {
+        cursor = fn.first;
+        return parseFnDecl(tokens[fn.first - 1], false);
+    }
+
     // parses a type: modes and qualifiers in front, then a handle, a tuple or record, or a named type, then an optional refinement, where refinable is off for types in value position, since a { can't follow there
     std::unique_ptr<Type> parseType(bool refinable = true) {
         auto start = peek().loc;
@@ -1446,6 +1457,7 @@ public:
         switch (peek().kind) {
             // modes, with the type left to inference if none follows
             case TokenKind::KwUnscoped:
+            case TokenKind::KwScoped:
             case TokenKind::KwPeek:
             case TokenKind::KwWit: {
                 auto mode = advance();
@@ -1754,7 +1766,8 @@ public:
             case TokenKind::KwPtr:
             case TokenKind::KwPeek:
             case TokenKind::KwMut:
-            case TokenKind::KwUnscoped: {
+            case TokenKind::KwUnscoped:
+            case TokenKind::KwScoped: {
                 cursor--;
                 auto type = parseType(false);
                 auto span = type->span;

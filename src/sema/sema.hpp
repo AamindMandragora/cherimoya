@@ -4,12 +4,15 @@
 #include <deque>
 #include <unordered_set>
 #include "cfg.hpp"
+#include "codes/sema.hpp"
 #include "coverage.hpp"
 #include "context.hpp"
 #include "operators.hpp"
 #include "scope.hpp"
 #include "target.hpp"
 #include "ast.hpp"
+#include "parser.hpp"
+#include "type.hpp"
 
 // one place a name appears, where it's declared or used, and the symbol it means
 struct Use {
@@ -102,6 +105,51 @@ class Sema {
     // the value of every immutable binding whose initializer folds to an integer, which array sizes and constant indices can use
     std::unordered_map<const Symbol*, uint64_t> constants;
     std::vector<std::string_view> enclosing;
+    // each generic's parameters and each copy's, in order, where a type parameter is a type symbol, which in a copy names the type it was given, and a comptime integer is an immutable value of its integer type
+    std::unordered_map<const FnDecl*, std::vector<Symbol*>> genericParams;
+    // what stands for a comptime integer parameter's value in a type, like the N in arr[N, T], by the parameter's symbol
+    std::unordered_map<const Symbol*, ParamSemaType*> sizeParams;
+    // the value a copy's comptime integer parameter was given, by its symbol in the copy
+    std::unordered_map<const Symbol*, uint64_t> copyValues;
+    // the statements each generic is declared in, whose end is where its copies are checked, since its scope is still open there
+    std::unordered_map<const FnDecl*, const void*> declaredIn;
+    // every copy of a generic made so far, by the generic and the types it was given, the generic each comes from, and the copies still to check, where sema owns each copy's tree and its name
+    std::map<std::pair<const FnDecl*, std::vector<std::pair<SemaType*, uint64_t>>>, Symbol*> instances;
+    std::unordered_map<const FnDecl*, const FnDecl*> copyOf;
+    std::unordered_map<const FnDecl*, std::vector<FnDecl*>> copies;
+    std::vector<FnDecl*> pending;
+    std::vector<std::unique_ptr<FnDecl>> copyTrees;
+    std::deque<std::string> copyNames;
+    // the generics whose own check reported an error, whose copies aren't checked, and where each copy was first asked for, which is where its failure is reported
+    std::unordered_set<const FnDecl*> failed;
+    std::unordered_map<const FnDecl*, Span> askedAt;
+    size_t copying = 0;
+    // a comptime integer a generic is given: its value, or inside another generic, that generic's own parameter, whose value only its copies know
+    struct Size {
+        uint64_t value = 0;
+        ParamSemaType* param = nullptr;
+    };
+
+    // what a generic's call gives its parameters, by what stands for each: a type for each type parameter, and a size for each comptime integer
+    struct Given {
+        std::unordered_map<const SemaType*, SemaType*> types;
+        std::unordered_map<const SemaType*, Size> sizes;
+        bool empty() const { return types.empty() && sizes.empty(); }
+    };
+
+    // what a pack making a generic type's value has learned of its parameters, which it's checked against wherever they're known, and the parameters still being learned
+    struct Inferring {
+        Given bound;
+        std::unordered_set<const SemaType*> params;
+    };
+    Inferring* inferring = nullptr;
+    // each generic type's parameters, every copy of one made so far, by the generic and what it was given, the copies made before their generic's definition was resolved, whose definitions wait for it, the generic type whose definition is being resolved, and how deep copies are being made inside each other
+    std::unordered_map<const NamedSemaType*, std::vector<Symbol*>> typeParams;
+    std::map<std::pair<NamedSemaType*, std::vector<TypeArg>>, NamedSemaType*> typeCopies;
+    std::vector<NamedSemaType*> pendingTypes;
+    NamedSemaType* definingType = nullptr;
+    size_t copyDepth = 0;
+    bool isCopyTooDeep = false;
     // what sema learns about ownership as it checks each function, which the control-flow graph is built from once the function is checked, and the owning values made in the statements being checked that nothing has moved yet
     Facts facts;
     std::vector<Expr*> fresh;
@@ -309,7 +357,7 @@ class Sema {
             facts.moves.insert(&e);
             escaped.insert(symbol);
         } else if (!symbol->isOwned) {
-            std::string fix = symbol->kind == SymbolKind::Param ? "please declare it 'unscoped' to take it over" : symbol->isView ? "please move what it views instead" : "please move what it matched instead";
+            std::string fix = symbol->kind == SymbolKind::Param ? "please declare it 'scoped' to take it over" : symbol->isView ? "please move what it views instead" : "please move what it matched instead";
             engine.printError(codes::moveBorrowed, "cherimoya requires '" + name + "' to be owned to move it, " + fix, e.span, {{"'" + name + "' is declared here", symbol->span}});
         } else {
             (isAtCall ? facts.callMoves : facts.moves).insert(&e);
@@ -360,7 +408,7 @@ class Sema {
                 return true;
             }
             if (!owner->isOwned) {
-                std::string fix = owner->kind == SymbolKind::Param ? "please declare it 'unscoped' to take it over" : "please move what it matched instead";
+                std::string fix = owner->kind == SymbolKind::Param ? "please declare it 'scoped' to take it over" : "please move what it matched instead";
                 engine.printError(codes::moveBorrowed, "cherimoya requires '" + held + "' to be owned to move " + what + " out of it, " + fix, name.span, {{"'" + held + "' is declared here", owner->span}});
                 return true;
             }
@@ -489,6 +537,16 @@ class Sema {
         }
     }
 
+    // whether an expression fold could read uses a generic's comptime integer, in the generic, where it has no value, or in a copy, where it's a constant
+    bool usesSize(const Expr& e) {
+        if (e.kind == ExprKind::Identifier) {
+            const Symbol* symbol = static_cast<const IdentifierExpr&>(e).decl;
+            return sizeParams.count(symbol) > 0 || copyValues.count(symbol) > 0;
+        }
+        if (e.kind == ExprKind::Binary) return usesSize(*static_cast<const BinaryExpr&>(e).lhs) || usesSize(*static_cast<const BinaryExpr&>(e).rhs);
+        return false;
+    }
+
     // the N in arr[N, T], which has to be known when the program compiles: an integer literal, or an immutable binding whose initializer folds to one, where a bare name reaches sema as a type, since arr[A, T] could name an allocator
     std::optional<uint64_t> arraySize(const GenericArg& arg, Span span) {
         std::optional<uint64_t> size;
@@ -537,10 +595,16 @@ class Sema {
                 if (named.path.size() == 1 && named.path[0].text == "range") return resolveRange(named);
                 if (named.path.size() == 1 && (named.path[0].text == "Maybe" || named.path[0].text == "Some")) return resolveMaybe(named);
                 if (named.path.size() == 1) {
-                    if (SemaType* defined = scope->lookupType(named.path[0].text)) {
-                        uses.push_back({tokSpan(named.path[0]), asNamed(defined)->symbol, false});
-                        if (!named.args.empty()) return unsupported(codes::genericTypes, "generic types", t.span);
-                        return defined;
+                    if (Symbol* defined = scope->lookupTypeSymbol(named.path[0].text)) {
+                        uses.push_back({tokSpan(named.path[0]), defined, false});
+                        NamedSemaType* generic = asNamed(defined->type);
+                        if (generic && generic->isGeneric()) return resolveTypeCopy(generic, named);
+                        if (!named.args.empty()) {
+                            Span brackets{tokSpan(named.path[0]).end, t.span.end};
+                            engine.printError(codes::typeArgumentCount, "cherimoya requires '" + std::string(named.path[0].text) + "' to be given no types, please remove '" + textOf(brackets) + "', since it isn't generic", brackets, {}, {{"Remove '" + textOf(brackets) + "'", {{brackets, ""}}}});
+                            return context.semaError;
+                        }
+                        return defined->type;
                     }
                 }
                 // a type from another module waits for modules
@@ -576,6 +640,25 @@ class Sema {
                 bool isPointer = handle.handle.kind == TokenKind::KwPtr;
                 if (isPointer && handle.arg) return unsupported(codes::allocators, "allocators", t.span);
                 std::optional<uint64_t> size;
+                // arr[N, T] with a comptime integer parameter N is sized by it, which only an unsigned one can be
+                if (handle.arg && handle.arg->type && handle.arg->type->kind == TypeKind::Named) {
+                    auto& named = static_cast<NamedType&>(*handle.arg->type);
+                    if (named.args.empty() && named.path.size() == 1) {
+                        auto* symbol = scope->lookup(named.path[0].text);
+                        auto found = sizeParams.find(symbol);
+                        if (found != sizeParams.end()) {
+                            uses.push_back({named.span, symbol, false});
+                            auto& integerType = static_cast<IntSemaType&>(*symbol->type);
+                            if (integerType.isSigned) {
+                                engine.printError(codes::sizeUnsigned, "cherimoya requires '" + std::string(named.path[0].text) + "' to be unsigned to size an array, please declare it '[" + std::string(named.path[0].text) + " :: i64u]', since a size below 0 means nothing", named.span);
+                                return context.semaError;
+                            }
+                            SemaType* element = handle.inner ? resolveType(*handle.inner) : nullptr;
+                            if (element == nullptr || isPoisoned(element)) return context.semaError;
+                            return context.sizedArrayType(element, found->second);
+                        }
+                    }
+                }
                 if (handle.arg) {
                     size = arraySize(*handle.arg, handle.arg->value ? handle.arg->value->span : handle.arg->type->span);
                     if (!size) return context.semaError;
@@ -591,9 +674,18 @@ class Sema {
                 auto& mode = static_cast<const ModeType&>(t);
                 if (mode.mode.kind == TokenKind::KwWit) return unsupported(codes::witMode, "'wit'", t.span);
                 if (holder.empty()) return unsupported(codes::modePosition, "'" + std::string(mode.mode.text) + "' on anything but an input, a binding, or an output", t.span);
+                // a binding is already scoped, and an output is its caller's, so only an input can be scoped
+                if (mode.mode.kind == TokenKind::KwScoped && holder != "input") {
+                    std::string why = holder == "output" ? "an output is its caller's to free" : "a binding is already freed at the end of its scope";
+                    engine.printError(codes::scopedInput, "cherimoya requires 'scoped' to be on an input, please remove it, since " + why, tokSpan(mode.mode), {}, {{"Remove 'scoped'", {{Span{mode.mode.loc, mode.inner ? mode.inner->span.start : tokSpan(mode.mode).end}, ""}}}});
+                    return context.semaError;
+                }
                 SemaType* inner = mode.inner ? resolveType(*mode.inner) : nullptr;
-                if (mode.mode.kind == TokenKind::KwUnscoped && inner && !isPoisoned(inner) && !owns(inner)) {
-                    engine.printError(codes::unscopedOwns, "cherimoya requires an unscoped " + std::string(holder) + " to hold an array or a pointer, please remove 'unscoped'", tokSpan(mode.mode));
+                // a copy's type parameter can be an i64, which its generic was already checked as able to be anything
+                bool isTaking = mode.mode.kind == TokenKind::KwUnscoped || mode.mode.kind == TokenKind::KwScoped;
+                if (isTaking && copying == 0 && inner && !isPoisoned(inner) && !owns(inner)) {
+                    std::string word(mode.mode.text);
+                    engine.printError(codes::unscopedOwns, "cherimoya requires " + std::string(word == "scoped" ? "a scoped " : "an unscoped ") + std::string(holder) + " to hold an array or a pointer, please remove '" + word + "'", tokSpan(mode.mode));
                     return context.semaError;
                 }
                 return inner;
@@ -987,25 +1079,15 @@ class Sema {
                 if (fn.name.op != nullptr) unsupported(codes::operatorOverloading, "operator overloading", tokSpan(fn.name));
                 continue;
             }
-            if (!fn.generics.empty()) unsupported(codes::genericFunctions, "generic functions", fn.span);
-            std::vector<SemaType*> signature;
-            for (auto& p : fn.inputs) {
-                isResolvingInput = true;
-                if (p.type) habitSpan = Span{p.name.loc, p.type->span.end};
-                auto type = p.type ? resolveType(*p.type) : nullptr;
-                habitSpan.reset();
-                isResolvingInput = false;
-                // a view is passed as the address of what it views, which its signature says, and so is an input of an owning type, which borrows it, since it's a view without saying so
-                bool isBorrowed = type && !isPoisoned(type) && owns(type) && modeOf(p.type.get()) != TokenKind::KwUnscoped;
-                if (type && !isPoisoned(type) && (modeOf(p.type.get()) == TokenKind::KwPeek || isBorrowed)) type = context.viewType(type);
-                if (type == nullptr) {
-                    engine.printError(codes::signatureTyped, "cherimoya requires every parameter to have a type, please write '" + std::string(p.name.text) + " :: i64'", tokSpan(p.name));
-                    type = context.semaError;
-                }
-                signature.push_back(type);
+            // a generic's signature sees its type parameters
+            FunctionSemaType* type = nullptr;
+            if (fn.generics.empty()) {
+                type = signatureOf(fn);
+            } else {
+                declareGeneric(fn, &stmts);
+                withTypes(fn, [&] { type = signatureOf(fn); });
             }
-            signature.push_back(outputType(fn));
-            auto symbol = makeSymbol(fn.name.text, SymbolKind::Function, context.functionType(signature), {false}, tokSpan(fn.name));
+            auto symbol = makeSymbol(fn.name.text, SymbolKind::Function, type, {false}, tokSpan(fn.name));
             symbol->function = &fn;
             scope->insert(symbol);
             fn.decl = symbol;
@@ -1099,8 +1181,21 @@ class Sema {
         return modeOf(p.type.get()) == TokenKind::KwUnscoped;
     }
 
-    // the last pass for a function: its parameters, their defaults, and their refinements, its obligations, then its body in a scope of its own, and then its ownership, over its control-flow graph
+    // checks whether an input takes over what it's given, scoped or unscoped, so its caller's argument moves in
+    bool isTaking(const Param& p) {
+        return isUnscoped(p) || modeOf(p.type.get()) == TokenKind::KwScoped;
+    }
+
+    // checks a function, where a generic's body sees its type parameters, and one that reports an error isn't copied
     void checkFn(FnDecl& fn) {
+        if (fn.name.kind != TokenKind::Identifier || genericParams.count(&fn) == 0) return checkBody(fn);
+        size_t before = engine.errorCount();
+        withTypes(fn, [&] { checkBody(fn); });
+        if (engine.errorCount() > before) failed.insert(&fn);
+    }
+
+    // the last pass for a function: its parameters, their defaults, and their refinements, its obligations, then its body in a scope of its own, and then its ownership, over its control-flow graph
+    void checkBody(FnDecl& fn) {
         if (fn.name.kind != TokenKind::Identifier) return;
         // the signature was resolved when the function was hoisted, so its parameters and outputs are only ever reported once
         auto signature = static_cast<FunctionSemaType*>(fn.decl->type);
@@ -1116,9 +1211,11 @@ class Sema {
                 // an input that's a view has the type of what it views, and one that takes something over has to move it before the function ends
                 SemaType* type = unview(signature->params[i]);
                 if (p.fallback) checkDefault(*p.fallback, type);
-                bool isTakenOver = isUnscoped(p) && owns(type);
+                // a scoped input is freed wherever it isn't moved, like a binding, and an unscoped one has to be moved on
+                bool isTakenOver = isTaking(p) && owns(type);
                 auto param = makeSymbol(p.name.text, SymbolKind::Param, type, mutabilityOf(p.type.get(), type), tokSpan(p.name), isTakenOver);
-                if (isTakenOver) facts.mustMove.insert(param);
+                param->isScoped = isTakenOver && !isUnscoped(p);
+                if (isTakenOver && isUnscoped(p)) facts.mustMove.insert(param);
                 // an input holding addresses names places its caller keeps where they are, so it names itself
                 if (holdsAddress(type)) facts.views[param] = {Path{param, {}}};
                 if (asView(signature->params[i])) {
@@ -1846,8 +1943,9 @@ private:
                 unsupported(codes::typeDefinitions, "protocols", decl->span);
                 continue;
             }
-            if (!decl->generics.empty()) {
-                unsupported(codes::genericTypes, "generic types", decl->span);
+            // a refinement's condition over a generic's parameters waits for bounds, which say what they can do
+            if (!decl->generics.empty() && decl->form == TypeForm::Refinement) {
+                unsupported(codes::genericTypes, "a refinement with a generic's parameters", decl->span);
                 continue;
             }
             bool isSum = decl->form == TypeForm::Sum || decl->form == TypeForm::Enum;
@@ -1857,31 +1955,55 @@ private:
             scope->insertType(named->symbol);
             decl->named = named;
             defined.push_back(named);
+            // a generic type's arguments are its own parameters, a type for each type parameter and what stands for each comptime integer
+            if (!decl->generics.empty()) {
+                typeParams[named] = declareParams(decl->generics);
+                for (Symbol* param : typeParams[named]) {
+                    named->args.push_back(param->kind == SymbolKind::Type ? TypeArg{param->type, 0, nullptr} : TypeArg{nullptr, 0, sizeParams[param]});
+                }
+            }
             if (isSum) declareVariants(*decl, named);
         }
         // what each is made of, where a refinement's predicate, or a product's invariant, is checked with the definition's statement, once the functions it can call are declared
         std::unordered_map<NamedSemaType*, SemaType*> bases;
         for (NamedSemaType* named : defined) {
-            if (named->form == NamedForm::Sum) {
-                bases[named] = resolveSum(*named->decl, named);
+            auto resolve = [&] {
+                if (named->form == NamedForm::Sum) {
+                    bases[named] = resolveSum(*named->decl, named);
+                    return;
+                }
+                const Type* rhs = named->decl->rhs.get();
+                if (rhs && rhs->kind == TypeKind::Refined) rhs = static_cast<const RefinedType&>(*rhs).inner.get();
+                isDefiningProduct = named->form == NamedForm::Product;
+                SemaType* base = rhs ? resolveType(*rhs) : nullptr;
+                isDefiningProduct = false;
+                bases[named] = base ? base : context.semaError;
+            };
+            // a generic type's definition names its parameters
+            if (!named->isGeneric()) {
+                resolve();
                 continue;
             }
-            const Type* rhs = named->decl->rhs.get();
-            if (rhs && rhs->kind == TypeKind::Refined) rhs = static_cast<const RefinedType&>(*rhs).inner.get();
-            isDefiningProduct = named->form == NamedForm::Product;
-            SemaType* base = rhs ? resolveType(*rhs) : nullptr;
-            isDefiningProduct = false;
-            bases[named] = base ? base : context.semaError;
+            definingType = named;
+            withTypeParams(named, resolve);
+            definingType = nullptr;
         }
         for (NamedSemaType* named : defined) {
             std::unordered_set<SemaType*> seen;
             if (holdsItself(bases[named], named, bases, seen)) {
-                std::string name = named->name;
+                std::string name = named->toString();
                 engine.printError(codes::typeHoldsItself, "cherimoya requires a type to hold itself only through a handle, please hold it as 'ptr[" + name + "]' or 'arr[" + name + "]', since '" + name + "' would never end", tokSpan(named->decl->name));
                 bases[named] = context.semaError;
             }
         }
         for (NamedSemaType* named : defined) named->base = bases[named];
+        // copies asked for before their generic's definition was resolved are made of it now, which can ask for more, whose generics are resolved
+        while (!pendingTypes.empty()) {
+            NamedSemaType* copy = pendingTypes.back();
+            pendingTypes.pop_back();
+            if (copy->origin->base) resolveCopy(copy);
+            else copy->base = context.semaError;
+        }
     }
 
     // checks whether a type holds a named type in itself, directly or through other definitions in the same list, but not through a handle, whose memory is somewhere else
@@ -1889,9 +2011,13 @@ private:
         if (type == nullptr || !seen.insert(type).second) return type == target;
         if (type == target) return true;
         switch (type->kind) {
+            // a copy of a generic type holds what its generic does
             case SemaTypeKind::Named: {
-                auto found = bases.find(static_cast<NamedSemaType*>(type));
-                SemaType* base = found != bases.end() ? found->second : static_cast<NamedSemaType*>(type)->base;
+                NamedSemaType* named = static_cast<NamedSemaType*>(type);
+                if (named->origin) named = named->origin;
+                if (named == target) return true;
+                auto found = bases.find(named);
+                SemaType* base = found != bases.end() ? found->second : named->base;
                 return holdsItself(base, target, bases, seen);
             }
             case SemaTypeKind::Array:
@@ -2007,6 +2133,7 @@ private:
         for (auto& s : stmts) {
             if (auto fn = fnOf(s.get())) checkFn(*fn);
         }
+        checkCopies(&stmts);
         return completes;
     }
 
@@ -2550,7 +2677,7 @@ private:
                         replaces.insert(&assign);
                     } else if (symbol && !symbol->isOwned) {
                         std::string name(symbol->name);
-                        std::string fix = symbol->kind == SymbolKind::Param ? "please declare it 'unscoped' to take it over" : "please assign what it matched instead";
+                        std::string fix = symbol->kind == SymbolKind::Param ? "please declare it 'scoped' to take it over" : "please assign what it matched instead";
                         engine.printError(codes::replaceBorrowed, "cherimoya requires '" + name + "' to be owned to replace it, " + fix, assign.place->span, {{"'" + name + "' is declared here", symbol->span}});
                     } else if (symbol) {
                         escaped.insert(symbol);
@@ -3057,7 +3184,6 @@ private:
         return inner->kind == ExprKind::IntLiteral || inner->kind == ExprKind::FloatLiteral ? inner : nullptr;
     }
 
-    // checks whether an expression is a number literal, possibly negated, a char literal, or a bool literal, which takes its type from around it instead of deciding one
     // whether an expression names a variant, alone or constructed, which takes its sum from where it goes
     bool isVariantName(const Expr& e) {
         const Expr* named = e.kind == ExprKind::Construct ? static_cast<const ConstructExpr&>(e).target.get() : &e;
@@ -3067,6 +3193,7 @@ private:
         return name == "Some" || name == "None" || !scope->lookupVariants(name).empty();
     }
 
+    // checks whether an expression is a number literal, possibly negated, a char literal, or a bool literal, which takes its type from around it instead of deciding one
     bool isLiteral(const Expr& e) {
         // indet is only ever a tool, so it decides the type the way a binding would
         if (e.kind == ExprKind::BoolLiteral && static_cast<const BoolLiteralExpr&>(e).isIndet) return false;
@@ -3309,6 +3436,12 @@ private:
         }
         lengths[&callee] = length;
         SemaType* result = size ? static_cast<SemaType*>(context.arrayType(element, *size)) : context.handleType(HandleKind::Array, element);
+        // a length that's exactly a comptime integer makes an arr[N, T], which a copy has already folded, and any other length using one, like N + 1, makes an arr[T] in the generic and its copies alike, since the generic couldn't know its size
+        if (length->kind == ExprKind::Identifier && sizeParams.count(static_cast<IdentifierExpr&>(*length).decl)) {
+            result = context.sizedArrayType(element, sizeParams[static_cast<IdentifierExpr&>(*length).decl]);
+        } else if (length->kind != ExprKind::Identifier && usesSize(*length)) {
+            result = context.handleType(HandleKind::Array, element);
+        }
         callee.type = result;
         if (args.empty()) {
             if (!hasDefault(element)) {
@@ -3615,7 +3748,7 @@ private:
             engine.printError(codes::valueFieldArrow, "cherimoya uses '<-' for a field's value instead of '->' as follows: [" + std::string(e.name->text) + " <- " + textOf(e.value->span) + "]", arrow, {}, {{"Use '<-'", {{arrow, "<-"}}}});
         }
         size_t named = std::count_if(pack.elems.begin(), pack.elems.end(), [](const Elem& e) { return e.name.has_value(); });
-        if (named == pack.elems.size() && named > 0) return checkNamedPack(pack, expected);
+        if (named == pack.elems.size() && named > 0) return checkNamedPack(pack, expected, inferring);
         if (named > 0) {
             for (auto& e : pack.elems) {
                 if (e.name) continue;
@@ -3625,7 +3758,9 @@ private:
             for (auto& e : pack.elems) checkExpr(*e.value);
             return context.semaError;
         }
-        // a tuple expected where the pack goes says each element's type
+        // a tuple expected where the pack goes says each element's type, where what a generic's parameters are is learned from the elements that hold them
+        Inferring* infer = inferring;
+        inferring = nullptr;
         if (TupleSemaType* tuple = asTuple(expected)) {
             if (pack.elems.size() != tuple->elements.size()) {
                 engine.printError(codes::typeMismatch, "cherimoya expected " + std::to_string(tuple->elements.size()) + " values for '" + tuple->toString() + "', got " + std::to_string(pack.elems.size()) + " instead", pack.span);
@@ -3633,16 +3768,22 @@ private:
             }
             bool isPoisonedPack = false;
             for (size_t i = 0; i < pack.elems.size(); i++) {
-                SemaType* type = checkExpr(*pack.elems[i].value, tuple->elements[i]);
+                SemaType* wanted = inferredWant(tuple->elements[i], infer);
+                SemaType* type = checkExpr(*pack.elems[i].value, wanted);
                 if (isPoisoned(type)) { isPoisonedPack = true; continue; }
-                if (!isCompatible(tuple->elements[i], type, pack.elems[i].value.get())) {
-                    mismatch(tuple->elements[i], type, pack.elems[i].value->span);
+                if (wanted == nullptr) {
+                    unify(tuple->elements[i], type, infer->bound);
+                    wanted = inferredWant(tuple->elements[i], infer);
+                    if (wanted == nullptr) continue;
+                }
+                if (!isCompatible(wanted, type, pack.elems[i].value.get())) {
+                    mismatch(wanted, type, pack.elems[i].value->span);
                     isPoisonedPack = true;
                 }
             }
             if (isPoisonedPack) return context.semaError;
             for (auto& e : pack.elems) consume(*e.value);
-            return tuple;
+            return infer ? substitute(tuple, infer->bound) : tuple;
         }
         // an array expected where the pack goes, fixed or on the heap, like a borrowed input it's lent to, gives every element its type
         SemaType* element = asArray(expected) ? asArray(expected)->element : asHeapArray(expected) ? asHeapArray(expected)->element : nullptr;
@@ -3655,11 +3796,22 @@ private:
         auto hinted = packHints.find(&pack);
         std::vector<SemaType*> elements;
         bool isNever = false;
+        // an array whose element holds a generic's parameters, as [T, T] is, learns them from its first element
+        SemaType* generic = infer ? element : nullptr;
+        if (generic) element = inferredWant(generic, infer);
         for (size_t i = 0; i < pack.elems.size(); i++) {
             auto& value = *pack.elems[i].value;
             SemaType* wanted = element ? element : hinted != packHints.end() ? hinted->second[i] : nullptr;
             SemaType* type = checkExpr(value, wanted);
             if (isPoisoned(type)) return context.semaError;
+            if (generic && element == nullptr) {
+                unify(generic, type, infer->bound);
+                element = inferredWant(generic, infer);
+                if (element == nullptr) {
+                    mismatch(generic, type, value.span);
+                    return context.semaError;
+                }
+            }
             if (type == context.semaVoid) {
                 engine.printError(codes::bindingVoid, "cherimoya requires a pack's element to be a value, please write it as its own statement instead", value.span);
                 return context.semaError;
@@ -3678,7 +3830,7 @@ private:
     }
 
     // checks a named pack, [x <- 1.0, y <- 2.0], which is a record: the one expected where it goes, whose fields it names in any order, with a defined product's defaults for the ones it leaves out, or otherwise its own, in the order it's written
-    SemaType* checkNamedPack(PackExpr& pack, SemaType* expected) {
+    SemaType* checkNamedPack(PackExpr& pack, SemaType* expected, Inferring* infer = nullptr) {
         TupleSemaType* record = asTuple(expected);
         if (record && !record->isRecord()) record = nullptr;
         std::vector<std::string> names;
@@ -3718,9 +3870,14 @@ private:
             }
             isGiven[*at] = true;
             layout.positions.push_back(*at);
-            SemaType* wanted = record->elements[*at];
+            SemaType* wanted = inferredWant(record->elements[*at], infer);
             SemaType* type = checkExpr(*e.value, wanted);
             if (isPoisoned(type)) { isWrong = true; continue; }
+            if (wanted == nullptr) {
+                unify(record->elements[*at], type, infer->bound);
+                wanted = inferredWant(record->elements[*at], infer);
+                if (wanted == nullptr) continue;
+            }
             if (!isCompatible(wanted, type, e.value.get())) {
                 mismatch(wanted, type, e.value->span);
                 isWrong = true;
@@ -3739,7 +3896,7 @@ private:
         if (isWrong) return context.semaError;
         for (auto& e : pack.elems) consume(*e.value);
         packLayouts[&pack] = layout;
-        return record;
+        return infer ? substitute(record, infer->bound) : record;
     }
 
     // the default a defined product gives its field, or null when it has none
@@ -3910,15 +4067,722 @@ private:
             return context.semaError;
         }
         if (!array) return heap->element;
-        if (auto value = fold(at); value && *value >= array->size) {
+        // a constant index past the end is caught here, but an array sized by a comptime integer only has a size in each copy, where it's checked when the program runs, like any other index
+        if (auto value = fold(at); value && !array->sizeParam && copying == 0 && *value >= array->size) {
             engine.printError(codes::indexBounds, "cherimoya expected an index below " + std::to_string(array->size) + " into '" + textOf(index.object->span) + "', got " + std::to_string(*value) + " instead", at.span);
             return context.semaError;
         }
         return array->element;
     }
 
+    // a function's signature: each input's type, as it's passed, then what it yields
+    FunctionSemaType* signatureOf(FnDecl& fn) {
+        std::vector<SemaType*> signature;
+        for (auto& p : fn.inputs) {
+            isResolvingInput = true;
+            if (p.type) habitSpan = Span{p.name.loc, p.type->span.end};
+            auto type = p.type ? resolveType(*p.type) : nullptr;
+            habitSpan.reset();
+            isResolvingInput = false;
+            if (type == nullptr) {
+                engine.printError(codes::signatureTyped, "cherimoya requires every parameter to have a type, please write '" + std::string(p.name.text) + " :: i64'", tokSpan(p.name));
+                type = context.semaError;
+            }
+            signature.push_back(passedAs(p, type));
+        }
+        signature.push_back(outputType(fn));
+        return context.functionType(signature);
+    }
+
+    // a view is passed as the address of what it views, which its signature says, and so is an input of an owning type, which borrows it, since it's a view without saying so
+    SemaType* passedAs(const Param& p, SemaType* type) {
+        if (isPoisoned(type)) return type;
+        bool isBorrowed = owns(type) && !isTaking(p);
+        return modeOf(p.type.get()) == TokenKind::KwPeek || isBorrowed ? context.viewType(type) : type;
+    }
+
+    // whether a function is a generic's definition, which takes type parameters, rather than one of its copies
+    bool isGeneric(const FnDecl& fn) const {
+        return genericParams.count(&fn) > 0 && copyOf.count(&fn) == 0;
+    }
+
+    // declares a generic function's parameters, and the statements it's declared in
+    void declareGeneric(FnDecl& fn, const void* statements) {
+        genericParams[&fn] = declareParams(fn.generics);
+        declaredIn[&fn] = statements;
+    }
+
+    // declares a generic function's or type's parameters, each a type its body knows nothing about or a comptime integer whose value it doesn't know, where what a parameter can't have yet is reported
+    std::vector<Symbol*> declareParams(const std::vector<GenericParam>& generics) {
+        std::vector<Symbol*> params;
+        for (auto& param : generics) {
+            if (param.fallback) unsupported(codes::genericBounds, "defaults for a generic's parameters", param.fallback->type ? param.fallback->type->span : param.fallback->value->span);
+            // [N :: i64u] is a comptime integer, since its one bound names an integer type
+            IntSemaType* integer = nullptr;
+            if (param.bounds.size() == 1 && param.bounds[0]->kind == TypeKind::Named) {
+                auto& named = static_cast<const NamedType&>(*param.bounds[0]);
+                if (named.path.size() == 1 && named.args.empty()) {
+                    integer = context.intType(named.path[0].text);
+                }
+            }
+            // an immutable value of that type, with what stands for its value in a type like arr[N, T]
+            if (integer) {
+                Symbol* integerSymbol = makeSymbol(param.name.text, SymbolKind::Binding, integer, {false}, tokSpan(param.name));
+                sizeParams[integerSymbol] = context.paramType(param.name.text);
+                params.push_back(integerSymbol);
+                continue;
+            }
+            // any other bound waits for protocols, and the parameter is a type anyway, so the rest of the generic is still checked
+            if (!param.bounds.empty()) unsupported(codes::genericBounds, "bounds on a generic's parameters", {param.bounds.front()->span.start, param.bounds.back()->span.end});
+            params.push_back(makeSymbol(param.name.text, SymbolKind::Type, context.paramType(param.name.text), {false}, tokSpan(param.name)));
+        }
+        return params;
+    }
+
+    // runs a check of a generic or its copy in a scope that names its type parameters, as themselves or as the types a copy was given
+    // a parameter named twice is reported where the signature is checked, and the body only sees the first
+    template <typename F>
+    void withTypes(const FnDecl& fn, F body) {
+        bool isSignature = fn.decl == nullptr;
+        inScope(fn.span, [&] {
+            auto& params = genericParams[&fn];
+            for (size_t i = 0; i < params.size(); i++) {
+                bool isRepeated = std::any_of(params.begin(), params.begin() + i, [&](Symbol* earlier) { return earlier->name == params[i]->name; });
+                if (!isSignature && isRepeated) continue;
+                // a type parameter is named among types, and a comptime integer among values
+                if (params[i]->kind == SymbolKind::Type) {
+                    scope->insertType(params[i]);
+                    continue;
+                }
+                scope->insert(params[i]);
+                // in a copy, a comptime integer is a constant, which folds where a value has to be known, like an array's size
+                if (auto value = copyValues.find(params[i]); value != copyValues.end()) {
+                    scope->insertConstant(params[i]->name, value->second);
+                    constants[params[i]] = value->second;
+                }
+            }
+            body();
+        });
+    }
+
+    // the type a definition names, which a type parameter isn't, since it could be any type
+    SemaType* definedType(std::string_view name) {
+        SemaType* type = scope->lookupType(name);
+        return asNamed(type) ? type : nullptr;
+    }
+
+    // the brackets of a generic's call with its types written, f[i64](x), or null for any other callee
+    IndexExpr* writtenTypes(Expr& callee) {
+        if (callee.kind != ExprKind::Index) return nullptr;
+        auto& index = static_cast<IndexExpr&>(callee);
+        if (index.object->kind != ExprKind::Identifier) return nullptr;
+        Symbol* found = scope->lookup(static_cast<IdentifierExpr&>(*index.object).name);
+        return found && found->kind == SymbolKind::Function && found->function ? &index : nullptr;
+    }
+
+    // the type written between a generic's brackets: a built-in type, a defined type or a type parameter by its name, or null where it's anything else, which is reported
+    SemaType* typeArgument(Expr& arg, std::string_view generic) {
+        if (arg.kind == ExprKind::TypeExpr) return resolveType(*static_cast<TypeExprExpr&>(arg).typeExpr);
+        if (arg.kind == ExprKind::Identifier) {
+            auto& id = static_cast<IdentifierExpr&>(arg);
+            if (Symbol* defined = scope->lookupTypeSymbol(id.name)) {
+                uses.push_back({id.span, defined, false});
+                return defined->type;
+            }
+        }
+        engine.printError(codes::typeArgument, "cherimoya expected a type between the brackets of '" + std::string(generic) + "[...]', got '" + textOf(arg.span) + "' instead", arg.span);
+        return nullptr;
+    }
+
+
+    // what a pack's element is expected to be, its type with what's been learned in place of the parameters, or nothing while it still holds one that hasn't
+    SemaType* inferredWant(SemaType* type, Inferring* infer) {
+        if (infer == nullptr) return type;
+        SemaType* known = substitute(type, infer->bound);
+        return holdsParam(known, &infer->params) ? nullptr : known;
+    }
+
+    // what stands for each of a generic type's parameters
+    std::unordered_set<const SemaType*> paramsOf(NamedSemaType* generic) {
+        std::unordered_set<const SemaType*> params;
+        for (Symbol* param : typeParams[generic]) params.insert(param->kind == SymbolKind::Type ? param->type : sizeParams[param]);
+        return params;
+    }
+
+    // the copy of a generic type what's been learned asks for, or the error type where a parameter is still unknown, which is reported with how to say it, where made is the value being made, like 'Nil'
+    SemaType* copyFrom(NamedSemaType* generic, const Given& bound, const std::string& made, Span span) {
+        std::vector<TypeArg> args;
+        std::string example = generic->name + "[";
+        auto& params = typeParams[generic];
+        for (size_t i = 0; i < params.size(); i++) example += (i ? ", " : "") + std::string(params[i]->kind == SymbolKind::Type ? "i64" : "3");
+        example += "]";
+        for (Symbol* param : params) {
+            if (param->kind == SymbolKind::Type) {
+                if (auto found = bound.types.find(param->type); found != bound.types.end()) {
+                    args.push_back({found->second, 0, nullptr});
+                    continue;
+                }
+            } else if (auto found = bound.sizes.find(sizeParams[param]); found != bound.sizes.end()) {
+                args.push_back({nullptr, found->second.value, found->second.param});
+                continue;
+            }
+            engine.printError(codes::typeArgumentKnown, "cherimoya requires '" + std::string(param->name) + "' to be known to make '" + made + "', please say which '" + generic->toString() + "' it is, like '(" + (made.find(" <- ") == std::string::npos ? made : "(" + made + ")") + " :: " + example + ")', since nothing it holds or is expected to be says what it is", span);
+            return context.semaError;
+        }
+        return typeCopy(generic, args);
+    }
+
+    // a comptime integer as it's written, as its type reads it, so a signed one can be below 0, or the parameter it is
+    std::string sizeText(const Symbol& param, Size size) {
+        if (size.param) return size.param->toString();
+        return static_cast<IntSemaType*>(param.type)->isSigned ? std::to_string(static_cast<int64_t>(size.value)) : std::to_string(size.value);
+    }
+
+    // runs a resolution of a generic type's definition in a scope that names its parameters
+    template <typename F>
+    void withTypeParams(NamedSemaType* generic, F body) {
+        inScope(generic->decl->span, [&] {
+            for (Symbol* param : typeParams[generic]) {
+                if (param->kind == SymbolKind::Type) scope->insertType(param);
+                else scope->insert(param);
+            }
+            body();
+        });
+    }
+
+    // what a copy of a generic type gives each of its parameters
+    Given givenFor(NamedSemaType* generic, const std::vector<TypeArg>& args) {
+        Given given;
+        auto& params = typeParams[generic];
+        for (size_t i = 0; i < params.size() && i < args.size(); i++) {
+            if (params[i]->kind == SymbolKind::Type) given.types[params[i]->type] = args[i].type;
+            else given.sizes[sizeParams[params[i]]] = Size{args[i].value, args[i].size};
+        }
+        return given;
+    }
+
+    // the copy of a generic type given these arguments, which is the generic itself when they're its own parameters, and is made once, before what it's made of, so a type that holds itself finds its copy already there
+    NamedSemaType* typeCopy(NamedSemaType* generic, const std::vector<TypeArg>& args) {
+        if (args == generic->args) return generic;
+        auto key = std::make_pair(generic, args);
+        if (auto found = typeCopies.find(key); found != typeCopies.end()) return found->second;
+        auto& params = typeParams[generic];
+        std::string name = generic->name + "[";
+        for (size_t i = 0; i < args.size(); i++) name += (i ? ", " : "") + (args[i].type ? args[i].type->toString() : sizeText(*params[i], Size{args[i].value, args[i].size}));
+        NamedSemaType* copy = context.namedType(name + "]", generic->form, generic->decl);
+        copy->origin = generic;
+        copy->args = args;
+        copy->symbol = generic->symbol;
+        typeCopies.emplace(key, copy);
+        if (generic->base) resolveCopy(copy);
+        else pendingTypes.push_back(copy);
+        return copy;
+    }
+
+    // what a copy of a generic type is made of, its generic's definition with what it was given in place of its parameters, where types that hold each other with ever bigger arguments would never end
+    void resolveCopy(NamedSemaType* copy) {
+        if (copyDepth >= 64) {
+            if (!isCopyTooDeep) unsupported(codes::genericTypes, "generic types that hold each other with other arguments", tokSpan(copy->decl->name));
+            isCopyTooDeep = true;
+            copy->base = context.semaError;
+            return;
+        }
+        copyDepth++;
+        copy->base = substitute(copy->origin->base, givenFor(copy->origin, copy->args));
+        copyDepth--;
+    }
+
+    // the copy a generic type's name and brackets ask for, Box[i64], where each type parameter takes a type, and each comptime integer a value the program knows when it compiles, or inside another generic, its own comptime integer
+    SemaType* resolveTypeCopy(NamedSemaType* generic, const NamedType& named) {
+        auto& params = typeParams[generic];
+        std::string name(named.path[0].text);
+        // the example gives a type for each type parameter and a number for each comptime integer
+        if (named.args.size() != params.size()) {
+            std::string example = name + "[";
+            for (size_t i = 0; i < params.size(); i++) example += (i ? ", " : "") + std::string(params[i]->kind == SymbolKind::Type ? "i64" : "3");
+            engine.printError(codes::typeArgumentCount, "cherimoya requires '" + generic->toString() + "' to be given its parameters, please write them, like '" + example + "]'", named.span);
+            return context.semaError;
+        }
+        std::vector<TypeArg> args;
+        for (size_t i = 0; i < params.size(); i++) {
+            auto& arg = named.args[i];
+            Span span = arg.type ? arg.type->span : arg.value->span;
+            if (params[i]->kind == SymbolKind::Type) {
+                if (!arg.type) {
+                    engine.printError(codes::typeArgument, "cherimoya expected a type for '" + std::string(params[i]->name) + "' between the brackets of '" + name + "[...]', got '" + textOf(span) + "' instead", span);
+                    return context.semaError;
+                }
+                SemaType* type = resolveType(*arg.type);
+                if (type == nullptr || isPoisoned(type)) return context.semaError;
+                args.push_back({type, 0, nullptr});
+                continue;
+            }
+            // a bare name is read as a type, so a comptime integer or a constant written by name is found here
+            if (arg.type) {
+                const NamedType* bare = arg.type->kind == TypeKind::Named ? &static_cast<const NamedType&>(*arg.type) : nullptr;
+                Symbol* symbol = bare && bare->path.size() == 1 && bare->args.empty() ? scope->lookup(bare->path[0].text) : nullptr;
+                if (auto found = sizeParams.find(symbol); symbol && found != sizeParams.end()) {
+                    uses.push_back({span, symbol, false});
+                    if (symbol->type != params[i]->type) {
+                        mismatch(params[i]->type, symbol->type, span);
+                        return context.semaError;
+                    }
+                    args.push_back({nullptr, 0, found->second});
+                    continue;
+                }
+                // a constant is known before its symbol is, since constants are hoisted for signatures like this one
+                if (auto value = bare ? scope->lookupConstant(bare->path[0].text) : std::nullopt) {
+                    if (symbol) uses.push_back({span, symbol, false});
+                    args.push_back({nullptr, *value, nullptr});
+                    continue;
+                }
+                engine.printError(codes::typeArgument, "cherimoya expected a value for '" + std::string(params[i]->name) + "' between the brackets of '" + name + "[...]', got the type '" + textOf(span) + "' instead", span);
+                return context.semaError;
+            }
+            auto value = comptimeValue(*arg.value, *params[i], name);
+            if (!value) return context.semaError;
+            args.push_back({nullptr, *value, nullptr});
+        }
+        // inside its own definition, a generic type only names itself with its own parameters, List[T] in List[T], since List[arr[T]] would make each copy need a bigger one
+        if (generic == definingType && args != generic->args) {
+            unsupported(codes::genericTypes, "a generic type holding itself with other arguments", named.span);
+            return context.semaError;
+        }
+        return typeCopy(generic, args);
+    }
+
+    // the value written between a generic's brackets for a comptime integer, checked as its parameter's type, so a literal that doesn't fit is reported the way it is anywhere, and folded, where a negative one is kept as its type's bits, the way the copy's constant holds it, or nothing where it's reported
+    std::optional<uint64_t> comptimeValue(Expr& arg, const Symbol& param, std::string_view generic) {
+        std::string name(param.name);
+        // a type where a value goes, zeros[i64, i64], is reported as one, rather than as a value it isn't
+        bool isType = arg.kind == ExprKind::TypeExpr || (arg.kind == ExprKind::Identifier && scope->lookupTypeSymbol(static_cast<IdentifierExpr&>(arg).name) && !scope->lookup(static_cast<IdentifierExpr&>(arg).name));
+        if (isType) {
+            engine.printError(codes::typeArgument, "cherimoya expected a value for '" + name + "' between the brackets of '" + std::string(generic) + "[...]', got the type '" + textOf(arg.span) + "' instead", arg.span);
+            return std::nullopt;
+        }
+        SemaType* type = checkExpr(arg, param.type);
+        if (isPoisoned(type)) return std::nullopt;
+        if (!isCompatible(param.type, type, &arg)) {
+            mismatch(param.type, type, arg.span);
+            return std::nullopt;
+        }
+        bool isNegated = arg.kind == ExprKind::Unary && static_cast<UnaryExpr&>(arg).op.kind == TokenKind::Minus;
+        auto value = fold(isNegated ? *static_cast<UnaryExpr&>(arg).operand : arg);
+        if (!value) {
+            engine.printError(codes::comptimeKnown, "cherimoya requires '" + name + "' to be known when the program compiles, please write an integer literal or an immutable binding of one, like '" + std::string(generic) + "[3]'", arg.span);
+            return std::nullopt;
+        }
+        return isNegated ? uint64_t(0) - *value : *value;
+    }
+
+    // a type with the types a generic was given in place of its parameters
+    SemaType* substitute(SemaType* type, const Given& given) {
+        if (type == nullptr || given.empty()) return type;
+        switch (type->kind) {
+            case SemaTypeKind::Param: {
+                auto found = given.types.find(type);
+                return found == given.types.end() ? type : found->second;
+            }
+            // an array sized by a comptime integer takes the size it was given, which is a number, or inside another generic, that generic's own parameter
+            case SemaTypeKind::Array: {
+                auto& array = static_cast<ArraySemaType&>(*type);
+                SemaType* element = substitute(array.element, given);
+                if (!array.sizeParam) return context.arrayType(element, array.size);
+                auto found = given.sizes.find(array.sizeParam);
+                if (found == given.sizes.end()) return context.sizedArrayType(element, array.sizeParam);
+                return found->second.param ? context.sizedArrayType(element, found->second.param) : context.arrayType(element, found->second.value);
+            }
+            case SemaTypeKind::Handle: {
+                auto& handle = static_cast<HandleSemaType&>(*type);
+                return context.handleType(handle.handle, substitute(handle.element, given));
+            }
+            case SemaTypeKind::View:
+                return context.viewType(substitute(static_cast<ViewSemaType&>(*type).viewed, given));
+            case SemaTypeKind::Address:
+                return context.addressType(substitute(static_cast<AddressSemaType&>(*type).named, given));
+            case SemaTypeKind::Range:
+                return context.rangeType(substitute(static_cast<RangeSemaType&>(*type).element, given));
+            case SemaTypeKind::Tuple: {
+                auto& tuple = static_cast<TupleSemaType&>(*type);
+                std::vector<SemaType*> elements;
+                for (SemaType* element : tuple.elements) elements.push_back(substitute(element, given));
+                return tuple.names.empty() ? context.tupleType(elements) : context.recordType(elements, tuple.names);
+            }
+            // a generic sum's definition holds its parameters in its variants, and its copies hold what they were given
+            case SemaTypeKind::Sum: {
+                auto& sum = static_cast<SumSemaType&>(*type);
+                if (sum.isMaybe()) return context.maybeType(substitute(sum.some, given), substitute(sum.none, given));
+                if (!holdsParam(type)) return type;
+                std::vector<SumVariant> variants = sum.variants;
+                for (auto& variant : variants) {
+                    for (SemaType*& element : variant.elements) element = substitute(element, given);
+                }
+                return context.sumType(std::move(variants));
+            }
+            // a generic type, or a copy of one inside another generic, is the copy given what its arguments become
+            case SemaTypeKind::Named: {
+                auto& named = static_cast<NamedSemaType&>(*type);
+                if (named.form == NamedForm::Some) return context.someType(substitute(named.base, given));
+                if (named.args.empty()) return type;
+                std::vector<TypeArg> args;
+                for (const TypeArg& arg : named.args) {
+                    auto found = arg.size ? given.sizes.find(arg.size) : given.sizes.end();
+                    if (arg.type) args.push_back({substitute(arg.type, given), 0, nullptr});
+                    else if (found != given.sizes.end()) args.push_back({nullptr, found->second.value, found->second.param});
+                    else args.push_back(arg);
+                }
+                return typeCopy(named.origin ? named.origin : &named, args);
+            }
+            case SemaTypeKind::Function: {
+                auto& fn = static_cast<FunctionSemaType&>(*type);
+                std::vector<SemaType*> signature;
+                for (SemaType* param : fn.params) signature.push_back(substitute(param, given));
+                signature.push_back(substitute(fn.returns, given));
+                return context.functionType(signature);
+            }
+            default:
+                return type;
+        }
+    }
+
+    // whether a type holds a type parameter anywhere in it, so it isn't known until a generic's copy is, or one of only these, when they're given
+    bool holdsParam(SemaType* type, const std::unordered_set<const SemaType*>* only = nullptr) {
+        if (type == nullptr) return false;
+        switch (type->kind) {
+            case SemaTypeKind::Param:
+                return only == nullptr || only->count(type) > 0;
+            case SemaTypeKind::Array:
+                return isSizeParam(static_cast<ArraySemaType&>(*type).sizeParam, only) || holdsParam(static_cast<ArraySemaType&>(*type).element, only);
+            case SemaTypeKind::Handle:
+                return holdsParam(static_cast<HandleSemaType&>(*type).element, only);
+            case SemaTypeKind::View:
+                return holdsParam(static_cast<ViewSemaType&>(*type).viewed, only);
+            case SemaTypeKind::Address:
+                return holdsParam(static_cast<AddressSemaType&>(*type).named, only);
+            case SemaTypeKind::Range:
+                return holdsParam(static_cast<RangeSemaType&>(*type).element, only);
+            case SemaTypeKind::Tuple: {
+                auto& elements = static_cast<TupleSemaType&>(*type).elements;
+                return std::any_of(elements.begin(), elements.end(), [&](SemaType* element) { return holdsParam(element, only); });
+            }
+            case SemaTypeKind::Sum: {
+                auto& sum = static_cast<SumSemaType&>(*type);
+                if (sum.isMaybe()) return holdsParam(sum.some, only) || holdsParam(sum.none, only);
+                for (auto& variant : sum.variants) {
+                    if (std::any_of(variant.elements.begin(), variant.elements.end(), [&](SemaType* element) { return holdsParam(element, only); })) return true;
+                }
+                return false;
+            }
+            // a generic type holds its own parameters, and a copy holds them where what it was given does
+            case SemaTypeKind::Named: {
+                auto& named = static_cast<NamedSemaType&>(*type);
+                if (named.form == NamedForm::Some) return holdsParam(named.base, only);
+                return std::any_of(named.args.begin(), named.args.end(), [&](const TypeArg& arg) { return isSizeParam(arg.size, only) || holdsParam(arg.type, only); });
+            }
+            case SemaTypeKind::Function: {
+                auto& fn = static_cast<FunctionSemaType&>(*type);
+                return holdsParam(fn.returns, only) || std::any_of(fn.params.begin(), fn.params.end(), [&](SemaType* param) { return holdsParam(param, only); });
+            }
+            default:
+                return false;
+        }
+    }
+
+    // whether what stands for a comptime integer is one of those asked about, or any when nothing is
+    bool isSizeParam(const ParamSemaType* size, const std::unordered_set<const SemaType*>* only) {
+        return size && (only == nullptr || only->count(size) > 0);
+    }
+
+    // whether a type could be an input's type holding parameters, part by part, where a parameter fits anything, so an argument that doesn't fit can't be what decides it
+    bool fits(SemaType* param, SemaType* actual) {
+        param = unview(param);
+        actual = unview(actual);
+        if (asParam(param) || isPoisoned(actual)) return true;
+        if (asMaybe(param) && !asNamed(param)) return true;
+        if (ArraySemaType* array = asArray(param)) {
+            ArraySemaType* given = asArray(actual);
+            return given && (array->sizeParam || given->sizeParam || array->size == given->size) && fits(array->element, given->element);
+        }
+        if (HandleSemaType* handle = asHandle(param)) {
+            if (HandleSemaType* given = asHandle(actual)) return given->handle == handle->handle && fits(handle->element, given->element);
+            ArraySemaType* array = asArray(actual);
+            return array && handle->handle == HandleKind::Array && fits(handle->element, array->element);
+        }
+        if (TupleSemaType* tuple = asTuple(param)) {
+            TupleSemaType* given = asTuple(actual);
+            if (given == nullptr || given->elements.size() != tuple->elements.size()) return asArray(actual) && asArray(actual)->size == tuple->elements.size();
+            for (size_t i = 0; i < tuple->elements.size(); i++) {
+                if (!fits(tuple->elements[i], given->elements[i])) return false;
+            }
+            return true;
+        }
+        if (RangeSemaType* range = asRange(param)) return asRange(actual) && fits(range->element, asRange(actual)->element);
+        // a copy of a generic type holding parameters only fits a copy of the same generic, whose arguments fit
+        if (NamedSemaType* named = asNamed(param); named && named->form != NamedForm::Some && holdsParam(param)) {
+            NamedSemaType* given = asNamed(actual);
+            if (given == nullptr || originOf(given) != originOf(named) || given->args.size() != named->args.size()) return false;
+            for (size_t i = 0; i < named->args.size(); i++) {
+                if (named->args[i].type && !fits(named->args[i].type, given->args[i].type)) return false;
+            }
+            return true;
+        }
+        return true;
+    }
+
+    // the generic type a copy comes from, or the type itself when it isn't a copy
+    NamedSemaType* originOf(NamedSemaType* named) {
+        return named->origin ? named->origin : named;
+    }
+
+    // works out the type parameters an input's type holds from the type of what it's given, matching them part by part, where the first type a parameter meets is its, and what doesn't fit is reported once the call is checked against them
+    void unify(SemaType* param, SemaType* actual, Given& bound) {
+        if (param == nullptr || actual == nullptr || isPoisoned(actual) || actual == context.semaNever) return;
+        param = unview(param);
+        actual = unview(actual);
+        if (asParam(param)) {
+            bound.types.emplace(param, actual);
+            return;
+        }
+        // a value flows into a Maybe of it, and a Some is the value it holds
+        if (SumSemaType* maybe = asMaybe(param); maybe && !asNamed(param)) {
+            if (SumSemaType* given = asMaybe(actual); given && !asNamed(actual)) {
+                unify(maybe->some, given->some, bound);
+                unify(maybe->none, given->none, bound);
+                return;
+            }
+            NamedSemaType* some = asNamed(actual);
+            return unify(maybe->some, some && some->form == NamedForm::Some ? some->base : actual, bound);
+        }
+        if (asNamed(param) || asNamed(actual)) {
+            NamedSemaType* p = asNamed(param);
+            NamedSemaType* a = asNamed(actual);
+            if (p && a && p->form == NamedForm::Some && a->form == NamedForm::Some) unify(p->base, a->base, bound);
+            // two copies of one generic type match argument by argument, Box[T] against Box[i64]
+            if (p && a && !p->args.empty() && originOf(p) == originOf(a) && p->args.size() == a->args.size()) {
+                for (size_t i = 0; i < p->args.size(); i++) {
+                    if (p->args[i].type) unify(p->args[i].type, a->args[i].type, bound);
+                    else if (p->args[i].size) bound.sizes.emplace(p->args[i].size, Size{a->args[i].value, a->args[i].size});
+                }
+            }
+            return;
+        }
+        switch (param->kind) {
+            case SemaTypeKind::Array: {
+                auto* paramArray = asArray(param);
+                auto* actualArray = asArray(actual);
+                if (actualArray) {
+                    if (paramArray->sizeParam) {
+                        Size size = actualArray->sizeParam ? Size{0, actualArray->sizeParam} : Size{actualArray->size, nullptr};
+                        bound.sizes.emplace(paramArray->sizeParam, size);
+                    }
+                    unify(paramArray->element, actualArray->element, bound);
+                }
+                break;
+            }
+            case SemaTypeKind::Handle: {
+                auto& handle = static_cast<HandleSemaType&>(*param);
+                // a fixed array is lent to an input that borrows an arr[T]
+                if (HandleSemaType* given = asHandle(actual); given && given->handle == handle.handle) unify(handle.element, given->element, bound);
+                else if (ArraySemaType* array = asArray(actual); array && handle.handle == HandleKind::Array) unify(handle.element, array->element, bound);
+                break;
+            }
+            case SemaTypeKind::Address:
+                if (actual->kind == SemaTypeKind::Address) unify(static_cast<AddressSemaType&>(*param).named, static_cast<AddressSemaType&>(*actual).named, bound);
+                break;
+            case SemaTypeKind::Range:
+                if (RangeSemaType* given = asRange(actual)) unify(static_cast<RangeSemaType&>(*param).element, given->element, bound);
+                break;
+            case SemaTypeKind::Tuple: {
+                auto& elements = static_cast<TupleSemaType&>(*param).elements;
+                if (TupleSemaType* given = asTuple(actual); given && given->elements.size() == elements.size()) {
+                    for (size_t i = 0; i < elements.size(); i++) unify(elements[i], given->elements[i], bound);
+                } else if (ArraySemaType* array = asArray(actual); array && array->size == elements.size()) {
+                    for (SemaType* element : elements) unify(element, array->element, bound);
+                }
+                break;
+            }
+            case SemaTypeKind::Function:
+                if (actual->kind == SemaTypeKind::Function) {
+                    auto& fn = static_cast<FunctionSemaType&>(*param);
+                    auto& given = static_cast<FunctionSemaType&>(*actual);
+                    if (given.params.size() != fn.params.size()) break;
+                    for (size_t i = 0; i < fn.params.size(); i++) unify(fn.params[i], given.params[i], bound);
+                    unify(fn.returns, given.returns, bound);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    // the signature a generic's call has once its types are worked out: those written between its brackets, then those its arguments give, checked in order so one whose input is already known is checked against it, where what's written right there goes after the type the value is expected to be, a type nothing decides is reported, and a call with every type known calls the generic's copy for them
+    FunctionSemaType* specialize(IdentifierExpr& name, IndexExpr* written, Symbol& generic, FunctionSemaType& signature, const std::vector<Argument>& args, const std::vector<std::optional<size_t>>& slots, SemaType* expected, Span span, size_t errorsBefore) {
+        const FnDecl& fn = *generic.function;
+        auto& params = genericParams[&fn];
+        Given bound;
+        if (written) {
+            auto& given = written->args;
+            if (given.size() > params.size()) {
+                std::string many = params.size() == 1 ? "1 type" : std::to_string(params.size()) + " types";
+                Span extra{given[params.size() - 1]->span.end, given.back()->span.end};
+                if (params.empty()) extra = written->args.front()->span;
+                engine.printError(codes::typeArgumentCount, "cherimoya requires '" + std::string(name.name) + "' to be given at most " + many + ", please remove '" + textOf(Span{given[params.size()]->span.start, given.back()->span.end}) + "'", Span{given[params.size()]->span.start, given.back()->span.end}, {}, {{"Remove the extra types", {{extra, ""}}}});
+                return nullptr;
+            }
+            for (size_t i = 0; i < given.size(); i++) {
+                // a comptime integer takes a value, and a type parameter a type
+                if (params[i]->kind != SymbolKind::Type) {
+                    auto value = comptimeValue(*given[i], *params[i], name.name);
+                    if (!value) return nullptr;
+                    bound.sizes[sizeParams[params[i]]] = Size{*value, nullptr};
+                    continue;
+                }
+                SemaType* type = typeArgument(*given[i], name.name);
+                if (type == nullptr) return nullptr;
+                given[i]->type = type;
+                bound.types[params[i]->type] = type;
+            }
+        }
+        // a value written right there takes its type from where it goes, so the other arguments decide first, then the type the call's value is expected to be, then literals and packs, which have a type of their own when nothing decides, and last variants, which don't, and an argument that's already wrong decides nothing, so a type it leaves unknown isn't reported again
+        bool isPoisonedArg = false;
+        auto tier = [&](const Expr& e) {
+            if (isVariantName(e)) return 2;
+            return isLiteral(e) || e.kind == ExprKind::Pack || e.kind == ExprKind::Range || e.kind == ExprKind::StringLiteral ? 1 : 0;
+        };
+        for (int each : {0, 1, 2}) {
+            if (each == 1 && expected && !isPoisoned(expected)) unify(substitute(unview(signature.returns), bound), expected, bound);
+            for (size_t i = 0; i < args.size(); i++) {
+                if (!slots[i] || args[i].value->type || tier(*args[i].value) != each) continue;
+                SemaType* input = substitute(unview(signature.params[*slots[i]]), bound);
+                if (!holdsParam(input)) continue;
+                SemaType* actual = checkExpr(*args[i].value);
+                isPoisonedArg = isPoisonedArg || isPoisoned(actual);
+                unify(input, actual, bound);
+            }
+        }
+        // each parameter's type or value, where one nothing decides is reported with an example that writes them all
+        auto isKnown = [&](Symbol* param) { return param->kind == SymbolKind::Type ? bound.types.count(param->type) > 0 : bound.sizes.count(sizeParams[param]) > 0; };
+        std::vector<std::pair<SemaType*, uint64_t>> given;
+        bool isInGeneric = false;
+        for (Symbol* param : params) {
+            if (!isKnown(param)) {
+                if (isPoisonedArg || engine.errorCount() > errorsBefore) return nullptr;
+                // an argument that couldn't say what it is, since it doesn't fit its input at all, like a bool given to an arr[N, T], is the mistake
+                for (size_t i = 0; i < args.size(); i++) {
+                    if (!slots[i] || !args[i].value->type) continue;
+                    SemaType* input = substitute(unview(signature.params[*slots[i]]), bound);
+                    if (!holdsParam(input) || fits(input, args[i].value->type)) continue;
+                    mismatch(input, args[i].value->type, args[i].value->span);
+                    return nullptr;
+                }
+                std::string example = std::string(name.name) + "[";
+                for (size_t i = 0; i < params.size(); i++) {
+                    std::string shown = params[i]->kind == SymbolKind::Type ? "i64" : "1";
+                    if (isKnown(params[i])) shown = params[i]->kind == SymbolKind::Type ? bound.types[params[i]->type]->toString() : sizeText(*params[i], bound.sizes[sizeParams[params[i]]]);
+                    example += (i ? ", " : "") + shown;
+                }
+                example += "](" + std::string(args.empty() ? "" : "...") + ")";
+                engine.printError(codes::typeArgumentKnown, "cherimoya requires '" + std::string(param->name) + "' to be known to call '" + std::string(name.name) + "', please write it, like '" + example + "', since nothing given to it or expected of it says what it is", name.span);
+                return nullptr;
+            }
+            if (param->kind != SymbolKind::Type) {
+                Size size = bound.sizes[sizeParams[param]];
+                isInGeneric = isInGeneric || size.param != nullptr;
+                given.push_back({nullptr, size.value});
+                continue;
+            }
+            SemaType* type = bound.types[param->type];
+            if (isPoisoned(type)) return nullptr;
+            isInGeneric = isInGeneric || holdsParam(type);
+            given.push_back({type, 0});
+        }
+        // inside a generic, a call given one of its parameters is checked against them, and each of its copies calls a copy
+        if (isInGeneric) return static_cast<FunctionSemaType*>(substitute(&signature, bound));
+        Symbol* copy = instantiate(generic, given, span);
+        name.decl = copy;
+        return static_cast<FunctionSemaType*>(copy->type);
+    }
+
+    // the copy of a generic for some types, made the first time it's asked for, which is the generic parsed again from its tokens and checked at the end of the statements the generic is declared in, with its type parameters naming the types, and named for them, like 'first[i64]'
+    Symbol* instantiate(Symbol& generic, const std::vector<std::pair<SemaType*, uint64_t>>& given, Span at) {
+        const FnDecl& fn = *generic.function;
+        auto& params = genericParams[&fn];
+        auto key = std::make_pair(&fn, given);
+        if (auto found = instances.find(key); found != instances.end()) return found->second;
+        std::unique_ptr<FnDecl> copy;
+        engine.muted([&] { copy = Parser(*fn.tokens, engine).reparse(fn); });
+        std::string name = std::string(fn.name.text) + "[";
+        Given bound;
+        for (size_t i = 0; i < params.size(); i++) {
+            bool isType = params[i]->kind == SymbolKind::Type;
+            if (isType) bound.types[params[i]->type] = given[i].first;
+            else bound.sizes[sizeParams[params[i]]] = Size{given[i].second, nullptr};
+            name += (i ? ", " : "") + (isType ? given[i].first->toString() : sizeText(*params[i], Size{given[i].second, nullptr}));
+        }
+        copyNames.push_back(name + "]");
+        // the copy's inputs are passed as their types are, so a T that's an i64 is passed as one, rather than lent the way an owning T is
+        auto& signature = static_cast<FunctionSemaType&>(*generic.type);
+        std::vector<SemaType*> passed;
+        for (size_t i = 0; i < signature.params.size(); i++) passed.push_back(passedAs(fn.inputs[i], substitute(unview(signature.params[i]), bound)));
+        passed.push_back(substitute(signature.returns, bound));
+        Symbol* symbol = makeSymbol(copyNames.back(), SymbolKind::Function, context.functionType(passed), {false}, generic.span);
+        // a copy is never named in the source, so only its generic is a use
+        uses.pop_back();
+        symbol->function = copy.get();
+        copy->decl = symbol;
+        auto& named = genericParams[copy.get()];
+        // a type parameter names the type it was given, and a comptime integer is an immutable value of its type that's a constant
+        for (size_t i = 0; i < params.size(); i++) {
+            bool isType = params[i]->kind == SymbolKind::Type;
+            named.push_back(makeSymbol(params[i]->name, params[i]->kind, isType ? given[i].first : params[i]->type, {false}, params[i]->span));
+            uses.pop_back();
+            // it belongs where the generic's own parameter does, not to whichever function asked for the copy
+            named.back()->owner = params[i]->owner;
+            if (!isType) copyValues[named.back()] = given[i].second;
+        }
+        copyOf[copy.get()] = &fn;
+        copies[&fn].push_back(copy.get());
+        askedAt[copy.get()] = at;
+        pending.push_back(copy.get());
+        instances.emplace(key, symbol);
+        copyTrees.push_back(std::move(copy));
+        return symbol;
+    }
+
+    // checks every copy asked for of a generic declared in these statements, which can ask for more, where a copy reports nothing, since its generic was checked for every type, and what the editor learns from it is dropped, since it has the generic's spans, but a copy its check rejects is reported where it was first asked for
+    void checkCopies(const void* statements) {
+        for (size_t i = 0; i < pending.size();) {
+            FnDecl* copy = pending[i];
+            const FnDecl* generic = copyOf[copy];
+            if (declaredIn[generic] != statements) {
+                i++;
+                continue;
+            }
+            pending.erase(pending.begin() + i);
+            i = 0;
+            if (failed.count(generic)) continue;
+            size_t marks[] = {uses.size(), expectations.size(), calls.size(), bodies.size(), inferred.size(), steps.size(), labels.size(), tests.size()};
+            copying++;
+            size_t errors = engine.muted([&] { checkFn(*copy); });
+            copying--;
+            uses.resize(marks[0]);
+            expectations.resize(marks[1]);
+            calls.resize(marks[2]);
+            bodies.resize(marks[3]);
+            inferred.resize(marks[4]);
+            steps.resize(marks[5]);
+            labels.resize(marks[6]);
+            tests.resize(marks[7]);
+            if (errors > 0) {
+                std::string name(copy->decl->name);
+                engine.printError(codes::genericCopy, "cherimoya doesn't support calling '" + std::string(generic->name.text) + "' this way yet, which its check let through but its copy '" + name + "' doesn't", askedAt[copy]);
+                failed.insert(generic);
+            }
+        }
+    }
+
     // checks a call: the callee has to be a function's name, and each argument has to match the input it goes to, where close is where the call's ) is, if it has one, and inputs gets the value each input takes
-    SemaType* checkCall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span, std::vector<Expr*>& inputs, std::optional<size_t> close, bool isPipe = false) {
+    SemaType* checkCall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span, std::vector<Expr*>& inputs, std::optional<size_t> close, bool isPipe = false, SemaType* expected = nullptr) {
         // object.name(args) calls a method, and a call by a method's name calls a function by that name, if there is one
         if (callee.kind == ExprKind::Member) {
             auto& member = static_cast<MemberExpr&>(callee);
@@ -3931,7 +4795,7 @@ private:
         // i64(x) and u8(x) are conversions written the way another language writes them, and a defined type called on a value converts it
         if (callee.kind == ExprKind::Identifier && scope->lookup(static_cast<IdentifierExpr&>(callee).name) == nullptr) {
             std::string_view name = static_cast<IdentifierExpr&>(callee).name;
-            if (SemaType* defined = scope->lookupType(name)) return checkNamedConversion(call, callee, defined, args, span);
+            if (SemaType* defined = definedType(name)) return checkNamedConversion(call, callee, defined, args, span);
             // a variant called like a function, Some(x), or another language's Ok(x) and Err(e), is a construction, where Ok is a Some and Err a None
             bool isVariantCall = !scope->lookupVariants(name).empty() || name == "Some" || name == "None" || name == "Ok" || name == "Err";
             if (isVariantCall && !isPipe) {
@@ -3951,16 +4815,19 @@ private:
                 return asHandle(type) ? context.semaError : type;
             }
         }
+        // a generic called with its types written, f[i64](x), is called by its name, and an argument already reported leaves its types unreported
+        size_t errorsBefore = engine.errorCount();
+        IndexExpr* written = writtenTypes(callee);
+        Expr& named = written ? *written->object : callee;
         SemaType* type;
-        if (callee.kind == ExprKind::Identifier) {
-            type = checkIdentifier(static_cast<IdentifierExpr&>(callee), true);
-        } else if (callee.kind == ExprKind::TypeExpr) {
-            return checkConversion(static_cast<TypeExprExpr&>(callee), args, span);
+        if (named.kind == ExprKind::Identifier) {
+            type = checkIdentifier(static_cast<IdentifierExpr&>(named), true);
+        } else if (named.kind == ExprKind::TypeExpr) {
+            return checkConversion(static_cast<TypeExprExpr&>(named), args, span);
         } else {
-            type = unsupported(codes::calleeName, "calling anything but a function's name", callee.span);
+            type = unsupported(codes::calleeName, "calling anything but a function's name", named.span);
         }
-        callee.type = type;
-        Symbol* function = callee.kind == ExprKind::Identifier ? static_cast<IdentifierExpr&>(callee).decl : nullptr;
+        Symbol* function = named.kind == ExprKind::Identifier ? static_cast<IdentifierExpr&>(named).decl : nullptr;
         bool isFunction = function && function->kind == SymbolKind::Function && type->kind == SemaTypeKind::Function;
         std::vector<std::optional<size_t>> slots(args.size());
         if (isFunction) {
@@ -3969,6 +4836,25 @@ private:
             for (size_t i = 0; i < args.size(); i++) recorded.push_back({args[i].span, args[i].name.has_value(), slots[i]});
             calls.push_back({span, function, recorded, close, isPipe});
         }
+        // a function that isn't generic takes no types, so it's called without them
+        if (written && !(isFunction && isGeneric(*function->function))) {
+            Span brackets{written->object->span.end, written->span.end};
+            engine.printError(codes::typeArgumentCount, "cherimoya requires '" + textOf(named.span) + "' to be given no types, please remove '" + textOf(brackets) + "', since it isn't generic", brackets, {}, {{"Remove '" + textOf(brackets) + "'", {{brackets, ""}}}});
+            written = nullptr;
+        }
+        // a generic's call works out its types, and calls its copy for them once they're all known
+        if (isFunction && isGeneric(*function->function)) {
+            type = specialize(static_cast<IdentifierExpr&>(named), written, *function, *static_cast<FunctionSemaType*>(type), args, slots, expected, span, errorsBefore);
+            if (type == nullptr) {
+                for (auto& arg : args) {
+                    if (!arg.value->type) checkExpr(*arg.value);
+                }
+                callee.type = named.type = context.semaError;
+                return context.semaError;
+            }
+            function = static_cast<IdentifierExpr&>(named).decl;
+        }
+        callee.type = named.type = type;
         // each argument takes the type of the input it goes to, when it goes to one
         auto fnType = isFunction ? static_cast<FunctionSemaType*>(type) : nullptr;
         std::vector<SemaType*> actual;
@@ -3981,14 +4867,14 @@ private:
                 bool isLentAcross = isLendable(parameter, actual.back()) && asArray(actual.back())->element != asHeapArray(parameter)->element;
                 auto& input = function->function->inputs[*slots[i]];
                 auto levels = mutabilityOf(input.type.get(), parameter);
-                bool writes = !isUnscoped(input) && std::find(levels.begin() + 1, levels.end(), true) != levels.end();
+                bool writes = !isTaking(input) && std::find(levels.begin() + 1, levels.end(), true) != levels.end();
                 if (writes && (isWidening(parameter, actual.back()) || isLentAcross)) {
                     mismatch(parameter, actual.back(), args[i].value->span);
                     continue;
                 }
             }
             // a fixed array goes to an input that borrows an arr[T] of its elements by lending it, where it already is
-            if (parameter && isLendable(parameter, actual.back()) && !isUnscoped(function->function->inputs[*slots[i]])) {
+            if (parameter && isLendable(parameter, actual.back()) && !isTaking(function->function->inputs[*slots[i]])) {
                 lent.insert(args[i].value);
                 continue;
             }
@@ -4022,7 +4908,7 @@ private:
             SemaType* type = unview(signature.params[*slots[i]]);
             if (isPoisoned(type) || !arg.type || isPoisoned(arg.type)) continue;
             auto paths = pathsOf(arg);
-            if (isUnscoped(input)) {
+            if (isTaking(input)) {
                 consume(arg, true);
                 if (paths) {
                     for (auto& path : *paths) facts.callHarms[&call].push_back({path, true});
@@ -4142,6 +5028,12 @@ private:
         for (auto& choice : choices) {
             if (choice.type == expected) return chosen(choice);
         }
+        // a generic sum's variant is of the copy expected, Nil where a List[i64] goes
+        if (NamedSemaType* wanted = asNamed(expected); wanted && wanted->origin) {
+            for (auto& choice : choices) {
+                if (choice.type == wanted->origin) return chosen({expected, asSum(expected), choice.index, choice.symbol});
+            }
+        }
         bool isBuiltin = name == "Some" || name == "None";
         if (isBuiltin && asMaybe(expected) && !asNamed(expected)) return VariantChoice{expected, asMaybe(expected), name == "Some" ? 0u : 1u};
         if (choices.size() == 1) return chosen(choices[0]);
@@ -4170,7 +5062,7 @@ private:
         if (!index.field || index.object->kind != ExprKind::Identifier) return std::nullopt;
         auto& id = static_cast<IdentifierExpr&>(*index.object);
         if (scope->lookup(id.name) != nullptr || !scope->lookupVariants(id.name).empty()) return std::nullopt;
-        SemaType* defined = scope->lookupType(id.name);
+        SemaType* defined = definedType(id.name);
         SumSemaType* sum = defined ? asSum(defined) : nullptr;
         if (sum == nullptr || asNamed(defined)->form != NamedForm::Sum) return std::nullopt;
         uses.push_back({id.span, asNamed(defined)->symbol, false});
@@ -4198,6 +5090,13 @@ private:
             std::string what = variant.elements.size() == 1 ? "a '" + variant.elements[0]->toString() + "'" : "its payload";
             engine.printError(codes::variantPayload, "cherimoya requires '" + variant.name + "' to have what it holds, please write '" + variant.name + " <- [...]' with " + what, e.span);
             return context.semaError;
+        }
+        // a generic sum's variant that holds nothing says nothing of its parameters, so the copy has to be expected
+        if (NamedSemaType* generic = asNamed(choice.type); generic && generic->isGeneric()) {
+            SemaType* copy = copyFrom(generic, Given{}, variant.name, e.span);
+            if (isPoisoned(copy)) return copy;
+            madeVariants[&e] = {asSum(copy), choice.index};
+            return copy;
         }
         madeVariants[&e] = {choice.sum, choice.index};
         return choice.type;
@@ -4238,6 +5137,26 @@ private:
         }
         auto& variant = choice.sum->variants[choice.index];
         SemaType* payload = variant.names.empty() ? context.tupleType(variant.elements) : context.recordType(variant.elements, variant.names);
+        // a generic sum's variant learns its parameters from what it holds
+        NamedSemaType* generic = asNamed(choice.type);
+        if (generic && generic->isGeneric()) {
+            Inferring infer{{}, paramsOf(generic)};
+            if (pack.kind == ExprKind::Pack) inferring = &infer;
+            SemaType* made = checkExpr(pack, payload);
+            inferring = nullptr;
+            if (isPoisoned(made)) return context.semaError;
+            unify(payload, made, infer.bound);
+            SemaType* copy = copyFrom(generic, infer.bound, variant.name + " <- " + textOf(pack.span), construct.span);
+            if (isPoisoned(copy)) return copy;
+            SemaType* filled = substitute(payload, infer.bound);
+            if (!isCompatible(filled, made, &pack)) {
+                mismatch(filled, made, pack.span);
+                return context.semaError;
+            }
+            consume(pack);
+            madeVariants[&construct] = {asSum(copy), choice.index};
+            return copy;
+        }
         SemaType* made = checkExpr(pack, payload);
         if (isPoisoned(made)) return context.semaError;
         if (!isCompatible(payload, made, &pack)) {
@@ -4258,7 +5177,13 @@ private:
             return unsupported(codes::construction, "constructing anything but a defined type's name or a variant", target.span);
         }
         std::string name(static_cast<IdentifierExpr&>(target).name);
-        SemaType* defined = scope->lookupType(name);
+        // a type parameter could be any type, so nothing knows how to make one
+        if (asParam(scope->lookupType(name))) {
+            checkExpr(*construct.pack);
+            engine.printError(codes::undefinedType, "cherimoya requires a construction's type to be defined, please construct a defined type, since '" + name + "' could be any type", target.span);
+            return context.semaError;
+        }
+        SemaType* defined = definedType(name);
         // a name that's a variant of the sum expected is that variant, even when a type has the name too, like a product a variant holds
         bool isVariant = !scope->lookupVariants(name).empty() || name == "Some" || name == "None";
         if (isVariant && (defined == nullptr || isVariantOf(name, expected))) {
@@ -4278,10 +5203,34 @@ private:
             }
             return context.semaError;
         }
-        target.type = defined;
         NamedSemaType* named = asNamed(defined);
         uses.push_back({target.span, named->symbol, false});
         Expr& pack = *construct.pack;
+        // a generic product is the copy expected, or the one what it's made of says
+        if (named->isGeneric()) {
+            if (NamedSemaType* wanted = asNamed(expected); wanted && wanted->origin == named) {
+                defined = wanted;
+                named = wanted;
+            } else if (pack.kind == ExprKind::Pack) {
+                Inferring infer{{}, paramsOf(named)};
+                inferring = &infer;
+                SemaType* made = checkExpr(pack, defined);
+                inferring = nullptr;
+                if (isPoisoned(made) || isPoisoned(named->base)) return context.semaError;
+                SemaType* copy = copyFrom(named, infer.bound, name + " <- " + textOf(pack.span), construct.span);
+                if (isPoisoned(copy)) return copy;
+                target.type = copy;
+                // the pack takes on the copy, as it would have the type had it been expected
+                made = pack.type = adopted(pack, made, copy);
+                if (!isCompatible(copy, made, &pack)) {
+                    mismatch(copy, made, pack.span);
+                    return context.semaError;
+                }
+                consume(pack);
+                return copy;
+            }
+        }
+        target.type = defined;
         // a type that isn't made of parts is made from one value by calling it
         SemaType* shape = structural(defined);
         if (!isPoisoned(shape) && pack.kind == ExprKind::Pack && !asTuple(shape) && !asArray(shape) && !asHeapArray(shape)) {
@@ -4419,7 +5368,7 @@ private:
                 return checkIndex(static_cast<IndexExpr&>(e));
             case ExprKind::Call: {
                 auto& call = static_cast<CallExpr&>(e);
-                return checkCall(e, *call.callee, argumentsOf(call.args), e.span, call.inputs, e.span.end - 1);
+                return checkCall(e, *call.callee, argumentsOf(call.args), e.span, call.inputs, e.span.end - 1, false, expected);
             }
             // x |> f and f <| x are both f(x), and x |> f(b <- 2) is f(x, b <- 2)
             case ExprKind::Pipe: {
@@ -4439,7 +5388,7 @@ private:
                 }
                 bool isMethod = callee->kind == ExprKind::Member && !static_cast<MemberExpr&>(*callee).object;
                 auto type = isMethod ? checkMethod(arg, static_cast<MemberExpr&>(*callee), {args.begin() + 1, args.end()}, e.span)
-                    : checkCall(e, *callee, args, e.span, pipe.inputs, close, true);
+                    : checkCall(e, *callee, args, e.span, pipe.inputs, close, true, expected);
                 if (fn.kind == ExprKind::Call) fn.type = type;
                 // a forward pipe reads top to bottom, so each one is a step, and so is the value it starts from, when that isn't a forward pipe itself, where a step with a poisoned type has nothing to show
                 if (forward) {
@@ -4539,6 +5488,20 @@ public:
 
     // which element an index into a tuple reads
     uint64_t tupleIndex(const Expr* e) const { return tupleIndices.at(e); }
+
+    // the value of a copy's comptime integer parameter, which has no storage, since it's a constant, or nothing for any other symbol
+    std::optional<uint64_t> copyValueOf(const Symbol* symbol) const {
+        auto found = copyValues.find(symbol);
+        return found == copyValues.end() ? std::nullopt : std::optional<uint64_t>(found->second);
+    }
+
+    // whether a function is a generic, which codegen never emits, and the copies of it its calls asked for, which it does
+    bool isGenericFn(const FnDecl& fn) const { return isGeneric(fn); }
+    const std::vector<FnDecl*>& copiesOf(const FnDecl& fn) const {
+        static const std::vector<FnDecl*> none;
+        auto found = copies.find(&fn);
+        return found == copies.end() ? none : found->second;
+    }
 
     // whether an expression makes an owning value that nothing moves, which its statement frees once it's done with it
     bool isTemporary(const Expr* e) const { return temporaries.count(e) > 0; }

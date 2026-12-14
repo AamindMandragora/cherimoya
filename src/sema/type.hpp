@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 class Expr;
@@ -24,6 +25,7 @@ enum class SemaTypeKind {
     Sum,
     Function,
     Named,
+    Param,
     Error
 };
 
@@ -39,6 +41,17 @@ public:
 // what a type definition makes: a newtype is a distinct type with its base's values and operators, a product is a newtype over a record, a refinement is its base with a predicate every value of it holds, so it's a subtype that flows back into its base freely, and a sum is one of its variants, where Some[T] is the built-in T known to be there, which converts both ways with T
 enum class NamedForm { Newtype, Product, Refinement, Sum, Some };
 
+class ParamSemaType;
+
+// what a generic type is given for one of its parameters: a type, or for a comptime integer, its value, or inside another generic, the parameter standing for it
+struct TypeArg {
+    SemaType* type = nullptr;
+    uint64_t value = 0;
+    ParamSemaType* size = nullptr;
+    bool operator<(const TypeArg& other) const { return std::tie(type, value, size) < std::tie(other.type, other.value, other.size); }
+    bool operator==(const TypeArg& other) const { return type == other.type && value == other.value && size == other.size; }
+};
+
 // a type a definition names, type NodeId <- i64u;, which is its own type, so two definitions of the same base are never the same type, where its values are its base's, laid out the same way
 class NamedSemaType : public SemaType {
 public:
@@ -52,11 +65,36 @@ public:
     Expr* predicate = nullptr;
     // the symbol its definition declares, which every use of its name refers to
     Symbol* symbol = nullptr;
+    // a generic type, Box[T], has its own parameters as its arguments, and a copy of it, Box[i64], has the generic it's a copy of and what it was given
+    NamedSemaType* origin = nullptr;
+    std::vector<TypeArg> args;
     NamedSemaType(std::string n, NamedForm f, const TypeDecl* d) : SemaType(SemaTypeKind::Named), name(std::move(n)), form(f), decl(d) {}
+    bool isGeneric() const { return origin == nullptr && !args.empty(); }
+    std::string toString() const override;
+};
+
+// a generic's type parameter, T in let [T] ..., which the generic's body knows nothing about, so it might own memory, where each copy of the generic has the type it was given in its place
+class ParamSemaType : public SemaType {
+public:
+    std::string name;
+    ParamSemaType(std::string n) : SemaType(SemaTypeKind::Param), name(std::move(n)) {}
     std::string toString() const override {
         return name;
     }
 };
+
+// the type parameter a sema type is, or null if it isn't one
+inline ParamSemaType* asParam(SemaType* type) {
+    return type != nullptr && type->kind == SemaTypeKind::Param ? static_cast<ParamSemaType*>(type) : nullptr;
+}
+
+// a generic type reads with its parameters, Box[T], where a copy's name already has what it was given, Box[i64]
+inline std::string NamedSemaType::toString() const {
+    if (!isGeneric()) return name;
+    std::string text = name + "[";
+    for (size_t i = 0; i < args.size(); i++) text += (i ? ", " : "") + (args[i].type ? args[i].type->toString() : args[i].size->toString());
+    return text + "]";
+}
 
 // the named type a sema type is, or null if it isn't one
 inline NamedSemaType* asNamed(SemaType* type) {
@@ -187,9 +225,11 @@ class ArraySemaType : public SemaType {
 public:
     SemaType* element;
     uint64_t size;
-    ArraySemaType(SemaType* e, uint64_t n) : SemaType(SemaTypeKind::Array), element(e), size(n) {}
+    // the comptime integer parameter its size is, arr[N, T], inside a generic, where size means nothing, since each copy has its own
+    ParamSemaType* sizeParam = nullptr;
+    ArraySemaType(SemaType* e, uint64_t n, ParamSemaType* p = nullptr) : SemaType(SemaTypeKind::Array), element(e), size(n), sizeParam(p) {}
     std::string toString() const override {
-        return "arr[" + std::to_string(size) + ", " + element->toString() + "]";
+        return "arr[" + (sizeParam ? sizeParam->toString() : std::to_string(size)) + ", " + element->toString() + "]";
     }
 };
 
@@ -318,7 +358,7 @@ inline SemaType* elementOf(SemaType* type) {
 
 // checks whether a value of a type owns memory, which has to be freed exactly once, so it moves instead of copying: a handle, or a fixed array or a tuple of anything that owns
 inline bool owns(SemaType* type) {
-    if (asHandle(type)) return true;
+    if (asHandle(type) || asParam(type)) return true;
     if (ArraySemaType* array = asArray(type)) return owns(array->element);
     if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [](SemaType* element) { return owns(element); });
     if (SumSemaType* sum = asSum(type)) {

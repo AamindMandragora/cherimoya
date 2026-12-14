@@ -117,7 +117,7 @@ const BINARY_LEVELS = [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const KEYWORDS = [
   'let', 'type', 'export', 'import',
   'match', 'repeat', 'chunk',
-  'unscoped', 'peek', 'mut', 'ptr', 'arr', 'addr',
+  'unscoped', 'scoped', 'peek', 'mut', 'ptr', 'arr', 'addr',
   'take', 'swap', 'replace',
   'wit', 'assert', 'old',
   'true', 'false', 'indet', 'nan',
@@ -864,10 +864,10 @@ module.exports = grammar({
     )),
 
     // unscoped, peek, or wit and the type they apply to, which is left to inference when none follows
-    modeType: ($) => prec.right(PREC.greedy, seq(field('mode', choice('unscoped', 'peek', 'wit')), optional(field('type', $._unrefinedType)))),
+    modeType: ($) => prec.right(PREC.greedy, seq(field('mode', choice('unscoped', 'scoped', 'peek', 'wit')), optional(field('type', $._unrefinedType)))),
 
     // a mode in value position, which can't be wit
-    _valueModeType: ($) => prec.right(PREC.greedy, seq(field('mode', choice('unscoped', 'peek')), optional(field('type', $._unrefinedType)))),
+    _valueModeType: ($) => prec.right(PREC.greedy, seq(field('mode', choice('unscoped', 'scoped', 'peek')), optional(field('type', $._unrefinedType)))),
 
     // mut and the type it applies to, which is left to inference when none follows
     qualifiedType: ($) => prec.right(PREC.greedy, seq(field('qualifier', 'mut'), optional(field('type', $._unrefinedType)))),

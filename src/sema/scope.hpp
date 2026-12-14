@@ -34,6 +34,8 @@ struct Symbol {
     const FnDecl* function;
     // whether it's a view, peek, which holds the address of what it views and reads and writes through it
     bool isView = false;
+    // whether it's an input that takes over what it's given and frees what it doesn't move, scoped, rather than one that has to move it on, unscoped
+    bool isScoped = false;
 
     // checks whether the binding itself can be replaced
     bool isMutable() const { return mutability[0]; }
@@ -71,6 +73,13 @@ public:
         auto it = types.find(name);
         if (it != types.end()) return it->second->type;
         return parent == nullptr ? nullptr : parent->lookupType(name);
+    }
+
+    // the symbol that defines a type with this name, innermost first, which for a generic's parameter is the parameter
+    Symbol* lookupTypeSymbol(std::string_view name) {
+        auto it = types.find(name);
+        if (it != types.end()) return it->second;
+        return parent == nullptr ? nullptr : parent->lookupTypeSymbol(name);
     }
 
     // defines a type here, where like a value, an inner scope may shadow an outer one but one scope can't define a name twice

@@ -128,13 +128,30 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     // range is a name, not a keyword, and hovers with what it means too
     Document ranged("file:///r.moya", "let r :: range[i64] <- [0, ..., 5];");
     CHECK(stringOf(*hover(ranged, 10).getAsObject()->get("contents"), "value").rfind("```cherimoya\nrange\n```\nA range of integers", 0) == 0);
-    // so are Maybe and its variants, until a prelude defines them, while a binding of the same name hovers as itself
+    // Maybe and its variants show as the prelude declares them, with what it says about them, and open there
     const std::string maybes = "let m :: Maybe[i64] <- None; let k :: Maybe[i64] <- (Some <- [1]);";
     Document maybe("file:///m.moya", maybes);
     auto onMaybe = [&](size_t offset) { return stringOf(*hover(maybe, offset).getAsObject()->get("contents"), "value"); };
-    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\nMaybe\n```\nA value that may be missing", 0) == 0);
-    CHECK(onMaybe(offsetOf(maybes, "None")).rfind("```cherimoya\nNone\n```\nThe variant of a `Maybe` with no value", 0) == 0);
-    CHECK(onMaybe(offsetOf(maybes, "Some")).rfind("```cherimoya\nSome\n```\nThe variant of a `Maybe` that holds a value", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\ntype Maybe[T, E <- void] <- Some[T] | None[E]\n```\nA value that may be missing", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "None")).rfind("```cherimoya\nMaybe[T, E].None[E]\n```\nThe variant of a `Maybe` with no value", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "Some")).rfind("```cherimoya\nMaybe[T, E].Some[T]\n```\nThe variant of a `Maybe` that holds a value", 0) == 0);
+    auto opened = definition(maybe, offsetOf(maybes, "None"));
+    REQUIRE(opened.getAsObject());
+    CHECK(stringOf(opened, "uri") == "file://" + preludePath());
+    CHECK(*opened.getAsObject()->getObject("range")->getObject("start")->getInteger("line") == 11);
+    // a generic shows its type parameters, a type parameter its name, and its copies add nothing, so its references are the ones written
+    const std::string generic = "let [T] (a :: unscoped T) -> id -> (r :: T) { a -| }\nlet () -> start -> (code :: i64) { let s <- id(arr[i64]([1])); id(5) + id[i64](2) -| }";
+    Document generics("file:///g.moya", generic);
+    auto onGeneric = [&](size_t offset) { return stringOf(*hover(generics, offset).getAsObject()->get("contents"), "value"); };
+    CHECK(onGeneric(offsetOf(generic, "id(5")) == "```cherimoya\nlet [T] (a :: unscoped T) -> id -> (r :: T)\n```");
+    CHECK(onGeneric(offsetOf(generic, "T) ->")) == "```cherimoya\nT\n```");
+    CHECK(onGeneric(offsetOf(generic, "a -|")) == "```cherimoya\na :: unscoped T\n```");
+    CHECK(references(generics, offsetOf(generic, "id(5"), true).size() == 4);
+    Document scoped("file:///s.moya", "let (xs :: scoped arr[i64]) -> f -> (r :: i64) { xs[0] -| }");
+    CHECK(stringOf(*hover(scoped, 49).getAsObject()->get("contents"), "value") == "```cherimoya\nxs :: scoped arr[i64]\n```");
+    CHECK(stringOf(*hover(scoped, 13).getAsObject()->get("contents"), "value").rfind("```cherimoya\nscoped\n```\nAn input that takes over what it's given", 0) == 0);
+    CHECK(references(generics, offsetOf(generic, "T) ->"), true).size() == 3);
+    CHECK(generics.engine.errorCount() == 0);
     Document shadowed("file:///n.moya", "let None <- 5; let x <- None;");
     CHECK(stringOf(*hover(shadowed, 25).getAsObject()->get("contents"), "value") == "```cherimoya\nlet None :: i64\n```");
     CHECK(typeHelp("i8uw") == "An 8-bit unsigned integer that wraps on overflow, keeping the low bits like the hardware does.");
@@ -511,4 +528,45 @@ TEST_CASE("LSP: a session", "[lsp]") {
     CHECK(session.sent[5].getAsObject()->get("result")->kind() == Value::Null);
     // exiting without a shutdown is exit code 1, as the protocol says
     CHECK(serve({R"({"jsonrpc":"2.0","method":"exit"})"}).exitCode == 1);
+}
+
+TEST_CASE("LSP: the prelude", "[lsp]") {
+    // the prelude declares Maybe the way the compiler builds it in: its T, then an E that's void when it isn't written, and Some[T] | None[E]
+    const Document& prelude = preludeDocument();
+    const TypeDecl* maybe = nullptr;
+    for (auto& stmt : prelude.program) {
+        if (stmt->kind != StmtKind::Decl) continue;
+        auto& decl = *static_cast<DeclStmt&>(*stmt).decl;
+        if (decl.kind == DeclKind::Type && static_cast<TypeDecl&>(decl).name.text == "Maybe") maybe = &static_cast<TypeDecl&>(decl);
+    }
+    REQUIRE(maybe);
+    REQUIRE(maybe->generics.size() == 2);
+    CHECK(maybe->generics[0].name.text == "T");
+    CHECK(maybe->generics[1].name.text == "E");
+    REQUIRE(maybe->generics[1].fallback);
+    REQUIRE(maybe->generics[1].fallback->type);
+    CHECK(maybe->generics[1].fallback->type->span.length() == 4);
+    REQUIRE(maybe->variants.size() == 2);
+    CHECK(maybe->variants[0].name.text == "Some");
+    CHECK(maybe->variants[1].name.text == "None");
+    // it's only declarations, so the one thing cheri reports in it is the default it builds in
+    std::vector<std::string> codes;
+    for (auto& d : prelude.engine.all()) codes.push_back(std::string(d.code.id));
+    CHECK(codes == std::vector<std::string>{"N043"});
+    // a binding of a prelude name is its own, so it hovers as itself
+    const std::string shadowed = "let None <- 5; let x <- None + 1;";
+    Document own("file:///s.moya", shadowed);
+    CHECK(stringOf(*hover(own, offsetOf(shadowed, "None + 1")).getAsObject()->get("contents"), "value") == "```cherimoya\nlet None :: i64\n```");
+}
+
+TEST_CASE("LSP: generic types", "[lsp]") {
+    // a generic type and its variants show as they're defined, with its parameters, wherever a copy of it is used
+    const std::string text = "type List[T] <- Cons[T, ptr[List[T]]] | Nil;\nlet (l :: List[i64]) -> f -> () {}\nlet n :: List[bool] <- Nil;";
+    Document document("file:///l.moya", text);
+    auto shown = [&](size_t offset) { return stringOf(*hover(document, offset).getAsObject()->get("contents"), "value"); };
+    CHECK(shown(offsetOf(text, "List[i64]")) == "```cherimoya\ntype List[T] <- Cons[T, ptr[List[T]]] | Nil\n```");
+    CHECK(shown(offsetOf(text, "Nil;", 1)) == "```cherimoya\nList[T].Nil\n```");
+    CHECK(shown(offsetOf(text, "Cons")) == "```cherimoya\nList[T].Cons[T, ptr[List[T]]]\n```");
+    // its references are every place its name is written, whatever it's given
+    CHECK(references(document, offsetOf(text, "List[i64]"), true).size() == 4);
 }

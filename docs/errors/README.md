@@ -90,7 +90,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S002](S002.md) | A top-level binding can't be moved |
 | [S003](S003.md) | Only an owner can move what it holds |
 | [S004](S004.md) | An array's size has to be known when the program compiles |
-| [S005](S005.md) | Only an array or a pointer can be unscoped |
+| [S005](S005.md) | Only an array or a pointer can be unscoped or scoped |
 | [S006](S006.md) | An address names what a pointer points at |
 | [S007](S007.md) | A condition has to be a bool |
 | [S008](S008.md) | Every input and output has a type |
@@ -215,6 +215,12 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S127](S127.md) | A variant that holds nothing is written alone |
 | [S128](S128.md) | A `Maybe[T, E]` is matched, not discarded |
 | [S129](S129.md) | A missing value is a `Maybe` |
+| [S130](S130.md) | A generic's types have to be known where it's used |
+| [S131](S131.md) | A generic is given the types it takes |
+| [S132](S132.md) | A generic's brackets hold its types and comptime integers |
+| [S133](S133.md) | Only an input can be scoped |
+| [S134](S134.md) | An array's size parameter is unsigned |
+| [S135](S135.md) | A generic's comptime integer is known when the program compiles |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |
@@ -227,7 +233,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N006](N006.md) | Record types aren't supported yet (retired) |
 | [N007](N007.md) | A view among several outputs isn't supported yet |
 | [N008](N008.md) | Operator overloading isn't supported yet |
-| [N009](N009.md) | Generic functions aren't supported yet |
+| [N009](N009.md) | Generic functions aren't supported yet (retired) |
 | [N010](N010.md) | Destructuring isn't supported yet (retired) |
 | [N011](N011.md) | A value out of a loop with a header isn't supported yet (retired) |
 | [N012](N012.md) | Variant patterns aren't supported yet (retired) |
@@ -258,5 +264,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N037](N037.md) | Slicing a range isn't supported yet |
 | [N038](N038.md) | Yielding a slice out of a function isn't supported yet |
 | [N039](N039.md) | A protocol for a kind of value isn't supported yet |
-| [N040](N040.md) | Generic types aren't supported yet |
+| [N040](N040.md) | Some generic types aren't supported yet |
 | [N041](N041.md) | Moving out of a match whose arm views its subject isn't supported yet |
+| [N042](N042.md) | A generic's copy failed its check |
+| [N043](N043.md) | Bounds and defaults on a generic's parameters aren't supported yet |

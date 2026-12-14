@@ -159,6 +159,8 @@ class Codegen {
             // a named type is laid out like what it's made of
             case SemaTypeKind::Named:
                 return lowered[type] = lower(structural(type));
+            case SemaTypeKind::Param:
+                llvm_unreachable("a generic is never emitted, only its copies");
             case SemaTypeKind::Error:
                 llvm_unreachable("error type reached codegen");
         }
@@ -302,7 +304,14 @@ class Codegen {
         switch (s.kind) {
             case StmtKind::Decl: {
                 auto& decl = *static_cast<DeclStmt&>(s).decl;
-                if (decl.kind == DeclKind::Fn) declare(static_cast<FnDecl&>(decl), prefix);
+                if (decl.kind != DeclKind::Fn) break;
+                // a generic is emitted as its copies, under the same prefix
+                auto& fn = static_cast<FnDecl&>(decl);
+                if (!sema.isGenericFn(fn)) {
+                    declare(fn, prefix);
+                    break;
+                }
+                for (FnDecl* copy : sema.copiesOf(fn)) declare(*copy, prefix);
                 break;
             }
             case StmtKind::Attr: {
@@ -2084,6 +2093,12 @@ class Codegen {
         return heapArray(lower(&handle), memory, length);
     }
 
+    // the name a call calls, which is inside the brackets a generic's types are written in, f[i64](x)
+    IdentifierExpr& calledName(Expr& callee) {
+        if (callee.kind == ExprKind::Index) return static_cast<IdentifierExpr&>(*static_cast<IndexExpr&>(callee).object);
+        return static_cast<IdentifierExpr&>(callee);
+    }
+
     // the function a call or a pipe calls by name, when it yields a view, or null for anything else
     Symbol* viewCallee(Expr& e) {
         Expr* callee = nullptr;
@@ -2093,6 +2108,7 @@ class Codegen {
             callee = pipe.op.kind == TokenKind::PipeFwd ? pipe.rhs.get() : pipe.lhs.get();
             if (callee->kind == ExprKind::Call) callee = static_cast<CallExpr&>(*callee).callee.get();
         }
+        if (callee != nullptr && callee->kind == ExprKind::Index) callee = static_cast<IndexExpr&>(*callee).object.get();
         if (callee == nullptr || callee->kind != ExprKind::Identifier) return nullptr;
         Symbol* function = static_cast<IdentifierExpr&>(*callee).decl;
         if (function == nullptr || function->kind != SymbolKind::Function) return nullptr;
@@ -2460,6 +2476,8 @@ class Codegen {
             case ExprKind::Identifier: {
                 if (auto variant = sema.variantOf(&e)) return makeVariant(*variant->first, variant->second, {});
                 Symbol* symbol = static_cast<IdentifierExpr&>(e).decl;
+                // a copy's comptime integer is the constant it was given
+                if (auto value = sema.copyValueOf(symbol)) return llvm::ConstantInt::get(lower(symbol->type), *value);
                 return irbuilder.CreateLoad(lower(symbol->type), addressOf(symbol));
             }
             // a call's callee is always a function's name, so it's looked up instead of emitted, and a type called on a value converts it
@@ -2499,7 +2517,7 @@ class Codegen {
                 std::vector<Expr*> written;
                 for (auto& arg : call.args) written.push_back(arg.value.get());
                 if (isMethod(*call.callee)) return emitMethod(*call.callee, *static_cast<MemberExpr&>(*call.callee).object, written, e.span);
-                return readView(e, emitArguments(static_cast<IdentifierExpr&>(*call.callee).decl, written, call.inputs, e));
+                return readView(e, emitArguments(calledName(*call.callee).decl, written, call.inputs, e));
             }
             // x |> f and f <| x are both f(x), and x |> f(b <- 2) is f(x, b <- 2)
             case ExprKind::Pipe: {
@@ -2516,7 +2534,7 @@ class Codegen {
                 if (callee->kind == ExprKind::TypeExpr && static_cast<TypeExprExpr&>(*callee).typeExpr->kind == TypeKind::Handle) return emitMake(e, *callee, written, e.span);
                 if (callee->kind == ExprKind::TypeExpr) return emitConversion(*callee, arg, e.span);
                 if (isMethod(*callee)) return emitMethod(*callee, arg, {written.begin() + 1, written.end()}, e.span);
-                return readView(e, emitArguments(static_cast<IdentifierExpr&>(*callee).decl, written, pipe.inputs, e));
+                return readView(e, emitArguments(calledName(*callee).decl, written, pipe.inputs, e));
             }
             case ExprKind::Block: {
                 auto& block = static_cast<BlockExpr&>(e);

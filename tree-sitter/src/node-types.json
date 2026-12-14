@@ -5824,6 +5824,10 @@
             "named": false
           },
           {
+            "type": "scoped",
+            "named": false
+          },
+          {
             "type": "unscoped",
             "named": false
           },
@@ -11570,6 +11574,10 @@
   },
   {
     "type": "rune",
+    "named": false
+  },
+  {
+    "type": "scoped",
     "named": false
   },
   {

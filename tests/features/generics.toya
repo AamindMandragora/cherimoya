@@ -1,0 +1,197 @@
+# checks generic functions and types: type arguments written or worked out, copies for owning and plain types, scoped inputs of a type parameter, comptime integers, generics calling generics, and generic products and sums
+
+type Shape <- Circle[r :: f64] | Dot;
+
+# a type parameter is any type, which an unscoped input takes over
+let [T] (a :: unscoped T) -> id -> (r :: T) { a -| }
+let [A, B] (a :: unscoped A, b :: unscoped B) -> pair -> (p :: [A, B]) { [a, b] -| }
+let [A, B] (p :: unscoped [A, B]) -> swapped -> (q :: [B, A]) {
+    let [a, b] <- p;
+    [b, a] -|
+}
+# a T nothing is given decides is worked out from the type expected
+let [T] () -> nothing -> (m :: Maybe[T]) { None -| }
+let [T] (a :: unscoped T) -> wrap -> (m :: Maybe[T]) { id(a) -| }
+# a T borrowed from an array is viewed
+let [T] (xs :: arr[T]) -> head -> (r :: peek T) { xs[0] -| }
+# a generic calls itself with the same types
+let [T] (n :: i64, a :: unscoped T) -> keep -> (r :: T) {
+    match (n = 0) {
+        true -> { a -| keep }
+        false -> { }
+    }
+    keep(n - 1, a) -|
+}
+# a scoped input takes over what it's given and frees whatever it doesn't move on, here the payload or the fallback that isn't yielded
+let [T] (m :: scoped Maybe[T], fallback :: scoped T) -> orElse -> (r :: T) {
+    match (m) {
+        Some[x] -> { x -| }
+        None -> { fallback -| }
+    } -|
+}
+# a Maybe of T is matched without taking it
+let [T] (m :: Maybe[T]) -> isSome -> (b :: bool) {
+    match (m) {
+        Some[_] -> { true -| }
+        None -> { false -| }
+    } -|
+}
+
+@test
+let () -> calling -> () {
+    assert (id(5) = 5);
+    assert (id[i64](6) = 6);
+    assert (id[f64](1) = 1.0);
+    assert (id('a') = 'a');
+    let p <- pair(true, 2.5);
+    assert (p[0] && p[1] = 2.5);
+    let q <- swapped(p);
+    assert (q[0] = 2.5 && q[1]);
+}
+
+@test
+let () -> owning -> () {
+    let xs <- id(arr[i64]([1, 2, 3]));
+    assert (xs[2] = 3);
+    let p <- pair(xs, arr[i64]([4]));
+    assert (p[0][0] = 1 && p[1][0] = 4);
+    let kept <- keep(3, arr[i64]([7]));
+    assert (kept[0] = 7);
+    assert (head(kept) = 7);
+}
+
+@test
+let () -> expected -> () {
+    let m :: Maybe[i64] <- nothing();
+    let k <- nothing[bool]();
+    assert (!isSome(m) && !isSome(k) && isSome(wrap(3)));
+    assert (orElse(m, 4) = 4 && orElse(wrap(3), 4) = 3 && orElse(None, 5) = 5);
+    let fallen <- orElse(None, arr[i64]([1, 2]));
+    let kept <- orElse(wrap(arr[i64]([3])), arr[i64]([4]));
+    assert (fallen[1] = 2 && kept[0] = 3);
+    let bag <- wrap(arr[i64]([5, 6]));
+    assert (isSome(bag));
+    match (bag) {
+        Some[ys] -> { assert (ys[1] = 6); }
+        None -> { assert (false); }
+    }
+}
+
+@test
+let () -> defined -> () {
+    let s <- id((Circle <- [2.0]));
+    match (s) {
+        Circle[r] -> { assert (r = 2.0); }
+        Dot -> { assert (false); }
+    }
+    let ys <- arr[Shape]([Dot, (Circle <- [1.0])]);
+    assert (head(ys) = Dot);
+}
+
+@test
+let () -> nested -> () {
+    let [U] (u :: unscoped U) -> mine -> (r :: Maybe[U]) { wrap(u) -| }
+    assert (isSome(mine(3)));
+    let xs <- match (mine(arr[i64]([8]))) {
+        Some[ys] -> { ys -| }
+        None -> { arr[i64]([0]) -| }
+    };
+    assert (xs[0] = 8);
+}
+
+# a comptime integer is worked out from an array's size, read as a value, and sizes the arrays the generic makes
+let [N :: i64u] (xs :: arr[N, i64]) -> sum -> (s :: i64) {
+    let total :: mut <- 0;
+    repeat (i) <- [0, ..., <N] { total +<- xs[i]; }
+    total -|
+}
+let [T, N :: i64u] (xs :: arr[N, T]) -> count -> (n :: i64u) { N -| }
+let [M :: i64u] (ys :: arr[M, i64]) -> twice -> (s :: i64) { sum(ys) * 2 -| }
+let [N :: i64u] (xs :: arr[N, i64]) -> doubled -> (r :: arr[N, i64]) {
+    let ys :: mut <- arr[N, mut i64](0);
+    repeat (i) <- [0, ..., <N] { ys[i] <- xs[i] * 2; }
+    ys -|
+}
+let [N :: i64u] (xs :: arr[N, i64]) -> longer -> (r :: arr[i64]) {
+    let ys :: mut <- arr[N + 1, mut i64](0);
+    repeat (i) <- [0, ..., <N] { ys[i] <- xs[i]; }
+    ys -|
+}
+let [N :: i64u] (xs :: arr[N, i64]) -> second -> (r :: i64) { xs[1] -| }
+let [T, N :: i64u] (fill :: T) -> filled -> (r :: arr[N, T]) { arr[N, T](fill) -| }
+let [K :: i8] () -> shifted -> (r :: i8) { K * 2 -| }
+let three :: i64u <- 3;
+
+@test
+let () -> sizes -> () {
+    let xs <- [1, 2, 3];
+    assert (sum(xs) = 6 && count(xs) = 3 && count([true, false]) = 2);
+    assert (twice([4, 5]) = 18);
+    let d <- doubled(xs);
+    assert (d[2] = 6 && d.len() = 3);
+    let l <- longer([1, 2]);
+    assert (l.len() = 3 && l[1] = 2 && l[2] = 0);
+}
+
+@test
+let () -> written -> () {
+    let xs <- filled[i64, 4](2);
+    let bs <- filled[bool, three](true);
+    assert (sum(xs) = 8 && sum[4](xs) = 8 && bs.len() = 3 && bs[2]);
+    assert (shifted[-3]() = -6 && shifted[5]() = 10);
+}
+
+@test(traps <- "index 1 is past the end of 'xs', which holds 1")
+let () -> sizedIndexPastEnd -> () {
+    _ <- second([4]);
+}
+
+# a generic type is a copy for each set of types it's given, worked out from what its value holds, or from what's expected of it
+type Pair[A, B] <- [first :: A, second :: B];
+type List[T] <- Cons[T, ptr[List[T]]] | Nil;
+type Tagged[T] <- Tag[label :: i64, value :: T] | Untagged;
+type Vec[N :: i64u] <- arr[N, f64];
+type Grid[N :: i64u, T] <- arr[N, arr[N, T]];
+
+let [T] (l :: List[T]) -> length -> (n :: i64) {
+    match (l) {
+        Cons[_, rest] -> { 1 + length(rest[]) -| }
+        Nil -> { 0 -| }
+    } -|
+}
+let [T] (x :: unscoped T, rest :: unscoped List[T]) -> pushed -> (l :: List[T]) {
+    (Cons <- [x, ptr[List[T]](rest)]) -|
+}
+let [A] (p :: Pair[A, i64]) -> secondOf -> (r :: i64) { p.second -| }
+let [N :: i64u] (v :: Vec[N]) -> summed -> (r :: f64) {
+    let s :: mut <- 0.0;
+    repeat (i) <- [0, ..., <N] { s +<- v[i]; }
+    s -|
+}
+
+@test
+let () -> products -> () {
+    let p <- Pair <- [first <- 4, second <- true];
+    let q :: Pair[i8, bool] <- Pair <- [first <- 4, second <- false];
+    let r :: Pair[bool, i64] <- [first <- true, second <- 7];
+    assert (p.first = 4 && p.second && q.first = 4 && secondOf(r) = 7);
+}
+
+@test
+let () -> sums -> () {
+    let l <- pushed(1, pushed(2, pushed(3, Nil)));
+    let e :: List[bool] <- Nil;
+    assert (length(l) = 3 && length(e) = 0);
+    let t <- Tag <- [label <- 1, value <- arr[i64]([1, 2])];
+    match (t) {
+        Tag[label -> n, value -> xs] -> { assert (n = 1 && xs.len() = 2); }
+        Untagged -> { assert (false); }
+    }
+}
+
+@test
+let () -> sized -> () {
+    let v :: Vec[3] <- [1.0, 2.0, 3.0];
+    let g :: Grid[2, i8] <- [[1, 2], [3, 4]];
+    assert (summed(v) = 6.0 && g[1][0] = 3);
+}

@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
 #include <llvm/Support/JSON.h>
 #include "document.hpp"
+#include "prelude.hpp"
 
 using llvm::json::Array;
 using llvm::json::Object;
@@ -76,6 +80,24 @@ inline std::string excerpt(const Document& document, Span span) {
     return newline == std::string_view::npos ? std::string(text) : std::string(text.substr(0, newline)) + " ...";
 }
 
+// a definition written across lines, joined onto one with its comments left out, Some[T] | None[E], or its first line and ... when that's too long to read at a glance
+inline std::string joined(const Document& document, Span span) {
+    std::string_view text = document.manager.text();
+    std::string line;
+    for (size_t i = span.start; i < span.end; i++) {
+        auto comment = std::find_if(document.comments.begin(), document.comments.end(), [&](Span c) { return c.start == i; });
+        if (comment != document.comments.end()) {
+            i = comment->end - 1;
+            continue;
+        }
+        bool isSpace = std::isspace(static_cast<unsigned char>(text[i]));
+        if (isSpace && (line.empty() || line.back() == ' ')) continue;
+        line += isSpace ? ' ' : text[i];
+    }
+    while (!line.empty() && (line.back() == ' ' || line.back() == ';')) line.pop_back();
+    return line.size() <= 100 ? line : excerpt(document, span);
+}
+
 // how one of a function's inputs is written in its signature, n :: i64, with unscoped when it takes over what it's given, and its default after it, b :: i64 <- 1
 inline std::string inputText(const Document& document, const Symbol& function, size_t i) {
     auto& input = function.function->inputs[i];
@@ -100,7 +122,7 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     std::string name(symbol.name);
     std::string mut = symbol.isMutable() ? "mut " : "";
     // an input that takes over what it's given says so
-    std::string mode = symbol.kind == SymbolKind::Param && symbol.isOwned ? "unscoped " : "";
+    std::string mode = symbol.kind == SymbolKind::Param && symbol.isOwned ? (symbol.isScoped ? "scoped " : "unscoped ") : "";
     if (symbol.kind == SymbolKind::Param) return std::string(symbol.name) + " :: " + mode + mut + symbol.type->toString() + defaultOf(document, symbol);
     if (symbol.kind == SymbolKind::Binding) return "let " + std::string(symbol.name) + " :: " + (symbol.isView ? "peek " : "") + mut + symbol.type->toString();
     // a variant shows its sum's name and what it holds, Shape.Rect[w :: f64, h :: f64]
@@ -116,8 +138,10 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     }
     // a type shows its definition as it's written, without the ;
     if (symbol.kind == SymbolKind::Type) {
+        // a generic's type parameter is only its name, since it could be any type
+        if (asParam(symbol.type)) return name;
         const TypeDecl* decl = asNamed(symbol.type)->decl;
-        return excerpt(document, decl->rhs ? Span{decl->span.start, decl->rhs->span.end} : decl->span);
+        return joined(document, decl->rhs ? Span{decl->span.start, decl->rhs->span.end} : decl->span);
     }
     auto& fn = *symbol.function;
     auto& type = static_cast<const FunctionSemaType&>(*symbol.type);
@@ -133,7 +157,10 @@ inline std::string render(const Document& document, const Symbol& symbol) {
             outputs += std::string(fn.outputs[i].name.text) + (i + 1 == fn.outputs.size() ? "" : ", ");
         }
     }
-    return "let (" + inputs + ") -> " + name + " -> (" + outputs + ")";
+    // a generic shows its type parameters first, let [T] (a :: T) -> f -> (r :: T)
+    std::string generics;
+    for (size_t i = 0; i < fn.generics.size(); i++) generics += (i ? ", " : "[") + std::string(fn.generics[i].name.text) + (i + 1 == fn.generics.size() ? "] " : "");
+    return "let " + generics + "(" + inputs + ") -> " + name + " -> (" + outputs + ")";
 }
 
 // what a user wrote to document a symbol: every ## above its declaration at its level, then the # comments right above it, then a comment at the end of the line it's declared on, each without its marks and the space after them
@@ -371,6 +398,7 @@ inline std::string keywordHelp(std::string_view keyword) {
         {"repeat", "A loop: `repeat (x) <- xs { ... }` runs once for each element of an array or a range, where `x` views an array's element, which `(x :: mut)` writes, and is a range's value, `repeat (cond) { ... }` runs while `cond` holds, and `repeat { ... }` runs until a yield leaves it. `-| repeat` leaves a loop, and `-| x` or `-| ()` goes on to its next pass."},
         {"chunk", "A scope that runs like a block, and will get its own allocator."},
         {"unscoped", "Owns heap memory that has to be moved before its scope ends: yielded, bound somewhere else, or passed to another unscoped input. An input declared `(xs :: unscoped arr[i64])` takes over what it's given, so `xs <- grow(xs);` hands an array to a function and gets it back. Only inputs can be unscoped so far."},
+        {"scoped", "An input that takes over what it's given, `(xs :: scoped arr[i64])`, so the caller's argument moves in, and frees whatever of it the function doesn't move on, the way a binding frees what it holds at the end of its scope. It's for an input the function keeps on some paths but not others, like a `Maybe` it takes apart or a value it stores only when it's new. An input with no mode borrows instead, and an `unscoped` one has to be moved on every path."},
         {"peek", "A view of a place, `let v :: peek <- xs[1];`, which reads and writes as what it views, `v <- 5` with `peek mut`, and never owns or frees it. An input or an output can be one too, `(n :: peek mut i64)`. While a view is still used, nothing it points into can be freed or moved."},
         {"mut", "Makes a binding or parameter assignable: `let x :: mut <- 0;`. Before a handle it lets the handle be rebound, and after one, `arr[mut T]`, it makes the elements mutable."},
         {"ptr", "A handle to one value on the heap, `ptr[T](value)`, never null. `p[]` reads it, `p[] <- v` writes it when it's `ptr[mut T]`, and `=` and `==` compare their values, while `addr p = addr q` asks whether two are the same memory. Freed at the end of its owner's scope."},
@@ -394,10 +422,6 @@ inline std::string keywordHelp(std::string_view keyword) {
 // what a built-in word means, a type spelling or a keyword, or "" for anything else
 inline std::string builtinHelp(std::string_view word) {
     // range is a name sema resolves rather than a keyword, so a binding called range still hovers as itself
-    // Maybe and its variants are names sema knows, until a prelude defines them, so a binding called None still hovers as itself
-    if (word == "Maybe") return "A value that may be missing, `Maybe[T]`, which is `Some[T] | None`, or a value or why there's none, `Maybe[T, E]`, which is `Some[T] | None[E]`. A `T` flows into a `Maybe[T]` where one is expected, `let m :: Maybe[i64] <- 5;`, and a match takes it apart, `match (m) { Some[n] -> { ... } None -> { ... } }`, where a literal like `0 ->` matches `Some[0]`. A `Maybe[T, E]` has to be matched, never discarded, so its error can't be ignored.";
-    if (word == "Some") return "The variant of a `Maybe` that holds a value, `Some[T]`, made from a `T` where a `Maybe` is expected or with `Some <- [x]`, and matched with `Some[n]`. It's its own type, a `T` known to be there, which flows back into `T` and tells `Some[None]` from `None` in a `Maybe[Maybe[T]]`.";
-    if (word == "None") return "The variant of a `Maybe` with no value. In a `Maybe[T]` it's written alone, `None`, and in a `Maybe[T, E]` it holds why there's no value, made with `None <- [e]` and matched with `None[e]`, or `None[_]` to ignore the reason on purpose.";
     if (word == "range") return "A range of integers, characters, floats, or fools, `range[T]`, written `[0, ..., <n]` or `[0, 2, ..., 10]`, and worked out from its first element, its stride, and its end instead of stored. `r.len()` counts it, `r[i]` and `r.has(x)` read it, `repeat (i) <- r { ... }` loops over it, and `xs[a, ..., <b]` slices an array by it. A range of floats with no stride, `[0.0, ..., 1.0]`, is an interval, which can only say what it holds.";
     auto kind = lookupKeyword(word);
     if (!kind) return "";
@@ -410,6 +434,51 @@ inline std::string attributeHelp(std::string_view name) {
     return "";
 }
 
+// where the editor opens the prelude, a copy of it in cheri's cache, since cheri embeds it rather than installing it
+inline std::string preludePath() {
+    const char* cache = std::getenv("XDG_CACHE_HOME");
+    const char* home = std::getenv("HOME");
+    std::filesystem::path dir = cache && *cache ? std::filesystem::path(cache) : std::filesystem::path(home ? home : ".") / ".cache";
+    return (dir / "cheri" / "prelude.moya").string();
+}
+
+// the prelude as a document of its own, checked once, whose declarations show and open like the user's
+inline const Document& preludeDocument() {
+    static Document prelude("file://" + preludePath(), preludeSource);
+    return prelude;
+}
+
+// what the prelude declares with a name, a type or a variant, or null, where a name the user's program declares is its own instead, which useAt finds first
+inline const Symbol* preludeSymbol(std::string_view name) {
+    for (auto& use : preludeDocument().sema.allUses()) {
+        if (use.isDeclaration && use.symbol->name == name && (use.symbol->kind == SymbolKind::Type || use.symbol->kind == SymbolKind::Variant)) return use.symbol;
+    }
+    return nullptr;
+}
+
+// where the prelude declares a name, writing the copy the editor opens if it isn't there yet or is out of date, or null where it can't be written
+inline Value preludeLocation(const Symbol& symbol) {
+    std::string path = preludePath();
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+    std::ifstream existing(path, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>());
+    if (text != preludeSource) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << preludeSource;
+        if (!out) return nullptr;
+    }
+    return locationOf(preludeDocument(), symbol.span);
+}
+
+// the token at an offset, or null where there's none, where an offset just past a token still counts
+inline const Token* tokenAt(const Document& document, size_t offset) {
+    for (auto& token : document.tokens) {
+        if (token.kind != TokenKind::Eof && token.loc <= offset && offset <= token.loc + token.text.size()) return &token;
+    }
+    return nullptr;
+}
+
 // what a name under the cursor is, shown as its declaration in a cherimoya code block and its documentation under it, or what a built-in type or keyword means, or null where there's neither
 inline Value hover(const Document& document, size_t offset) {
     const Use* use = useAt(document, offset);
@@ -420,6 +489,13 @@ inline Value hover(const Document& document, size_t offset) {
             if (span.start > offset || offset > span.end) continue;
             // a name right after an @ is an attribute, shown with its @
             bool isAttribute = i > 0 && document.tokens[i - 1].kind == TokenKind::At && document.tokens[i - 1].loc + 1 == token.loc;
+            // a name the prelude declares shows as it's declared there, with what it says about it
+            if (const Symbol* declared = isAttribute ? nullptr : preludeSymbol(token.text)) {
+                const Document& prelude = preludeDocument();
+                std::string doc = docOf(prelude, *declared);
+                std::string value = "```cherimoya\n" + render(prelude, *declared) + "\n```" + (doc.empty() ? "" : "\n" + doc);
+                return Object{{"contents", Object{{"kind", "markdown"}, {"value", value}}}, {"range", rangeOf(document, span)}};
+            }
             std::string help = isAttribute ? attributeHelp(token.text) : builtinHelp(token.text);
             if (help.empty()) continue;
             std::string shown = (isAttribute ? "@" : "") + std::string(token.text);
@@ -436,7 +512,12 @@ inline Value hover(const Document& document, size_t offset) {
 // where the name under the cursor is declared, or null where there's no name
 inline Value definition(const Document& document, size_t offset) {
     const Use* use = useAt(document, offset);
-    if (use == nullptr) return nullptr;
+    // a name the prelude declares opens there
+    if (use == nullptr) {
+        const Token* token = tokenAt(document, offset);
+        const Symbol* declared = token && token->kind == TokenKind::Identifier ? preludeSymbol(token->text) : nullptr;
+        return declared ? preludeLocation(*declared) : nullptr;
+    }
     return locationOf(document, use->symbol->span);
 }
 

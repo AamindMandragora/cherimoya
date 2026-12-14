@@ -10,7 +10,7 @@ Each commit has a design doc, `commit_N.M.md`, where `N` is the concept it chang
 4. **Tests**.
 5. **Current Limitations**.
 
-The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: sums (6.2), protocols (6.3), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
+The concepts below run from least to most advanced. A concept's later commits list the work planned for it, so the index is also the roadmap. Commits within a concept aren't always built in order, and git history shows how far along each one is. Next, in order: generics (6.3), protocols (6.4), the first of stdcheri (9), then Z3 and contracts (8) and proofs (13).
 
 ## The Pipeline
 
@@ -98,7 +98,11 @@ The pipeline itself, from tokens to the first executable.
 
 - [6.1](commit_6.1.md) Type Definitions, Records, and Construction
 - [6.2](commit_6.2.md) Sums, Enums, Maybe, and Variant Patterns
-- 6.3 Operator overloading, protocols, comptime with an evaluator in the compiler, extra operators, effect types, and generics as comptime functions over `type`, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels, and `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way
+- 6.3 Generics: generic functions and types over types and comptime integers, checked where they're defined, with their type arguments inferred from the arguments and then the type expected, one copy per instantiation, and a prelude written in cherimoya that defines `Maybe`
+- 6.4 Operator overloading, protocols as the bounds on generics, `Ord` for enums and records, and extra operators
+- 6.5 Comptime with an evaluator in the compiler, which runs any pure function while compiling, and `type` as a value, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels
+- 6.6 Effect types, with a shorthand that passes an error on to the caller
+- 6.7 `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 
 ### 7. Functions

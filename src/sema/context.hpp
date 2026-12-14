@@ -11,6 +11,7 @@ class TypeContext {
     std::vector<std::unique_ptr<SemaType>> types;
     std::map<std::vector<SemaType*>, FunctionSemaType*> functionTypes;
     std::map<std::pair<SemaType*, uint64_t>, ArraySemaType*> arrayTypes;
+    std::map<std::pair<SemaType*, ParamSemaType*>, ArraySemaType*> sizedArrayTypes;
     std::map<std::pair<HandleKind, SemaType*>, HandleSemaType*> handleTypes;
     std::map<SemaType*, ViewSemaType*> viewTypes;
     std::map<SemaType*, AddressSemaType*> addressTypes;
@@ -114,6 +115,11 @@ public:
         return record;
     }
 
+    // a generic's type parameter, which is never interned, since two generics' Ts are different types
+    ParamSemaType* paramType(std::string_view name) {
+        return make<ParamSemaType>(std::string(name));
+    }
+
     // interns Maybe[T, E], Some[T] | None[E], where None holds nothing when E is void, which is what Maybe[T] is
     SumSemaType* maybeType(SemaType* some, SemaType* none) {
         auto it = maybeTypes.find({some, none});
@@ -153,6 +159,15 @@ public:
         if (it != arrayTypes.end()) return it->second;
         auto array = make<ArraySemaType>(element, size);
         arrayTypes.emplace(std::make_pair(element, size), array);
+        return array;
+    }
+
+    // interns an array whose size is a generic's comptime integer parameter, arr[N, T], keyed by what it holds and the parameter
+    ArraySemaType* sizedArrayType(SemaType* element, ParamSemaType* size) {
+        auto it = sizedArrayTypes.find({element, size});
+        if (it != sizedArrayTypes.end()) return it->second;
+        auto array = make<ArraySemaType>(element, 0, size);
+        sizedArrayTypes.emplace(std::make_pair(element, size), array);
         return array;
     }
 

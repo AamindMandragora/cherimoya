@@ -12,8 +12,14 @@ inline constexpr Code moveGlobal{"S002", "4.5"};
 inline constexpr Code moveBorrowed{"S003", "4.5"};
 // an array's size has to be known when the program compiles
 inline constexpr Code arraySizeKnown{"S004", "4.3"};
-// only an array or a pointer can be unscoped
+// only an array or a pointer can be unscoped or scoped
 inline constexpr Code unscopedOwns{"S005", "4.1"};
+// scoped anywhere but on an input, since a binding is already scoped and an output is its caller's
+inline constexpr Code scopedInput{"S133", "4.6"};
+// a comptime integer parameter of a signed type sizing an array, arr[K, T] with [K :: i64], since a size below 0 means nothing
+inline constexpr Code sizeUnsigned{"S134", "5.4"};
+// a comptime integer written between a generic's brackets that the program doesn't know when it compiles, like a mutable binding
+inline constexpr Code comptimeKnown{"S135", "5.4"};
 // an address names what a pointer points at, never the pointer
 inline constexpr Code addressOfPointer{"S006", "2.9"};
 // a condition has to be a bool
@@ -102,7 +108,7 @@ inline constexpr Code recordTypes{"N006", "2.10"};
 inline constexpr Code multipleOutputs{"N007", "6.1"};
 // a function named by an operator, which overloads it
 inline constexpr Code operatorOverloading{"N008", "5.3"};
-// a function with generic parameters
+// retired once generic functions were built, and kept so the code is never given out again
 inline constexpr Code genericFunctions{"N009", "5.4"};
 // retired once destructuring was built, and kept so the code is never given out again
 inline constexpr Code destructuring{"N010", "3.2"};
@@ -336,6 +342,12 @@ inline constexpr Code variantEmpty{"S127", "2.4"};
 inline constexpr Code errorDiscarded{"S128", "2.4"};
 // a missing value written the way another language writes it, like Option[T], Result[T, E], null, Some(x), or Err(e)
 inline constexpr Code maybeHabit{"S129", "2.4"};
+// a generic used where a type it takes is decided by nothing: a call with no argument or expected type that says, or a generic type's value whose payload and expected type don't
+inline constexpr Code typeArgumentKnown{"S130", "5.4"};
+// a generic given more types than it takes, a generic type written without all of its parameters, or a type that isn't generic given some
+inline constexpr Code typeArgumentCount{"S131", "5.4"};
+// something between a generic's brackets that isn't what its parameter takes, a value for a type parameter, f[5](x), or a type for a comptime integer
+inline constexpr Code typeArgument{"S132", "5.4"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
 // retired once tuples were built, and kept so the code is never given out again
@@ -348,8 +360,12 @@ inline constexpr Code rangeSlice{"N037", "2.9"};
 inline constexpr Code sliceYield{"N038", "2.9"};
 // a protocol for a kind of value, like Int or String, which come with protocols
 inline constexpr Code protocolType{"N039", "5.3"};
-// a type definition with generic parameters, which generics bring
+// a generic type of a kind generics don't make yet: a refinement over its parameters, or one holding itself, or another, with other arguments
 inline constexpr Code genericTypes{"N040", "5.4"};
 // moving a name out of a match whose arm also views what it matches, since moving out makes the arm's names own their parts
 inline constexpr Code takeViews{"N041", "3.6"};
+// a generic's copy for some types that its check for every type let through, which is the compiler's mistake
+inline constexpr Code genericCopy{"N042", "5.4"};
+// a bound or a default on a generic's parameter, which protocols bring
+inline constexpr Code genericBounds{"N043", "5.4"};
 }

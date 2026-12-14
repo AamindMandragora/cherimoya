@@ -17,6 +17,22 @@ let (xs :: arr[i64]) -> total -> (r :: i64) {
     }
     sum -|
 }
+# takes an array over and keeps it only when asked to, freeing it otherwise
+let (xs :: scoped arr[i64], keep :: bool) -> keptOr -> (r :: arr[i64]) {
+    match (keep) {
+        true -> { xs -| }
+        false -> { arr[i64]([0]) -| }
+    } -|
+}
+# takes an array over and stores it on one path, freeing it on the other once the function ends
+let (xs :: scoped arr[i64], n :: i64) -> storedIf -> (r :: i64) {
+    let kept :: mut <- arr[i64]([0]);
+    match (n > 0) {
+        true -> { kept <- xs; }
+        false -> { }
+    }
+    kept[0] -|
+}
 # takes an array over and yields a bigger one
 let (xs :: unscoped arr[mut i64]) -> grow -> (r :: arr[mut i64]) {
     let given <- xs;
@@ -273,4 +289,13 @@ let () -> indexPastEnd -> () {
 let () -> outOfMemory -> () {
     let n :: mut i64u <- 2305843009213693952;
     _ <- arr[n, i64]();
+}
+
+@test
+let () -> scopedInputs -> () {
+    let ys <- arr[i64]([4, 5]);
+    let kept <- keptOr(ys, true);
+    let dropped <- keptOr(arr[i64]([6]), false);
+    assert (kept[1] = 5 && dropped[0] = 0);
+    assert (storedIf(arr[i64]([7]), 1) = 7 && storedIf(arr[i64]([8]), 0) = 0);
 }

@@ -16,5 +16,6 @@ Chapters are outlines until they're written.
 10. [Checking Your Work](10-checking-your-work.md)
 11. [Types of Your Own](11-types-of-your-own.md)
 12. [One of Several](12-one-of-several.md)
+13. [Any Type](13-any-type.md)
 
 More chapters come as the language grows: collections, functions as values, contracts, modules, concurrency, and the outside world in full.

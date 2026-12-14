@@ -48,6 +48,9 @@ public:
     std::unique_ptr<Expr> obligations;
     std::unique_ptr<BlockExpr> body;
     Symbol* decl = nullptr;
+    // the tokens it was parsed from and where its own start after the let, so a generic can be parsed again for each of its copies
+    const std::vector<Token>* tokens = nullptr;
+    size_t first = 0;
     FnDecl(std::vector<GenericParam> g, std::vector<Param> i, Token n, std::vector<Param> o, std::unique_ptr<Expr> ob, std::unique_ptr<BlockExpr> b, Span s) : Decl(DeclKind::Fn, s), generics(std::move(g)), inputs(std::move(i)), name(n), outputs(std::move(o)), obligations(std::move(ob)), body(std::move(b)) {}
 };
 
