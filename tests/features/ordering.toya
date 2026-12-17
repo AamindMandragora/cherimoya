@@ -1,0 +1,137 @@
+# checks Ordered, PartiallyOrdered, and Equatable: orders derived from what a type is made of, cmp as a function and a method, a cmp a program writes, which orders what holds it too, and an == a program writes, which deep equality uses wherever its type is
+
+type Point <- [x :: i64, y :: i64];
+type Suit <- Clubs | Hearts | Spades;
+type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot;
+type Desc <- i64;
+type Tree <- [n :: i64, kids :: arr[Tree]];
+type Name <- [text :: arr[ascii], key :: i64];
+
+let (a :: Desc, b :: Desc) -> cmp -> (o :: Order) { cmp(i64(b), i64(a)) -| }
+let (a :: Name, b :: Name) -> == -> (r :: bool) { a.key = b.key -| }
+let (t :: unscoped arr[ascii], k :: i64) -> name -> (r :: Name) { [text <- t, key <- k] -| }
+
+@test
+let () -> records -> () {
+    let p :: Point <- [x <- 1, y <- 5];
+    let q :: Point <- [x <- 1, y <- 7];
+    assert (p < q && q > p && p <= p && p >= p && !(q <= p));
+    assert (cmp(p, q) = Less && q.cmp(p) = More && p.cmp(p) = Same && (q |> cmp(p)) = More && (p |> .cmp(q)) = Less);
+    assert ([1, 2.0] < [1, 3.0] && false < true && cmp(2, 1) = More);
+}
+
+@test
+let () -> sums -> () {
+    assert (Clubs < Hearts < Spades && !(Spades < Clubs) && Hearts <= Hearts);
+    let c :: Shape <- Circle <- [r <- 2.0];
+    let big :: Shape <- Circle <- [r <- 3.0];
+    let r :: Shape <- Rect <- [w <- 1.0, h <- 1.0];
+    assert (c < big && big < r && r < Dot && !(Dot < c));
+}
+
+@test
+let () -> arrays -> () {
+    let xs <- arr[i64]([1, 2, 3]);
+    let ys <- arr[i64]([1, 2]);
+    let zs <- arr[i64]([1, 3]);
+    assert (ys < xs && xs < zs && cmp(xs, xs) = Same && [1, 2] < [1, 3]);
+    let leaf :: Tree <- [n <- 1, kids <- arr[Tree]([])];
+    let tall :: Tree <- [n <- 1, kids <- arr[Tree]([[n <- 0, kids <- arr[Tree]([])]])];
+    assert (leaf < tall);
+}
+
+@test
+let () -> written -> () {
+    let d :: Desc <- 3;
+    let e :: Desc <- 5;
+    assert (e < d && cmp(d, e) = More && [e, 0] < [d, 0]);
+    let x <- name(arr[ascii]("ann"), 1);
+    let y <- name(arr[ascii]("ANN"), 1);
+    let z <- name(arr[ascii]("ann"), 2);
+    assert (x == y && x !== z && !(x == z));
+    let xs <- arr[Name]([name(arr[ascii]("a"), 1), name(arr[ascii]("b"), 2)]);
+    let ys <- arr[Name]([name(arr[ascii]("c"), 1), name(arr[ascii]("d"), 2)]);
+    assert (xs == ys);
+}
+
+type Reading <- [value :: f64n, at :: i64];
+
+# a NaN-carrying float is ordered by the total order, every NaN below every number and the same as every other, and so is what holds one
+@test
+let () -> nans -> () {
+    let zero :: f64n <- 0.0;
+    let gap :: f64n <- zero / zero;
+    let low :: f64n <- -1.0 / zero;
+    assert (gap < low && cmp(gap, gap) = Same && cmp(gap, 1.0) = Less && gap.cmp(low) = Less);
+    let a :: Reading <- [value <- gap, at <- 2];
+    let b :: Reading <- [value <- gap, at <- 1];
+    let c :: Reading <- [value <- 1.0, at <- 0];
+    assert (b < a && a < c && cmp(a, a) = Same);
+}
+
+type Interval <- [lo :: i64, hi :: i64];
+type Named <- [span :: Interval, id :: i64];
+
+# an interval comes before one holding it, and two where neither holds the other don't compare
+let (a :: Interval, b :: Interval) -> partialCmp -> (o :: Maybe[Order]) {
+    match (a.lo = b.lo && a.hi = b.hi) {
+        true -> { Same -| }
+        false -> {
+            match (b.lo <= a.lo && a.hi <= b.hi) {
+                true -> { Less -| }
+                false -> { match (a.lo <= b.lo && b.hi <= a.hi) { true -> { More -| } false -> { None -| } } -| }
+            } -|
+        }
+    } -|
+}
+
+# a partialCmp orders its type partly, every comparison false for two values that don't compare, and what holds it by what it's made of
+@test
+let () -> partial -> () {
+    let inner :: Interval <- [lo <- 2, hi <- 3];
+    let outer :: Interval <- [lo <- 1, hi <- 5];
+    let apart :: Interval <- [lo <- 7, hi <- 9];
+    assert (inner < outer && outer >= inner && inner <= inner && !(inner < apart) && !(apart < inner) && !(inner >= apart) && !(inner <= apart));
+    assert (partialCmp(inner, outer) = Less && partialCmp(inner, apart) = None && inner.partialCmp(inner) = Same && (outer |> .partialCmp(inner)) = More);
+    let a :: Named <- [span <- inner, id <- 1];
+    let b :: Named <- [span <- apart, id <- 1];
+    let c :: Named <- [span <- inner, id <- 2];
+    assert (a < c && !(a < b) && !(b <= a) && partialCmp(a, b) = None && partialCmp(c, a) = More);
+    assert (partialCmp(1, 2) = Less && partialCmp([1, 2], [1, 3]) = Less);
+}
+
+# nothing comes first: a None before every Some, as a NaN before every number
+@test
+let () -> nothing -> () {
+    let a :: Maybe[i64] <- 1;
+    let b :: Maybe[i64] <- 2;
+    let n :: Maybe[i64] <- None;
+    assert (n < a && a < b && cmp(n, a) = Less && cmp(n, n) = Same);
+    let e :: Maybe[i64, i64] <- None <- [3];
+    let f :: Maybe[i64, i64] <- None <- [4];
+    let s :: Maybe[i64, i64] <- 0;
+    assert (e < f && f < s);
+}
+
+# a range is ordered only partly, by its elements: an empty one first, one before another whose elements all come after its own, the same as one with the same elements, and no order for two that overlap or interleave
+@test
+let () -> ranges -> () {
+    let low :: range[i64] <- [0, ..., 3];
+    let high :: range[i64] <- [5, ..., 9];
+    let overlap :: range[i64] <- [2, ..., 6];
+    let empty :: range[i64] <- [3, ..., <3];
+    let none :: range[i64] <- [9, ..., <9];
+    assert (low < high && high > low && !(low < overlap) && !(overlap < low) && !(low >= overlap) && partialCmp(low, overlap) = None);
+    assert (empty < low && empty < overlap && partialCmp(empty, none) = Same && !(low < empty));
+    let evens :: range[i64] <- [0, 2, ..., 9];
+    let odds :: range[i64] <- [1, 3, ..., 9];
+    let after :: range[i64] <- [9, ..., 12];
+    assert (evens < after && partialCmp(evens, odds) = None && partialCmp([0, 1, ..., 3], [0, ..., 3]) = Same);
+    let down :: range[i64] <- [3, 2, ..., 0];
+    # a range counting down is a different sequence from one counting up, so the two aren't ==, and holding the same elements, they don't compare
+    assert (partialCmp(down, low) = None && down < high && partialCmp(down, [3, 2, ..., 0]) = Same);
+    let a :: range[f64] <- [0.0, ..., <1.0];
+    let b :: range[f64] <- [1.0, ..., 2.0];
+    let c :: range[f64] <- [0.5, ..., 1.0];
+    assert (a < b && !(c < b) && partialCmp(c, b) = None && b > a);
+}

@@ -91,9 +91,22 @@ if(CHERI_BUILD_TESTS)
   # every unit test, where the runtime's FP8 conversions are compiled in directly, without the runtime's main, and checked against LLVM's APFloat, which is why the tests link LLVM
   add_executable(cheri_tests
     tests/unit/lexer/test_lexer.cpp
-    tests/unit/parser/test_parser.cpp
+    tests/unit/parser/test_expressions.cpp
+    tests/unit/parser/test_packs.cpp
+    tests/unit/parser/test_types.cpp
+    tests/unit/parser/test_statements.cpp
+    tests/unit/parser/test_declarations.cpp
     tests/unit/parser/test_printer.cpp
-    tests/unit/sema/test_sema.cpp
+    tests/unit/sema/test_scopes.cpp
+    tests/unit/sema/test_functions.cpp
+    tests/unit/sema/test_control.cpp
+    tests/unit/sema/test_numbers.cpp
+    tests/unit/sema/test_arrays.cpp
+    tests/unit/sema/test_ownership.cpp
+    tests/unit/sema/test_types.cpp
+    tests/unit/sema/test_generics.cpp
+    tests/unit/sema/test_protocols.cpp
+    tests/unit/sema/test_diagnostics.cpp
     tests/unit/runtime/test_fp8.cpp
     tests/unit/lsp/test_lsp.cpp
     runtime/fp8.c

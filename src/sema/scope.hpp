@@ -50,6 +50,8 @@ class Scope {
     std::unordered_map<std::string_view, Symbol*> types;
     // the variants of the sums defined here, by name, where two sums can each have a variant with the same name, which the type expected where it's used picks between
     std::unordered_map<std::string_view, std::vector<Symbol*>> variants;
+    // the functions declared here under a name more than one is declared under, each for different inputs, in order
+    std::unordered_map<std::string_view, std::vector<Symbol*>> overloads;
     Scope* parent;
     Span span;
 public:
@@ -122,11 +124,30 @@ public:
         return (parent == nullptr) ? nullptr : parent->lookup(name);
     }
 
-    // declares a symbol here, where an inner scope may shadow an outer name but one scope can't declare a name twice
+    // the functions a name calls in the innermost scope that declares it, more than one where it's overloaded, or nothing where it's innermost declared as something else
+    std::vector<Symbol*> lookupFunctions(std::string_view name) {
+        if (auto overloaded = overloads.find(name); overloaded != overloads.end()) return overloaded->second;
+        if (auto it = symbols.find(name); it != symbols.end()) return it->second->kind == SymbolKind::Function ? std::vector<Symbol*>{it->second} : std::vector<Symbol*>{};
+        if (variants.count(name)) return {};
+        return parent == nullptr ? std::vector<Symbol*>{} : parent->lookupFunctions(name);
+    }
+
+    // the functions declared under a name in this scope itself
+    std::vector<Symbol*> localFunctions(std::string_view name) {
+        if (auto overloaded = overloads.find(name); overloaded != overloads.end()) return overloaded->second;
+        auto it = symbols.find(name);
+        return it != symbols.end() && it->second->kind == SymbolKind::Function ? std::vector<Symbol*>{it->second} : std::vector<Symbol*>{};
+    }
+
+    // declares a symbol here, where an inner scope may shadow an outer name but one scope can't declare a name twice, except a function, which overloads the name for other inputs
     void insert(Symbol* symbol) {
         auto it = symbols.find(symbol->name);
         auto variant = variants.find(symbol->name);
-        if (variant != variants.end()) {
+        if (it != symbols.end() && it->second->kind == SymbolKind::Function && symbol->kind == SymbolKind::Function) {
+            auto& list = overloads[symbol->name];
+            if (list.empty()) list.push_back(it->second);
+            list.push_back(symbol);
+        } else if (variant != variants.end()) {
             std::string name(symbol->name);
             engine.printError(codes::namesDistinct, "cherimoya requires names in one scope to be distinct, please rename this '" + name + "' or remove the first one", symbol->span, {{"'" + name + "' was first declared here as a variant", variant->second[0]->span}});
             symbols[symbol->name] = symbol;

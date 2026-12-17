@@ -302,8 +302,8 @@ wit and assert
 ================================================================================
 
 wit {i <= n};
-wit {T :: Ord};
-wit {i64 :: Ord};
+wit {T :: Ordered};
+wit {i64 :: Ordered};
 assert (total = 220);
 assert (q = 3 && r = 2);
 

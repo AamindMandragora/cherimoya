@@ -221,10 +221,29 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S133](S133.md) | Only an input can be scoped |
 | [S134](S134.md) | An array's size parameter is unsigned |
 | [S135](S135.md) | A generic's comptime integer is known when the program compiles |
+| [S136](S136.md) | An operator's definition takes what it goes between |
+| [S137](S137.md) | An operator is defined for types it doesn't already work on |
+| [S138](S138.md) | An operator is defined for what it's used on |
+| [S139](S139.md) | A name is defined once for the same types |
+| [S140](S140.md) | An operator's definition yields a value |
+| [S141](S141.md) | A value a call takes over is given to it once |
+| [S142](S142.md) | A value is ordered to be compared by order |
+| [S143](S143.md) | A cmp takes two values of one type and yields an Order |
+| [S144](S144.md) | A definition of == takes two values of one type and yields a bool |
+| [S145](S145.md) | A call fits one of the functions by its name |
+| [S146](S146.md) | A call picks one of the functions by its name |
+| [S147](S147.md) | A protocol takes the type that follows it |
+| [S148](S148.md) | A type follows the protocol it's asserted to |
+| [S149](S149.md) | A wit names a type and a protocol |
+| [S150](S150.md) | A partialCmp takes two values of one type and yields a Maybe[Order] |
+| [S151](S151.md) | A generic is called with a type that holds its literals |
+| [S152](S152.md) | A number protocol's width is one its types have |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |
 | [W004](W004.md) | A .toya file with no test runs nothing |
+| [W005](W005.md) | A NaN has no order (retired) |
+| [W006](W006.md) | A program's own Maybe or Some hides the prelude's |
 | [N001](N001.md) | Types that aren't built in aren't supported yet (retired) |
 | [N002](N002.md) | Allocators aren't supported yet |
 | [N003](N003.md) | wit values aren't supported yet |
@@ -232,7 +251,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N005](N005.md) | Tuple types aren't supported yet (retired) |
 | [N006](N006.md) | Record types aren't supported yet (retired) |
 | [N007](N007.md) | A view among several outputs isn't supported yet |
-| [N008](N008.md) | Operator overloading isn't supported yet |
+| [N008](N008.md) | Some operator definitions aren't supported yet (retired) |
 | [N009](N009.md) | Generic functions aren't supported yet (retired) |
 | [N010](N010.md) | Destructuring isn't supported yet (retired) |
 | [N011](N011.md) | A value out of a loop with a header isn't supported yet (retired) |
@@ -241,9 +260,9 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N014](N014.md) | Range patterns aren't supported yet (retired) |
 | [N015](N015.md) | Set-builder patterns aren't supported yet (retired) |
 | [N016](N016.md) | For-each loops aren't supported yet (retired) |
-| [N017](N017.md) | Extra operators aren't supported yet |
-| [N018](N018.md) | Protocol assertions aren't supported yet |
-| [N019](N019.md) | Protocols aren't supported yet |
+| [N017](N017.md) | Extra operators aren't supported yet (retired) |
+| [N018](N018.md) | Asserting that a type parameter follows a protocol isn't supported yet (retired) |
+| [N019](N019.md) | Protocols aren't supported yet (retired) |
 | [N020](N020.md) | Modules aren't supported yet |
 | [N021](N021.md) | Functions as values aren't supported yet |
 | [N022](N022.md) | Fields aren't supported yet (retired) |
@@ -263,8 +282,10 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N036](N036.md) | Strided slices aren't supported yet |
 | [N037](N037.md) | Slicing a range isn't supported yet |
 | [N038](N038.md) | Yielding a slice out of a function isn't supported yet |
-| [N039](N039.md) | A protocol for a kind of value isn't supported yet |
+| [N039](N039.md) | A protocol for a kind of value isn't a type yet |
 | [N040](N040.md) | Some generic types aren't supported yet |
 | [N041](N041.md) | Moving out of a match whose arm views its subject isn't supported yet |
 | [N042](N042.md) | A generic's copy failed its check |
-| [N043](N043.md) | Bounds and defaults on a generic's parameters aren't supported yet |
+| [N043](N043.md) | Defaults for a generic's parameters aren't supported yet (retired) |
+| [N044](N044.md) | A protocol as a type isn't supported yet |
+| [N045](N045.md) | A default body for a protocol's operator isn't supported yet (retired) |

@@ -157,14 +157,16 @@ public:
 
     bool hadErrors() const { return errorCount() > 0; }
 
-    // runs a check whose diagnostics are dropped, and gives how many errors it would have reported
+    // runs a check whose diagnostics are dropped, and gives how many errors it would have reported, which one around it doesn't count, since asking whether something fits isn't a mistake
     template <typename F>
     size_t muted(F check) {
         size_t before = mutedErrors;
         muting++;
         check();
         muting--;
-        return mutedErrors - before;
+        size_t made = mutedErrors - before;
+        mutedErrors = before;
+        return made;
     }
 
     // the code of the first error, which the driver points cheri guide at, or nothing when there was none

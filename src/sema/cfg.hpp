@@ -42,6 +42,8 @@ struct Facts {
     std::unordered_set<const Expr*> callMoves;
     std::unordered_map<const Expr*, std::vector<std::pair<Path, bool>>> callHarms;
     std::unordered_map<const AssignStmt*, std::vector<Path>> assignHarms;
+    // the compound assignments that call a defined operator, on the place and the value, and then replace what the place holds
+    std::unordered_set<const AssignStmt*> operatorAssigns;
     std::unordered_map<const Symbol*, std::vector<Path>> views;
     std::unordered_set<const MatchExpr*> covered;
     std::unordered_set<const Symbol*> mustMove;
@@ -165,22 +167,21 @@ class Ownership {
                 }
                 return;
             }
+            // an operator's operands are a call's arguments, which only a defined operator moves or harms
             case ExprKind::Unary:
-                expr(*static_cast<UnaryExpr&>(e).operand);
+                callSteps(e, {static_cast<UnaryExpr&>(e).operand.get()});
                 return;
             case ExprKind::Addr:
                 expr(*static_cast<AddrExpr&>(e).operand);
                 return;
             case ExprKind::Binary: {
                 auto& binary = static_cast<BinaryExpr&>(e);
-                expr(*binary.lhs);
-                expr(*binary.rhs);
+                callSteps(e, {binary.lhs.get(), binary.rhs.get()});
                 return;
             }
             case ExprKind::ExtraBinary: {
                 auto& extra = static_cast<ExtraBinaryExpr&>(e);
-                expr(*extra.lhs);
-                expr(*extra.rhs);
+                callSteps(e, {extra.lhs.get(), extra.rhs.get()});
                 return;
             }
             case ExprKind::Chain:
@@ -326,10 +327,17 @@ class Ownership {
                 auto& assign = static_cast<AssignStmt&>(s);
                 bool isBinding = assign.place->kind == ExprKind::Identifier;
                 const Symbol* symbol = isBinding ? static_cast<IdentifierExpr&>(*assign.place).decl : nullptr;
-                if (!isBinding && assign.place->kind != ExprKind::Wildcard) expr(*assign.place);
-                if (symbol && (assign.op || facts.views.count(symbol))) add(stepOf(Step::Use, symbol, assign.place->span));
-                expr(*assign.value);
-                if (symbol && !assign.op && isOwner(symbol)) {
+                bool isCalling = facts.operatorAssigns.count(&assign) > 0;
+                if (isCalling) {
+                    callSteps(*assign.place, {assign.place.get(), assign.value.get()});
+                    // the place is read once the value is worked out, which can't have moved it, unless the operator takes it over
+                    if (symbol && !facts.callMoves.count(assign.place.get())) add(stepOf(Step::Use, symbol, assign.place->span));
+                } else {
+                    if (!isBinding && assign.place->kind != ExprKind::Wildcard) expr(*assign.place);
+                    if (symbol && (assign.op || facts.views.count(symbol))) add(stepOf(Step::Use, symbol, assign.place->span));
+                    expr(*assign.value);
+                }
+                if (symbol && (!assign.op || isCalling) && isOwner(symbol)) {
                     Step step = stepOf(Step::Replace, symbol, assign.span);
                     step.assign = &assign;
                     add(step);

@@ -48,7 +48,7 @@ let (n :: i64) -> clamp -> (r :: i64) {
 }
 ```
 
-Bindings are immutable unless they're declared `mut`, a value can't be silently dropped (`_ <- f(x);` discards one on purpose), and comments start with `#`. [The book](docs/book/) teaches the language from the start, [the reference](docs/reference.md) defines it, and [`design/`](design/) explains how the compiler implements it, commit by commit.
+Bindings are immutable unless they're declared `mut`, a value can't be silently dropped (`_ <- f(x);` discards one on purpose), and comments start with `#`. [The book](docs/book/) teaches the language from the start, [the reference](docs/reference/) defines it, and [`design/`](design/) explains how the compiler implements it, commit by commit.
 
 ## Status
 
@@ -68,6 +68,7 @@ Cherimoya is early. What works today:
 - **Strings** of three kinds, `arr[ascii]` (ASCII), `arr[i8u]` (UTF-8 bytes), and `arr[rune]`, where a literal is the kind its context wants, ASCII widens into bytes without a cast, and `arr[rune](s)`, `arr[i8u](s)`, and `arr[ascii](s)` convert, trapping on what they can't hold. A fixed array is lent without copying to any input that borrows an `arr[T]`, compared with an array of any length by `=` and `==`, and strings are matched against string patterns.
 - **Fuzzy booleans**: `fool`, a truth value from 0 to 1 held in a byte, where `&&` is the minimum, `||` the maximum, `*` the product, and `!x` is 1 - x, with conversions to and from floats, its raw byte, and `bool`, and a cutoff like `x > 0.5` to turn one back into a `bool`.
 - **Three-valued booleans**: `tool`, `true`, `false`, or `indet`, with Kleene's `&&`, `||`, and `!`, so a program can say a question isn't decided, and has to match one to decide what `indet` does before it's a condition
+- **Generics** over types and integers, checked once where they're written, with protocols as bounds, `[T :: Ordered]`, which a type follows by having the functions, overloaded functions and operators, and orders made from what a type holds.
 - **The numeric model**: every integer from 8 to 128 bits, signed or unsigned, trapping or wrapping, and every float from `f16` to `f128`, including bfloat16, NaN-free or NaN-carrying, and both FP8 encodings, stored as bytes and computed in f32. Literals take the type their context wants, and conversions go between any two numbers.
 - **Code generation through LLVM** for all of that, with optimization, native object files, cross-compilation, and linking with a small runtime. Overflow, division by zero, out-of-range shifts, a NaN made in or converted into a NaN-free float, an `f8` that overflows, a conversion into a trapping integer, a character, or a fool that doesn't hold the value, and a failed `assert` trap with their line.
 - **Tests** in `.toya` files, run by `cheri test`, each in a process of its own, with tests that expect a trap and timeouts.
@@ -75,7 +76,7 @@ Cherimoya is early. What works today:
 
 - **A language server**, `cheri lsp`, with extensions for VS Code, Emacs, and Zed, where Zed reads programs with a tree-sitter grammar that follows cheri's parser exactly: diagnostics as you type, highlighting by meaning, hover with the documentation your comments give a name, where a `##` documents every declaration below it up to a blank line, go to definition, references, rename, an outline, completion ranked by the type a position expects, signature help, quick fixes for the mistakes that have one, which `cheri check --fix` applies from the command line too, and inlay hints: the types cherimoya inferred, the input each argument goes to, the defaults a call leaves out, the type of each step of a pipe spread over lines, and the name of a long function at its closing brace, along with a Run test lens above every test in a `.toya` file.
 
-Not yet: printing, joining strings, comprehensions and folds, records, sums, protocols, generics, closures and functions as values, operator overloading and the extra operators, modules, and verification with Z3.
+Not yet: printing, joining strings, comprehensions and folds, closures and functions as values, modules, and verification with Z3.
 
 ## Building
 

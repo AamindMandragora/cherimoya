@@ -1,0 +1,88 @@
+# checks the number protocols: a literal is whatever type parameter it goes to, a call picks the narrowest type that holds its arguments and the generic's literals, and a fixed type stays
+
+let [T :: Int] (a :: T) -> far -> (r :: T) { a + 300 -| }
+let [T :: Int] (a :: T) -> farther -> (r :: T) { far(a) * 2 -| }
+let [T :: Int] (a :: T, b :: T) -> sum -> (r :: T) { a + b -| }
+let [T :: Int] (n :: T) -> fact -> (r :: T) { match (n < 2) { true -> { 1 -| } _ -> { n * fact(n - 1) -| } } -| }
+let [T :: Int] (n :: T) -> upTo -> (r :: T) {
+    let t :: mut T <- 0;
+    repeat (i) <- [1, ..., n] { t <- t + i; }
+    t -|
+}
+let [T :: Int] (xs :: arr[T]) -> total -> (r :: T) {
+    let t :: mut T <- 0;
+    repeat (x) <- xs { t <- t + x; }
+    t -|
+}
+let [T :: Float] (a :: T) -> half -> (r :: T) { a * 0.5 + 1 -| }
+let [T :: FloatN] (a :: T) -> missing -> (r :: bool) { a == nan -| }
+let [T :: Int, U :: Int] (a :: T) -> convert -> (r :: U) { U(a) -| }
+let [T :: Integer] (a :: T) -> wide -> (r :: i64) { i64(a) -| }
+let [T :: Int] (a :: T) -> name -> (r :: i64) { match (a) { 0 -> { 1 -| } 300 -> { 2 -| } _ -> { 3 -| } } -| }
+let [C :: Char] (s :: arr[C], c :: C) -> count -> (n :: i64) {
+    let t :: mut i64 <- 0;
+    repeat (x) <- s { match (x = c) { true -> { t <- t + 1; } _ -> {} } }
+    t -|
+}
+
+@test
+let () -> widening -> () {
+    let x :: i8 <- 100;
+    let y :: i16 <- far(x);
+    let z :: i16 <- farther(x);
+    let n :: i8 <- -100;
+    assert (y = 400 && z = 800 && far(n) = 200);
+    # the function is called with the value the argument had
+    let w :: i32 <- 70000;
+    assert (sum(x, w) = 70100 && sum(w, x) = 70100 && sum(x, 1000) = 1100 && sum(1000, n) = 900);
+    assert (far(5) = 305 && sum(1, 170141183460469231731687303715884105726) = 170141183460469231731687303715884105727);
+}
+
+@test
+let () -> counting -> () {
+    let five :: i8 <- 5;
+    let ones :: arr[3, i8] <- [1, 1, 1];
+    assert (fact(five) = 120 && fact(10) = 3628800 && upTo(five) = 15 && upTo(100) = 5050);
+    assert (total(ones) = 3 && total([1, 2, 3]) = 6 && name(five) = 3 && name(300) = 2 && name(0) = 1);
+}
+
+@test
+let () -> floats -> () {
+    let x :: f32 <- 3.0;
+    let y :: f32 <- half(x);
+    let s :: f8 <- 1.5;
+    let q :: f64n <- 0.0;
+    assert (y = 2.5 && half(4.0) = 3.0 && half(s) = 1.75 && missing(q / q) && !missing(q));
+}
+
+@test
+let () -> conversions -> () {
+    let x :: i8 <- -7;
+    let y :: i32 <- convert(x);
+    let u :: i8uw <- 200;
+    assert (y = -7 && wide(x) = -7 && wide(u) = 200);
+}
+
+@test
+let () -> characters -> () {
+    let r :: arr[4, rune] <- "caf\u{e9}";
+    assert (count("hello", 'l') = 2 && count(r, 'f') = 1);
+}
+
+# a range of a type parameter is counted by an unsigned integer as wide as it is, and one of floats with a stride is looped over
+let [T :: Int] (n :: T) -> span -> (r :: i64) { let q <- [1, ..., n]; i64(q.len() * 2 + 1) -| }
+let [T :: Int] (n :: T) -> isLong -> (r :: bool) { [0, ..., n].len() > 300 -| }
+let [T :: Float] (n :: T) -> steps -> (r :: T) {
+    let t :: mut T <- 0;
+    repeat (i) <- [0, 0.5, ..., n] { t <- t + i; }
+    t -|
+}
+let [C :: Char] (a :: C, b :: C) -> between -> (n :: i64) { i64([a, ..., b].len()) -| }
+
+@test
+let () -> ranges -> () {
+    let x :: i8 <- 100;
+    let y :: f32 <- 1.5;
+    assert (span(x) = 201 && span(5) = 11 && !isLong(x) && isLong(1000));
+    assert (steps(y) = 3.0 && steps(2.0) = 5.0 && between('a', 'z') = 26);
+}

@@ -7550,6 +7550,49 @@
     }
   },
   {
+    "type": "protocolBundle",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "addressType",
+          "named": true
+        },
+        {
+          "type": "handleType",
+          "named": true
+        },
+        {
+          "type": "modeType",
+          "named": true
+        },
+        {
+          "type": "namedType",
+          "named": true
+        },
+        {
+          "type": "qualifiedType",
+          "named": true
+        },
+        {
+          "type": "recordType",
+          "named": true
+        },
+        {
+          "type": "refinedType",
+          "named": true
+        },
+        {
+          "type": "tupleType",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "qualifiedType",
     "named": true,
     "fields": {
@@ -9882,6 +9925,10 @@
           },
           {
             "type": "protocol",
+            "named": true
+          },
+          {
+            "type": "protocolBundle",
             "named": true
           },
           {

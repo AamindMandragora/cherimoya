@@ -312,7 +312,7 @@ public:
     FoldExpr(std::unique_ptr<Expr> r, std::unique_ptr<Expr> d, std::unique_ptr<Expr> q, Span s) : Expr(ExprKind::Fold, s), reducer(std::move(r)), seed(std::move(d)), sequence(std::move(q)) {}
 };
 
-// annotations hold an expression and the type it's treated as: (p :: Ord)
+// annotations hold an expression and the type it's treated as: (p :: Ordered)
 class AnnExpr : public Expr {
 public:
     std::unique_ptr<Expr> expr;

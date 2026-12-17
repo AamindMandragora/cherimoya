@@ -126,7 +126,7 @@ public:
         if (it != maybeTypes.end()) return it->second;
         std::vector<SemaType*> reason;
         if (none != semaVoid) reason.push_back(none);
-        auto made = make<SumSemaType>(std::vector<SumVariant>{{"Some", {some}, {}}, {"None", reason, {}}});
+        auto made = make<SumSemaType>(std::vector<SumVariant>{{"None", reason, {}}, {"Some", {some}, {}}});
         made->some = some;
         made->none = none;
         maybeTypes.emplace(std::make_pair(some, none), made);

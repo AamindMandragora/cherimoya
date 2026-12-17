@@ -132,13 +132,25 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     const std::string maybes = "let m :: Maybe[i64] <- None; let k :: Maybe[i64] <- (Some <- [1]);";
     Document maybe("file:///m.moya", maybes);
     auto onMaybe = [&](size_t offset) { return stringOf(*hover(maybe, offset).getAsObject()->get("contents"), "value"); };
-    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\ntype Maybe[T, E <- void] <- Some[T] | None[E]\n```\nA value that may be missing", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\ntype Maybe[T, E <- void] <- None[E] | Some[T]\n```\nA value that may be missing", 0) == 0);
     CHECK(onMaybe(offsetOf(maybes, "None")).rfind("```cherimoya\nMaybe[T, E].None[E]\n```\nThe variant of a `Maybe` with no value", 0) == 0);
     CHECK(onMaybe(offsetOf(maybes, "Some")).rfind("```cherimoya\nMaybe[T, E].Some[T]\n```\nThe variant of a `Maybe` that holds a value", 0) == 0);
     auto opened = definition(maybe, offsetOf(maybes, "None"));
     REQUIRE(opened.getAsObject());
     CHECK(stringOf(opened, "uri") == "file://" + preludePath());
-    CHECK(*opened.getAsObject()->getObject("range")->getObject("start")->getInteger("line") == 11);
+    CHECK(*opened.getAsObject()->getObject("range")->getObject("start")->getInteger("line") == 9);
+    // so do Order and its variants, which a program uses without declaring them
+    const std::string orders = "let o :: Order <- Less;";
+    Document order("file:///o.moya", orders);
+    auto onOrder = [&](size_t offset) { return stringOf(*hover(order, offset).getAsObject()->get("contents"), "value"); };
+    CHECK(onOrder(offsetOf(orders, "Order")).rfind("```cherimoya\ntype Order <- Less | Same | More\n```\nWhat comparing two values gives", 0) == 0);
+    CHECK(onOrder(offsetOf(orders, "Less")).rfind("```cherimoya\nOrder.Less\n```\n`a` comes before `b`.", 0) == 0);
+    CHECK(stringOf(definition(order, offsetOf(orders, "Less")), "uri") == "file://" + preludePath());
+    // and so do Equatable and Ordered, which a type follows without declaring them
+    const std::string follows = "type P <- [x :: i64];\nwit {P :: Ordered};";
+    Document follow("file:///f.moya", follows);
+    CHECK(stringOf(*hover(follow, offsetOf(follows, "Ordered")).getAsObject()->get("contents"), "value").find("type Ordered[T :: Equatable & PartiallyOrdered]") != std::string::npos);
+    CHECK(stringOf(definition(follow, offsetOf(follows, "Ordered")), "uri") == "file://" + preludePath());
     // a generic shows its type parameters, a type parameter its name, and its copies add nothing, so its references are the ones written
     const std::string generic = "let [T] (a :: unscoped T) -> id -> (r :: T) { a -| }\nlet () -> start -> (code :: i64) { let s <- id(arr[i64]([1])); id(5) + id[i64](2) -| }";
     Document generics("file:///g.moya", generic);
@@ -547,12 +559,12 @@ TEST_CASE("LSP: the prelude", "[lsp]") {
     REQUIRE(maybe->generics[1].fallback->type);
     CHECK(maybe->generics[1].fallback->type->span.length() == 4);
     REQUIRE(maybe->variants.size() == 2);
-    CHECK(maybe->variants[0].name.text == "Some");
-    CHECK(maybe->variants[1].name.text == "None");
-    // it's only declarations, so the one thing cheri reports in it is the default it builds in
+    CHECK(maybe->variants[0].name.text == "None");
+    CHECK(maybe->variants[1].name.text == "Some");
+    // it's only declarations, and cheri reports nothing in it
     std::vector<std::string> codes;
     for (auto& d : prelude.engine.all()) codes.push_back(std::string(d.code.id));
-    CHECK(codes == std::vector<std::string>{"N043"});
+    CHECK(codes.empty());
     // a binding of a prelude name is its own, so it hovers as itself
     const std::string shadowed = "let None <- 5; let x <- None + 1;";
     Document own("file:///s.moya", shadowed);

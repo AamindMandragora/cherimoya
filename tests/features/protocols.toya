@@ -1,0 +1,54 @@
+# checks protocols: overloading a name for other inputs, a type following a protocol by its functions, defaults that a type gets unless it writes its own, which call the protocol's members on its type, and members as methods
+
+type Circle <- [r :: f64];
+type Rect <- [w :: f64, h :: f64];
+type Bag <- [xs :: arr[i64]];
+
+let (c :: Circle) -> area -> (a :: f64) { 3.0 * c.r * c.r -| }
+let (r :: Rect) -> area -> (a :: f64) { r.w * r.h -| }
+let (b :: Bag) -> area -> (a :: f64) { f64(b.xs.len()) -| }
+let (n :: i64) -> twice -> (r :: i64) { n * 2 -| }
+let (x :: f64) -> twice -> (r :: f64) { x * 2.0 -| }
+let (n :: i64, m :: i64) -> twice -> (r :: i64) { n + m -| }
+let () -> zero -> (r :: i64) { 0 -| }
+let () -> zero -> (r :: f64) { 0.5 -| }
+
+type Shape[T] <- [
+    let (s :: T) -> area -> (a :: f64),
+    let (s :: T) -> sides -> (n :: i64),
+    let (s :: T) -> perSide -> (a :: f64) { s.area() / f64(s.sides()) -| }
+];
+let (c :: Circle) -> sides -> (n :: i64) { 1 -| }
+let (r :: Rect) -> sides -> (n :: i64) { 4 -| }
+let (r :: Rect) -> perSide -> (a :: f64) { 0.0 -| }
+let (b :: Bag) -> sides -> (n :: i64) { 2 -| }
+wit {Circle :: Shape};
+wit {Rect :: Shape};
+wit {Bag :: Shape};
+wit {Rect :: Ordered};
+wit {Bag :: Equatable};
+
+@test
+let () -> overloads -> () {
+    let c :: Circle <- [r <- 1.0];
+    let r :: Rect <- [w <- 2.0, h <- 3.0];
+    let f :: f64 <- zero();
+    let i :: i64 <- zero();
+    assert (area(c) = 3.0 && area(r) = 6.0 && (r |> area) = 6.0);
+    assert (twice(3) = 6 && twice(1.5) = 3.0 && twice(1, 2) = 3 && f = 0.5 && i = 0);
+}
+
+@test
+let () -> defaults -> () {
+    let c :: Circle <- [r <- 2.0];
+    let r :: Rect <- [w <- 2.0, h <- 3.0];
+    let b :: Bag <- [xs <- arr[i64]([1, 2, 3, 4])];
+    assert (perSide(c) = 12.0 && perSide(r) = 0.0 && perSide(b) = 2.0);
+}
+
+@test
+let () -> methods -> () {
+    let c :: Circle <- [r <- 1.0];
+    let b :: Bag <- [xs <- arr[i64]([5, 6])];
+    assert (c.area() = 3.0 && c.sides() = 1 && (c |> .perSide) = 3.0 && b.perSide() = 1.0 && (b |> .sides) = 2);
+}

@@ -508,7 +508,9 @@ public:
                 std::string s = "type " + std::string(t.name.text);
                 if (!t.generics.empty()) s += generics(t.generics, depth);
                 s += " <- ";
-                if (t.form == TypeForm::Protocol) {
+                if (!t.bundled.empty()) {
+                    for (size_t i = 0; i < t.bundled.size(); i++) s += (i ? " & " : "") + type(*t.bundled[i], depth);
+                } else if (t.form == TypeForm::Protocol) {
                     s += "[ ";
                     for (size_t i = 0; i < t.members.size(); i++) s += (i ? ", " : "") + decl(*t.members[i], depth, true);
                     s += " ]";
@@ -656,7 +658,7 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
         "    v <+><- w;\n"
         "    swap(a, b);\n"
         "    wit {i <= n};\n"
-        "    wit {T :: Ord};\n"
+        "    wit {T :: Ordered};\n"
         "    assert (q = 3 && r = 2);\n"
         "    outer { -| outer }\n"
         "    chunk scratch { let s :: mut <- list_new[i64u](); }\n"
@@ -712,7 +714,7 @@ TEST_CASE("Printer: closures, folds, and comprehensions", "[printer]") {
     canonical("let s <- (<+>, zero)[vs];\n");
     canonical("let n <- i32(x) + size[i32]() + arr[i64u]([x : x <- xs]).len();\n");
     canonical("let p <- ptr[T](value);\n");
-    canonical("let o <- cmp((p :: Ord), q);\n");
+    canonical("let o <- cmp((p :: Ordered), q);\n");
 }
 
 // checks declarations
@@ -724,10 +726,10 @@ TEST_CASE("Printer: declarations", "[printer]") {
     canonical("type Dir <- N | E | S | W;\n");
     canonical("type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64];\n");
     canonical("type Maybe[T] <- Some[T] | None;\n");
-    canonical("type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];\n");
+    canonical("type Ordered[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];\n");
     canonical("type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T) ];\n");
     canonical("type List[T, A :: Allocator <- Global] <- [data :: arr[A, mut T], count :: i64u] {l : l.count <= l.data.len() && written(l.data) == [0, ..., <l.count]};\n");
-    canonical("type Map[K :: Ord, V] <- [keys :: arr[K], vals :: mut arr[mut V]];\n");
+    canonical("type Map[K :: Ordered, V] <- [keys :: arr[K], vals :: mut arr[mut V]];\n");
     canonical("export [List, list_new, push, Result[dist, prev]];\n");
     canonical("import [Allocator] <- std.mem;\n");
     canonical("@tier(strict);\n");
@@ -735,7 +737,7 @@ TEST_CASE("Printer: declarations", "[printer]") {
     canonical("@extern(\"c\") let (fd :: i32, buf :: peek arr[ascii], n :: i64u) -> write -> (r :: i64);\n");
     canonical("@global_allocator let heap <- Bump();\n");
     canonical("let (x :: i64) -> inc -> (r :: i64) { x + 1 -| }\n");
-    canonical("let [T :: Ord] (a :: T, b :: T) -> max -> (m :: T) { }\n");
+    canonical("let [T :: Ordered] (a :: T, b :: T) -> max -> (m :: T) { }\n");
     canonical("let [T, A :: Allocator & Default <- Global] () -> list_new -> (l :: List[T, A]) { }\n");
     canonical("let (a :: Vec2) -> - -> (r :: Vec2) { [-a.x, -a.y] -| }\n");
     canonical("let (g :: peek mut Graph) -> grow -> () wit {node_count(g) >= node_count(old g)} { }\n");

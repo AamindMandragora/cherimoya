@@ -20,6 +20,36 @@ inline constexpr Code scopedInput{"S133", "4.6"};
 inline constexpr Code sizeUnsigned{"S134", "5.4"};
 // a comptime integer written between a generic's brackets that the program doesn't know when it compiles, like a mutable binding
 inline constexpr Code comptimeKnown{"S135", "5.4"};
+// an operator's definition that doesn't take what the operator goes between or before: two inputs for a binary one, one for a prefix one
+inline constexpr Code operatorArity{"S136", "5.3"};
+// an operator's definition for types the operator already works on, like i64 + i64
+inline constexpr Code operatorBuiltin{"S137", "5.3"};
+// an operator used on types nothing defines it for, which an extra operator always needs
+inline constexpr Code operatorUndefined{"S138", "2.13"};
+// an operator or a function defined twice for the same types
+inline constexpr Code operatorTwice{"S139", "5.3"};
+// an operator's definition that yields nothing, which can't be a value
+inline constexpr Code operatorYields{"S140", "5.3"};
+// one call given the same value, or part of it, for an input that takes it over and for any other input, so it could free what it also holds or views
+inline constexpr Code passTakenOnce{"S141", "4.6"};
+// a comparison or a cmp of a type with no order: one holding a ptr or a function, or for cmp, a float that can be NaN
+inline constexpr Code unordered{"S142", "5.3"};
+// a cmp that doesn't take two values of one type and yield an Order
+inline constexpr Code cmpShape{"S143", "5.3"};
+// a definition of == that doesn't take two values of one type and yield a bool
+inline constexpr Code eqShape{"S144", "5.3"};
+// a call of an overloaded name that none of its definitions takes
+inline constexpr Code overloadNone{"S145", "2.2"};
+// a call of an overloaded name that more than one of its definitions takes equally well
+inline constexpr Code overloadAmbiguous{"S146", "2.2"};
+// a protocol with no type parameter for the type that follows it
+inline constexpr Code protocolImplementer{"S147", "5.3"};
+// a type asserted to follow a protocol that it doesn't have a function for every signature of
+inline constexpr Code notFollowing{"S148", "5.3"};
+// what's after :: in a wit that isn't a protocol
+inline constexpr Code notProtocol{"S149", "5.3"};
+// a partialCmp that doesn't take two values of one type and yield a Maybe[Order]
+inline constexpr Code partialCmpShape{"S150", "5.3"};
 // an address names what a pointer points at, never the pointer
 inline constexpr Code addressOfPointer{"S006", "2.9"};
 // a condition has to be a bool
@@ -106,7 +136,7 @@ inline constexpr Code tupleTypes{"N005", "2.10"};
 inline constexpr Code recordTypes{"N006", "2.10"};
 // a view among a function's several outputs, which a tuple can't hold yet
 inline constexpr Code multipleOutputs{"N007", "6.1"};
-// a function named by an operator, which overloads it
+// retired: generic operator definitions, and a compound assignment through one on a type that owns memory, which are built
 inline constexpr Code operatorOverloading{"N008", "5.3"};
 // retired once generic functions were built, and kept so the code is never given out again
 inline constexpr Code genericFunctions{"N009", "5.4"};
@@ -124,11 +154,11 @@ inline constexpr Code rangePatterns{"N014", "3.6"};
 inline constexpr Code setBuilderPatterns{"N015", "3.6"};
 // retired once for-each loops were built, and kept so the code is never given out again
 inline constexpr Code forEachLoops{"N016", "3.8"};
-// an extra operator, which programs will define
+// retired: extra operators, which programs define like any overloadable operator
 inline constexpr Code extraOperators{"N017", "2.13"};
-// an assertion that a type follows a protocol
+// retired: an assertion that a type parameter follows a protocol, which its bounds now decide
 inline constexpr Code protocolAssertions{"N018", "5.3"};
-// a protocol, which generics bring
+// retired once protocols were built, and kept so the code is never given out again
 inline constexpr Code typeDefinitions{"N019", "5.1"};
 // an import or an export, which modules bring
 inline constexpr Code modules{"N020", "8"};
@@ -350,6 +380,10 @@ inline constexpr Code typeArgumentCount{"S131", "5.4"};
 inline constexpr Code typeArgument{"S132", "5.4"};
 // a .toya file with no test runs nothing
 inline constexpr Code testsMissing{"W004", "12"};
+// retired once a float that can be NaN was ordered by the total order, and kept so the code is never given out again
+inline constexpr Code orderedNaN{"W005", "5.3"};
+// a type a program declares named Maybe or Some, which hides the prelude's
+inline constexpr Code preludeHidden{"W006", "5.2"};
 // retired once tuples were built, and kept so the code is never given out again
 inline constexpr Code packTuple{"N035", "2.10"};
 // a slice that skips elements or counts down
@@ -366,6 +400,14 @@ inline constexpr Code genericTypes{"N040", "5.4"};
 inline constexpr Code takeViews{"N041", "3.6"};
 // a generic's copy for some types that its check for every type let through, which is the compiler's mistake
 inline constexpr Code genericCopy{"N042", "5.4"};
-// a bound or a default on a generic's parameter, which protocols bring
+// retired: a default for a generic's parameter, which is built
 inline constexpr Code genericBounds{"N043", "5.4"};
+// a protocol used as a type, which will hold any type that follows it and call through a vtable
+inline constexpr Code protocolValues{"N044", "5.3"};
+// retired: a default body for a protocol's operator, which is built
+inline constexpr Code operatorDefaults{"N045", "5.3"};
+// a literal a generic uses that the type it's called with doesn't hold
+inline constexpr Code genericLiteral{"S151", "5.3"};
+// a number protocol given a width no type has, Int[12], or Char given any
+inline constexpr Code numberWidth{"S152", "5.3"};
 }

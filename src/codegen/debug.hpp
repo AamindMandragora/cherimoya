@@ -91,7 +91,7 @@ class DebugInfo {
 
     // a sum's debug type, laid out the way codegen lays it out: an enum is an enumeration of its variants' names, a Maybe[ptr[T]] the pointer, and any other sum a structure of its tag, an enumeration, and a union of each variant's payload, named by the variant, which the embedded printers show as the variant it holds
     llvm::DIType* sumOf(const SumSemaType& sum, const std::string& name) {
-        if (sum.isMaybe() && sum.variants[1].elements.empty() && asPointer(sum.some)) {
+        if (sum.isMaybe() && sum.variants[SumSemaType::noneIndex].elements.empty() && asPointer(sum.some)) {
             return builder.createTypedef(builder.createPointerType(typeOf(asPointer(sum.some)->element), 64), name, file, 0, nullptr);
         }
         uint64_t tagBits = sum.variants.size() <= 256 ? 8 : sum.variants.size() <= 65536 ? 16 : 32;

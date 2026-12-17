@@ -123,7 +123,7 @@ let (a, b,) -> g -> (r,) { }
 generic functions
 ================================================================================
 
-let [T :: Ord] (a :: T, b :: T) -> max -> (m :: T) { }
+let [T :: Ordered] (a :: T, b :: T) -> max -> (m :: T) { }
 let [T, A :: Allocator & Default <- Global] () -> list_new -> (l :: List[T, A]) { }
 let [N <- 16] () -> f -> () { }
 let [] () -> f -> () { }
@@ -416,7 +416,7 @@ type Shape <- Circle[f64] | Rect[f64, f64];
 type Dir <- N | E | S | W;
 type Option[T] <- Some[T] | None;
 type Flag <- i64 | bool;
-type Map[K :: Ord, V] <- [keys :: arr[K], vals :: arr[V]];
+type Map[K :: Ordered, V] <- [keys :: arr[K], vals :: arr[V]];
 
 --------------------------------------------------------------------------------
 
@@ -539,7 +539,7 @@ type Map[K :: Ord, V] <- [keys :: arr[K], vals :: arr[V]];
 protocols
 ================================================================================
 
-type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
+type Ordered[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
 type Num[T] <- [ let (a :: T, b :: T) -> + -> (r :: T), let (a :: T) -> - -> (r :: T), ];
 type Spaceship[T] <- [ let (a :: peek T, b :: peek T) -> <=> -> (r :: i64) wit {r = r} ];
 
@@ -796,3 +796,66 @@ type Point <- [x :: f64, y :: f64 <- 0.0];
         type: (namedType
           name: (builtinType))
         default: (float)))))
+
+================================================================================
+protocol default bodies
+================================================================================
+
+type Equatable[T] <- [ let (a :: T) -> same -> (r :: bool), let (a :: T) -> differs -> (r :: bool) { true -| } ];
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (typeDeclaration
+    name: (identifier)
+    generics: (genericParameters
+      (genericParameter
+        name: (identifier)))
+    value: (protocol
+      (functionDeclaration
+        parameters: (parameterList
+          (parameter
+            name: (identifier)
+            type: (namedType
+              name: (identifier))))
+        name: (identifier)
+        outputs: (parameterList
+          (parameter
+            name: (identifier)
+            type: (namedType
+              name: (builtinType)))))
+      (functionDeclaration
+        parameters: (parameterList
+          (parameter
+            name: (identifier)
+            type: (namedType
+              name: (identifier))))
+        name: (identifier)
+        outputs: (parameterList
+          (parameter
+            name: (identifier)
+            type: (namedType
+              name: (builtinType))))
+        body: (block
+          (yieldStatement
+            value: (boolean)))))))
+
+==================
+a bundle of protocols
+==================
+
+type Numeric[T] <- Arithmetic & Ordered;
+
+---
+
+(sourceFile
+  (typeDeclaration
+    (identifier)
+    (genericParameters
+      (genericParameter
+        (identifier)))
+    (protocolBundle
+      (namedType
+        (identifier))
+      (namedType
+        (identifier)))))

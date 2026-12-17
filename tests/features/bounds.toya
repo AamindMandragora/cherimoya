@@ -1,0 +1,85 @@
+# checks bounds: a type parameter bounded by protocols has their members, methods, and defaults, and what they require, each call gives it a type that follows them, and a generic type's bounds hold for every type it's given
+
+type Bag <- [n :: i64];
+type Sq <- [w :: f64];
+type V2 <- [x :: i64, y :: i64];
+type Span <- [lo :: i64, hi :: i64];
+
+type Holds[C, E] <- [let (c :: C, e :: E) -> has -> (r :: bool)];
+type Shape[T] <- [let (s :: T) -> area -> (a :: f64), let (s :: T) -> big -> (b :: bool) { s.area() > 10.0 -| }];
+type Add[T] <- [let (a :: T, b :: T) -> + -> (r :: T)];
+type Tree[K :: Ordered, V] <- [k :: K, v :: V];
+
+let (c :: Bag, e :: i64) -> has -> (r :: bool) { c.n = e -| }
+let (s :: Sq) -> area -> (a :: f64) { s.w * s.w -| }
+let (a :: V2, b :: V2) -> + -> (r :: V2) { [x <- a.x + b.x, y <- a.y + b.y] -| }
+# one span comes before another when it ends before the other starts, and two that overlap don't compare
+let (a :: Span, b :: Span) -> partialCmp -> (o :: Maybe[Order]) {
+    match {
+        (a.hi < b.lo) -> { Less -| }
+        (b.hi < a.lo) -> { More -| }
+        (a.lo = b.lo && a.hi = b.hi) -> { Same -| }
+        _ -> { None -| }
+    } -|
+}
+
+let [T :: Ordered] (a :: T, b :: T) -> least -> (r :: bool) { a < b && cmp(a, b) = Less && a.cmp(b) = Less && a <= a && partialCmp(a, b) = (Some <- [Less]) -| }
+let [T :: PartiallyOrdered] (a :: T, b :: T) -> apart -> (r :: bool) { a < b || b < a -| }
+let [C :: Holds[i64]] (c :: C) -> hasThree -> (r :: bool) { c.has(3) && has(c, 3) -| }
+let [T :: Shape] (s :: T) -> report -> (b :: bool) { s.big() && big(s) && s.area() > 1.0 -| }
+let [T :: Add] (a :: T, b :: T) -> sum -> (r :: T) { a + b -| }
+let [K :: Ordered, V] (t :: Tree[K, V], k :: K) -> before -> (r :: bool) { least(t.k, k) -| }
+
+@test
+let () -> ordered -> () {
+    assert (least(1, 2) && !least(2, 1) && least("ab", "ac") && !least(2.0, 1.0) && least(f64n(0.0) / 0.0, -1.0));
+    let p :: V2 <- [x <- 1, y <- 9];
+    let q :: V2 <- [x <- 2, y <- 0];
+    assert (least(p, q) && !least(q, p));
+}
+
+@test
+let () -> partial -> () {
+    let a :: Span <- [lo <- 0, hi <- 2];
+    let b :: Span <- [lo <- 5, hi <- 9];
+    let c :: Span <- [lo <- 1, hi <- 6];
+    assert (apart(a, b) && apart(b, a) && !apart(a, c) && !apart(a, a));
+    assert (apart([0, ..., 2], [3, ..., 4]) && !apart([0, ..., 3], [2, ..., 4]));
+}
+
+@test
+let () -> members -> () {
+    let b :: Bag <- [n <- 3];
+    let q :: Sq <- [w <- 4.0];
+    let other :: Bag <- [n <- 2];
+    assert (hasThree(b) && report(q) && !hasThree(other));
+}
+
+@test
+let () -> operators -> () {
+    let v :: V2 <- sum([x <- 1, y <- 2], [x <- 10, y <- 20]);
+    assert (sum(2, 3) = 5 && sum(0.5, 0.25) = 0.75 && v.x = 11 && v.y = 22);
+}
+
+# what an operator gives is worked out from the types on its sides, and a protocol's parameters left out are its defaults
+let [A :: Multipliable[B, R], B, R] (a :: A, b :: B) -> times -> (r :: R) { a * b -| }
+let [T :: Multipliable[f64]] (a :: T) -> twice -> (r :: T) { a * 2.0 -| }
+let (a :: Sq, s :: f64) -> * -> (r :: Sq) { [w <- a.w * s] -| }
+let (a :: Sq, b :: Sq) -> * -> (r :: f64) { a.w * b.w -| }
+type Pair[A, B <- A] <- [first :: A, second :: B];
+
+@test
+let () -> general -> () {
+    let q :: Sq <- [w <- 3.0];
+    let scaled :: Sq <- times(q, 2.0);
+    assert (scaled.w = 6.0 && times(q, q) = 9.0 && times(3, 4) = 12 && twice(1.5) = 3.0 && twice(q).w = 6.0);
+    let p :: Pair[i64] <- [first <- 1, second <- 2];
+    assert (p.first + p.second = 3);
+}
+
+@test
+let () -> types -> () {
+    let t :: Tree[arr[3, ascii], bool] <- [k <- "abc", v <- true];
+    let u :: Tree[i64, V2] <- [k <- 4, v <- [x <- 0, y <- 0]];
+    assert (before(t, "abd") && !before(t, "abb") && before(u, 5) && !before(u, 4));
+}

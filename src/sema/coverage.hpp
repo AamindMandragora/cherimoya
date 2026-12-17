@@ -189,7 +189,7 @@ private:
         // a literal or a range on a Maybe is its Some, holding what the literal or range matches
         if ((pattern.kind == PatternKind::Literal || pattern.kind == PatternKind::Range) && domain == Domain::Sum && asSum(type)->isMaybe() && !asNamed(type)) {
             pat.kind = Pat::Kind::Variant;
-            pat.value = 0;
+            pat.value = SumSemaType::someIndex;
             pat.parts.push_back(convert(pattern, asSum(type)->some));
             return pat;
         }

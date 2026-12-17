@@ -1,6 +1,6 @@
 # How cheri Works
 
-This is the implementation spec: how the compiler is built and why. It's written for contributors and for anyone who wants to know how cherimoya works inside. To learn the language, read [the book](../docs/book/); for what each construct means, read [the reference](../docs/reference.md).
+This is the implementation spec: how the compiler is built and why. It's written for contributors and for anyone who wants to know how cherimoya works inside. To learn the language, read [the book](../docs/book/); for what each construct means, read [the reference](../docs/reference/).
 
 Each commit has a design doc, `commit_N.M.md`, where `N` is the concept it changes most and `M` counts commits within that concept. Each doc follows the same order:
 
@@ -99,7 +99,7 @@ The pipeline itself, from tokens to the first executable.
 - [6.1](commit_6.1.md) Type Definitions, Records, and Construction
 - [6.2](commit_6.2.md) Sums, Enums, Maybe, and Variant Patterns
 - 6.3 Generics: generic functions and types over types and comptime integers, checked where they're defined, with their type arguments inferred from the arguments and then the type expected, one copy per instantiation, and a prelude written in cherimoya that defines `Maybe`
-- 6.4 Operator overloading, protocols as the bounds on generics, `Ord` for enums and records, and extra operators
+- [6.4](commit_6.4.md) Protocols, Operators, and Order
 - 6.5 Comptime with an evaluator in the compiler, which runs any pure function while compiling, and `type` as a value, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels
 - 6.6 Effect types, with a shorthand that passes an error on to the caller
 - 6.7 `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way

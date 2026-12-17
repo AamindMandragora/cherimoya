@@ -364,7 +364,7 @@ module.exports = grammar({
     // let [generics] (inputs) -> name -> (outputs) wit {obligations} body, where an extern ends with ; instead of a body
     functionDeclaration: ($) => seq($._signature, choice(field('body', $.block), ';')),
 
-    // a protocol's member is a signature with neither a body nor a ;
+    // a protocol's member is a signature with no ;, and a body only when it's a default
     _signature: ($) => seq(
       'let',
       optional(field('generics', $.genericParameters)),
@@ -459,7 +459,7 @@ module.exports = grammar({
       field('name', $.identifier),
       optional(field('generics', $.genericParameters)),
       '<-',
-      field('value', choice($._type, $.sumType, $.protocol)),
+      field('value', choice($._type, $.sumType, $.protocol, $.protocolBundle)),
       ';',
     ),
 
@@ -476,7 +476,11 @@ module.exports = grammar({
     namedPayload: ($) => seq(field('name', $.identifier), '::', field('type', $._argumentType)),
 
     // a pack of signatures, recognized by the let that leads it
-    protocol: ($) => seq('[', alias($._signature, $.functionDeclaration), repeat(seq(',', alias($._signature, $.functionDeclaration))), optional(','), ']'),
+    // a member with a body is a default, which a type that follows the protocol gets unless it defines its own
+    // two or more protocols, Arithmetic & Ordered, which a type follows by following each
+    protocolBundle: ($) => seq($._type, repeat1(seq('&', $._type))),
+    protocol: ($) => seq('[', alias($._protocolMember, $.functionDeclaration), repeat(seq(',', alias($._protocolMember, $.functionDeclaration))), optional(','), ']'),
+    _protocolMember: ($) => seq($._signature, optional(field('body', $.block))),
 
     // export [items];
     exportDeclaration: ($) => seq('export', $._moduleItems, ';'),

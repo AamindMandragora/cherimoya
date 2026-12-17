@@ -39,7 +39,7 @@ public:
 };
 
 // what a type definition makes: a newtype is a distinct type with its base's values and operators, a product is a newtype over a record, a refinement is its base with a predicate every value of it holds, so it's a subtype that flows back into its base freely, and a sum is one of its variants, where Some[T] is the built-in T known to be there, which converts both ways with T
-enum class NamedForm { Newtype, Product, Refinement, Sum, Some };
+enum class NamedForm { Newtype, Product, Refinement, Sum, Some, Protocol };
 
 class ParamSemaType;
 
@@ -77,6 +77,8 @@ public:
 class ParamSemaType : public SemaType {
 public:
     std::string name;
+    // whether it's bounded by a number protocol, so it's a number or a character, which never owns anything and copies
+    bool isNumber = false;
     ParamSemaType(std::string n) : SemaType(SemaTypeKind::Param), name(std::move(n)) {}
     std::string toString() const override {
         return name;
@@ -283,6 +285,9 @@ public:
     // a Maybe's T and E, which are null for a sum a definition makes
     SemaType* some = nullptr;
     SemaType* none = nullptr;
+    // where a Maybe's variants are, in the order the prelude writes them, None first, so nothing comes before everything
+    static constexpr size_t noneIndex = 0;
+    static constexpr size_t someIndex = 1;
     explicit SumSemaType(std::vector<SumVariant> v) : SemaType(SemaTypeKind::Sum), variants(std::move(v)) {}
     bool isMaybe() const { return some != nullptr; }
     // whether no variant holds anything, which makes it an enum, a tag alone
@@ -297,7 +302,7 @@ public:
         return std::nullopt;
     }
     std::string toString() const override {
-        if (isMaybe()) return "Maybe[" + some->toString() + (variants[1].elements.empty() ? "" : ", " + none->toString()) + "]";
+        if (isMaybe()) return "Maybe[" + some->toString() + (variants[noneIndex].elements.empty() ? "" : ", " + none->toString()) + "]";
         std::string text;
         for (size_t i = 0; i < variants.size(); i++) {
             auto& v = variants[i];
@@ -358,7 +363,10 @@ inline SemaType* elementOf(SemaType* type) {
 
 // checks whether a value of a type owns memory, which has to be freed exactly once, so it moves instead of copying: a handle, or a fixed array or a tuple of anything that owns
 inline bool owns(SemaType* type) {
-    if (asHandle(type) || asParam(type)) return true;
+    if (asHandle(type)) return true;
+    if (ParamSemaType* param = asParam(type)) return !param->isNumber;
+    // what's defined over a type parameter owns what it does
+    if (type != nullptr && structural(type) != type && asParam(structural(type))) return owns(structural(type));
     if (ArraySemaType* array = asArray(type)) return owns(array->element);
     if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [](SemaType* element) { return owns(element); });
     if (SumSemaType* sum = asSum(type)) {

@@ -1,0 +1,41 @@
+# checks refinements, invariants, and field defaults over type parameters, each copy of which has its own, as its own types, and runs it wherever a value becomes one
+
+type Small[T :: Int] <- T {s : s < 10};
+type Span[T :: Ordered] <- [lo :: T, hi :: T] {s : s.lo <= s.hi};
+type Below[N :: i64u] <- i64u {i : i < N};
+type Sized3[T] <- arr[T] {xs : xs.len() = 3};
+type Preset[T :: Int] <- [v :: T <- 7, w :: T <- 1];
+type Counter[T :: Int] <- [n :: T <- 7, step :: T];
+
+let [T] (x :: T) -> isFine -> (b :: bool) { true -| }
+type Checked[T] <- T {x : isFine(x)};
+
+# whether making each from what it's given keeps its predicate, which the test asks first, since breaking one traps
+let [T :: Int] (x :: T) -> fits -> (r :: bool) { x < 10 -| }
+let [T :: Int] (x :: T) -> low -> (r :: i64) { let s :: Small[T] <- x; i64(s) + i64(s + 1) -| }
+let [T :: Ordered] (s :: Span[T], x :: T) -> has -> (r :: bool) { s.lo <= x && x <= s.hi -| }
+
+@test
+let () -> refinements -> () {
+    let x :: i8 <- 5;
+    let i :: Below[4] <- 3;
+    let xs :: Sized3[i64] <- arr[i64]([1, 2, 3]);
+    let c :: Checked[f64] <- 1.5;
+    assert (low(x) = 11 && low(5) = 11 && !fits(50) && i = 3 && xs[2] = 3 && c = 1.5);
+}
+
+@test
+let () -> invariants -> () {
+    let s :: mut Span[i64] <- [lo <- 1, hi <- 5];
+    let t :: Span[f32] <- [lo <- 0.5, hi <- 1.5];
+    s.hi <- 9;
+    assert (has(s, 7) && !has(s, 10) && has(t, 1.0));
+}
+
+@test
+let () -> fieldDefaults -> () {
+    let a :: Counter[i8] <- [step <- 1];
+    let b <- Counter <- [step <- 2];
+    let c :: Preset[i8] <- [];
+    assert (a.n = 7 && a.step = 1 && b.n = 7 && b.step = 2 && c.v = 7 && c.w = 1);
+}

@@ -61,7 +61,7 @@ enum class TypeForm {
     Product,     // type Point <- [x :: f64, y :: f64];  optionally with an invariant
     Sum,         // type Shape <- Circle[f64] | Rect[f64, f64];
     Enum,        // type Dir <- N | E | S | W;
-    Protocol,    // type Ord[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
+    Protocol,    // type Ordered[T] <- [ let (a :: peek T, b :: peek T) -> cmp -> (r :: i64) ];
 };
 
 // a sum's variant and its payload's types, Rect[f64, f64], with their names when the payload is a record, Rect[w :: f64, h :: f64]
@@ -74,7 +74,7 @@ struct Variant {
 
 /*
 type name[generics] <- rhs;
-where rhs is the type for newtypes, refinements, and products, the variants for sums and enums, and the members for protocols
+where rhs is the type for newtypes, refinements, and products, the variants for sums and enums, and the members for protocols, or the protocols one bundles
 */
 class TypeDecl : public Decl {
 public:
@@ -84,8 +84,13 @@ public:
     std::unique_ptr<Type> rhs;
     std::vector<Variant> variants;
     std::vector<std::unique_ptr<FnDecl>> members;
+    // the protocols a protocol bundles, type Numeric[T] <- Arithmetic & Ordered;, which has no members of its own
+    std::vector<std::unique_ptr<Type>> bundled;
     // the type sema made of it, or null for a form sema doesn't make yet
     NamedSemaType* named = nullptr;
+    // the tokens it was parsed from and where its type keyword is, so a generic type's copies can each have a predicate and defaults of their own
+    const std::vector<Token>* tokens = nullptr;
+    size_t first = 0;
     TypeDecl(Token n, std::vector<GenericParam> g, TypeForm f, std::unique_ptr<Type> r, std::vector<Variant> v, std::vector<std::unique_ptr<FnDecl>> m, Span s) : Decl(DeclKind::Type, s), name(n), generics(std::move(g)), form(f), rhs(std::move(r)), variants(std::move(v)), members(std::move(m)) {}
 };
 

@@ -1,0 +1,65 @@
+# checks defaults, sizes, and bundles: default() and arr[n, T]() make a type's default, the one written for it or what its parts have, a generic asks for one or for a length by a bound, and a protocol can bundle others
+
+type Color <- Red | Green | Blue;
+type Pos <- i64 {n : n > 0};
+type Plain <- [n :: i64, on :: bool];
+type Config <- [size :: i64 <- 7, name :: arr[ascii], color :: Color, rest :: Plain];
+type Bag <- [n :: i64];
+type V2 <- [x :: i64, y :: i64];
+
+let () -> default -> (c :: Color) { Green -| }
+let () -> default -> (p :: Pos) { 1 -| }
+let (b :: Bag) -> len -> (n :: i64u) { i64u(b.n) -| }
+let (a :: V2, b :: V2) -> + -> (r :: V2) { [x <- a.x + b.x, y <- a.y + b.y] -| }
+let (a :: V2, b :: V2) -> - -> (r :: V2) { [x <- a.x - b.x, y <- a.y - b.y] -| }
+
+type Group[T] <- Addable & Subtractable & Default;
+
+let [T :: Default] () -> make -> (r :: T) { default() -| }
+let [T :: Default, N :: i64u] () -> several -> (r :: arr[N, T]) { arr[N, T]() -| }
+let [T :: Sized] (xs :: T) -> twiceLen -> (n :: i64u) { xs.len() * 2 -| }
+let [T :: Numeric] (a :: T, b :: T) -> spread -> (r :: T) { match (a < b) { true -> { b - a -| } false -> { a - b -| } } -| }
+let [T :: Group] (a :: T) -> undo -> (r :: T) { let zero :: T <- default(); zero + a + a - a -| }
+let [T :: Bitwise] (a :: T, b :: T) -> mix -> (r :: T) { (a & b) | (a ^ b) -| }
+
+@test
+let () -> calls -> () {
+    let n :: i64 <- default();
+    let f :: f64 <- default();
+    let c :: Color <- default();
+    let m :: Maybe[i64] <- default();
+    let xs :: arr[i64] <- default();
+    assert (n = 0 && f = 0.0 && c = Green && m = None && xs.len() = 0);
+    let k :: Config <- default();
+    assert (k.size = 7 && k.name.len() = 0 && k.color = Green && k.rest.n = 0 && !k.rest.on);
+}
+
+@test
+let () -> fills -> () {
+    let ps <- arr[3, Pos]();
+    assert (ps[0] = 1 && ps[2] = 1);
+    let count :: mut i64u <- 4;
+    let cs <- arr[count, Config]();
+    assert (cs.len() = 4 && cs[3].size = 7 && cs[3].color = Green);
+    let zeros <- arr[count, i64]();
+    assert (zeros[3] = 0);
+    let nested <- arr[2, arr[2, Color]]();
+    assert (nested[1][1] = Green);
+}
+
+@test
+let () -> bounds -> () {
+    let c :: Color <- make();
+    let ps :: arr[2, Pos] <- several();
+    assert (c = Green && make[i64]() = 0 && ps[1] = 1);
+    let b :: Bag <- [n <- 3];
+    let heap <- arr[i64]([1, 2]);
+    assert (twiceLen(b) = 6 && b.len() = 3 && twiceLen(heap) = 4 && twiceLen([1, 2, 3]) = 6);
+}
+
+@test
+let () -> bundles -> () {
+    let v :: V2 <- [x <- 3, y <- 4];
+    let same <- undo(v);
+    assert (spread(3, 10) = 7 && spread(2.5, 1.0) = 1.5 && same.x = 3 && same.y = 4 && undo(5) = 5 && mix(5, 3) = 7);
+}

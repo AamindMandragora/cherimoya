@@ -1,12 +1,123 @@
 # the prelude: what every program can use without importing it, written in cherimoya, where what the compiler gives a declaration here on top of what it says is noted on it
 
-# A value that may be missing, `Maybe[T]`, which is `Some[T] | None`, or a value or why there's none, `Maybe[T, E]`, which is `Some[T] | None[E]`.
+# A value that may be missing, `Maybe[T]`, which is `None | Some[T]`, or a value or why there's none, `Maybe[T, E]`, which is `None[E] | Some[T]`.
 # A `T` flows into a `Maybe[T]` where one is expected, `let m :: Maybe[i64] <- 5;`, and a match takes it apart, `match (m) { Some[n] -> { ... } None -> { ... } }`, where a literal like `0 ->` matches `Some[0]`.
 # A `Maybe[T, E]` has to be matched, never discarded, so its error can't be ignored.
+# Its variants are ordered as they're written, so a `None` comes before every `Some`, as nothing comes before everything.
 # Built in: a `T` flowing into a `Maybe[T]` as its `Some`, a match narrowing it to `Some[T]`, and `Maybe[ptr[T]]` being the pointer, with `None` as null.
 type Maybe[T, E <- void] <-
+    # The variant of a `Maybe` with no value. In a `Maybe[T]` it's written alone, `None`, and in a `Maybe[T, E]` it holds why there's no value, made with `None <- [e]` and matched with `None[e]`, or `None[_]` to ignore the reason on purpose.
+    None[E]
     # The variant of a `Maybe` that holds a value, `Some[T]`, made from a `T` where a `Maybe` is expected or with `Some <- [x]`, and matched with `Some[n]`.
     # It's its own type, a `T` known to be there, which flows back into `T` and tells `Some[None]` from `None` in a `Maybe[Maybe[T]]`.
-    Some[T]
-    # The variant of a `Maybe` with no value. In a `Maybe[T]` it's written alone, `None`, and in a `Maybe[T, E]` it holds why there's no value, made with `None <- [e]` and matched with `None[e]`, or `None[_]` to ignore the reason on purpose.
-    | None[E];
+    | Some[T];
+
+# What comparing two values gives, `cmp(a, b)`: whether `a` comes before `b`, they're the same, or `a` comes after.
+# Every ordered type has a `cmp`: numbers, characters, and addresses built in, and enums, sums, records, tuples, and arrays by what they're made of, unless one is written for them, `let (a :: T, b :: T) -> cmp -> (o :: Order) { ... }`.
+# Built in: `<`, `<=`, `>`, and `>=` on a type ask its `cmp`.
+type Order <-
+    # `a` comes before `b`.
+    Less
+    # `a` neither comes before nor after `b`.
+    | Same
+    # `a` comes after `b`.
+    | More;
+
+# A type whose values can be told apart, `wit {T :: Equatable};`, by `a == b`, which `!==` is the opposite of.
+# Every value has one: built in for numbers, characters, and addresses, and for anything else by what it's made of, unless one is written for it, `let (a :: T, b :: T) -> == -> (r :: bool) { ... }`.
+type Equatable[T] <- [let (a :: T, b :: T) -> == -> (r :: bool)];
+
+# A type whose values may come in an order, `wit {T :: PartiallyOrdered};`, by `partialCmp(a, b)`, which is `None` when the two don't compare, like two sets where neither holds the other.
+# `<`, `<=`, `>`, and `>=` ask it, so each is false for two values that don't compare. A type writes one when only some of its values compare, `let (a :: T, b :: T) -> partialCmp -> (o :: Maybe[Order]) { ... }`, which leaves it with no `cmp` unless it writes that too, and what holds it is ordered partly by what it's made of.
+type PartiallyOrdered[T] <- [let (a :: T, b :: T) -> partialCmp -> (o :: Maybe[Order])];
+
+# A type whose values come in an order, `wit {T :: Ordered};`, by `cmp(a, b)`, which `a.cmp(b)` and `a |> .cmp(b)` call too, and `<`, `<=`, `>`, and `>=` ask.
+# Every type whose values all compare has one, a float that can be NaN too, whose NaNs all come first and are the same, and one written for a type replaces the one it's given, `let (a :: T, b :: T) -> cmp -> (o :: Order) { ... }`.
+# Built in: every ordered type is partially ordered too, its `partialCmp` always `Some[cmp(a, b)]`.
+type Ordered[T :: Equatable & PartiallyOrdered] <- [let (a :: T, b :: T) -> cmp -> (o :: Order)];
+
+# The protocols of the operators, each followed by every type its operator is built in or defined for, `let (a :: V, b :: V) -> + -> (r :: V) { ... }`.
+# A two-sided one says what's on the right, `B`, and what it gives, `R`, which are the type itself unless they're written, so `[T :: Addable]` adds two `T`s into a `T`, and `[V :: Multipliable[f64]]` scales a `V` by an `f64` into a `V`.
+
+# A type with `a + b`.
+type Addable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> + -> (r :: R)];
+
+# A type with `a - b`.
+type Subtractable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> - -> (r :: R)];
+
+# A type with `a * b`.
+type Multipliable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> * -> (r :: R)];
+
+# A type with `a / b`.
+type Divisible[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> / -> (r :: R)];
+
+# A type with `a % b`.
+type Remaindable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> % -> (r :: R)];
+
+# A type with `a & b`.
+type BitAndable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> & -> (r :: R)];
+
+# A type with `a | b`.
+type BitOrable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> | -> (r :: R)];
+
+# A type with `a ^ b`.
+type BitXorable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> ^ -> (r :: R)];
+
+# A type with `a << b`.
+type LeftShiftable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> << -> (r :: R)];
+
+# A type with `a >> b`.
+type RightShiftable[A, B <- A, R <- A] <- [let (a :: A, b :: B) -> >> -> (r :: R)];
+
+# A type with `-a`.
+type Negatable[A, R <- A] <- [let (a :: A) -> - -> (r :: R)];
+
+# A type with `~a`.
+type BitInvertible[A, R <- A] <- [let (a :: A) -> ~ -> (r :: R)];
+
+# A type with `!a`.
+type Invertible[A, R <- A] <- [let (a :: A) -> ! -> (r :: R)];
+
+# The operators numbers have, `+`, `-`, `*`, `/`, and `%`, each on two `T`s giving a `T`, which every integer and float has.
+type Arithmetic[T] <- Addable & Subtractable & Multipliable & Divisible & Remaindable;
+
+# A number: one with arithmetic whose values come in an order, so `[T :: Numeric]` adds and compares. It leaves out negation, which an unsigned integer doesn't have, so a signed one is `[T :: Numeric & Negatable]`.
+type Numeric[T] <- Arithmetic & Ordered;
+
+# The operators on bits, `&`, `|`, `^`, `~`, `<<`, and `>>`, which every integer has.
+type Bitwise[T] <- BitAndable & BitOrable & BitXorable & BitInvertible & LeftShiftable & RightShiftable;
+
+# A type with a length, `xs.len()`, which every array has.
+type Sized[T] <- [let (xs :: T) -> len -> (n :: i64u)];
+
+# A type with a value to start from, `default()`, which is what `arr[n, T]()` fills with.
+# Built in: `0`, `0.0`, `false`, `'\0'`, a `Maybe`'s `None`, an empty `arr[T]`, and a record, tuple, or fixed array of what its parts have, where a field's own default comes first.
+# An enum, a sum, a refinement, and what holds a pointer have none unless one is written, `let () -> default -> (r :: T) { ... }`, since no value of theirs is the obvious one.
+type Default[T] <- [let () -> default -> (r :: T)];
+
+# The protocols of the built-in numbers, named for the types that follow them, where only a built-in type does. A literal can be any of them, and a call picks the type: the narrowest that holds its arguments and the literals the generic uses, converting an argument to it, or for literals alone, an `i64` or an `f64`.
+# A width in the brackets takes only the type of that width, so only an `i32` is an `Int[32]` and only an `f64` is a `Float[64]`.
+
+# Any integer, signed or unsigned, trapping or wrapping, which has arithmetic, an order, and the operators on bits. It has no negation, since a trapping unsigned integer has none.
+type Integer[T] <- Numeric & Bitwise & Default;
+
+# A signed integer, `i8` to `i128`.
+type Int[T] <- Integer & Negatable;
+
+# An unsigned integer, `i8u` to `i128u`, which has no negation, since it would overflow for everything but zero.
+type IntU[T] <- Numeric & Bitwise & Default;
+
+# A signed integer that wraps on overflow, `i8w` to `i128w`.
+type IntW[T] <- Integer & Negatable;
+
+# An unsigned integer that wraps on overflow, `i8uw` to `i128uw`.
+type IntUW[T] <- Integer & Negatable;
+
+# A float that's never NaN, `f8` to `f128`.
+type Float[T] <- Numeric & Negatable & Default;
+
+# A float that can be NaN, `f8e4m3n` to `f128n`, which `nan` can be.
+type FloatN[T] <- Numeric & Negatable & Default;
+
+# A character, `ascii` or `rune`, so any string is an `arr[C]` with `[C :: Char]`.
+type Char[T] <- Ordered & Default;

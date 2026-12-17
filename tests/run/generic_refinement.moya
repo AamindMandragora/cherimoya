@@ -1,0 +1,13 @@
+# exit: 134
+# trap: trap at line 7: 'x' isn't a Small[i8], since it doesn't hold 's < 10'
+# checks that a copy of a refinement over a type parameter checks what flows into it
+
+type Small[T :: Int] <- T {s : s < 10};
+let [T :: Int] (x :: T) -> low -> (r :: i64) {
+    let s :: Small[T] <- x;
+    i64(s) -|
+}
+let () -> start -> (code :: i64) {
+    let n :: i8 <- 50;
+    low(n) -|
+}
