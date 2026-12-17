@@ -186,7 +186,7 @@ inline SemaType* Sema::resolveType(const Type& t) {
                 }
             }
             // a type from another module waits for modules
-            if (named.path.size() > 1) return unsupported(codes::modules, "modules", t.span);
+            if (named.path.size() > 1) return unsupported(codes::modules, "naming a module where a type is used", t.span);
             std::string name(named.path[0].text);
             // another language's optional or result type is a Maybe, which takes the same types in the same order
             // Rust's Option and Result, Java's Optional, OCaml's option and result, and C#'s Nullable, with or without its types

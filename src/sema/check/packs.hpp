@@ -35,6 +35,11 @@ inline SemaType* Sema::checkPack(PackExpr& pack, SemaType* expected) {
     Inferring* infer = inferring;
     inferring = nullptr;
     if (TupleSemaType* tuple = asTuple(expected)) {
+        for (auto& field : tuple->names) {
+            if (!refuseHidden(expected, field, pack.span)) continue;
+            for (auto& e : pack.elems) checkExpr(*e.value);
+            return context.semaError;
+        }
         if (pack.elems.size() != tuple->elements.size()) {
             engine.printError(codes::typeMismatch, "cherimoya expected " + std::to_string(tuple->elements.size()) + " values for '" + tuple->toString() + "', got " + std::to_string(pack.elems.size()) + " instead", pack.span);
             return context.semaError;
@@ -141,6 +146,7 @@ inline SemaType* Sema::checkNamedPack(PackExpr& pack, SemaType* expected, Inferr
             isWrong = true;
             continue;
         }
+        if (refuseHidden(expected, std::string(e.name->text), tokSpan(*e.name))) isWrong = true;
         isGiven[*at] = true;
         layout.positions.push_back(*at);
         SemaType* wanted = inferredWant(record->elements[*at], infer);
@@ -162,6 +168,11 @@ inline SemaType* Sema::checkNamedPack(PackExpr& pack, SemaType* expected, Inferr
         if (Expr* fallback = fieldDefault(expected, i)) {
             layout.defaults.push_back({i, fallback});
             continue;
+        }
+        // only its own module can make one whose fields it doesn't export
+        if (refuseHidden(expected, record->names[i], pack.span)) {
+            isWrong = true;
+            break;
         }
         engine.printError(codes::fieldMissing, "cherimoya requires every field of '" + expected->toString() + "' to have a value, please give '" + record->names[i] + "' one, like '" + record->names[i] + " <- ...'", pack.span);
         isWrong = true;

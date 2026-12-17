@@ -100,6 +100,8 @@ class Codegen {
     llvm::Function* indexTrap();
     llvm::Function* sliceTrap(bool isDown);
     std::string sourceText(Span span);
+
+    uint64_t lineOf(Span span);
     std::string quoted(Span span);
 
     // memory: slots, globals, the heap, and freeing and copying what's owned, in emit/memory.hpp
@@ -381,10 +383,12 @@ class Codegen {
 public:
     // name is the module's name, the source file's stem, the source manager is only read, for trap messages and debug info, and the debug options say how much debug info to write
     Codegen(std::string_view name, SourceManager& m, const Sema& checked, DebugOptions debugOptions = {}) : module(std::make_unique<llvm::Module>(name, context)), irbuilder(context), symbolPrefix("cheri." + std::string(name)), manager(m), sema(checked) {
-        if (debugOptions.level != DebugLevel::None) debug = std::make_unique<DebugInfo>(*module, manager.text(), std::move(debugOptions));
+        if (debugOptions.level != DebugLevel::None) debug = std::make_unique<DebugInfo>(*module, manager, std::move(debugOptions));
     }
     void target(const llvm::Triple& triple, const llvm::DataLayout& layout);
     void emitTestRunner(const std::vector<Test>& tests);
 
-    std::unique_ptr<llvm::Module> generate(std::vector<std::unique_ptr<Stmt>>& program, const std::vector<Test>& tests = {});
+    std::unique_ptr<llvm::Module> generate(const std::vector<Unit>& units, const std::vector<Test>& tests = {});
+    void writeFileNames();
+    std::string prefixOf(size_t file);
 };

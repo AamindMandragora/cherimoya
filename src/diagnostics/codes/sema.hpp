@@ -160,7 +160,7 @@ inline constexpr Code extraOperators{"N017", "2.13"};
 inline constexpr Code protocolAssertions{"N018", "5.3"};
 // retired once protocols were built, and kept so the code is never given out again
 inline constexpr Code typeDefinitions{"N019", "5.1"};
-// an import or an export, which modules bring
+// a type named through its module, shapes.Circle
 inline constexpr Code modules{"N020", "8"};
 // a function used as a value rather than called
 inline constexpr Code functionValues{"N021", "2.12"};
@@ -410,4 +410,16 @@ inline constexpr Code operatorDefaults{"N045", "5.3"};
 inline constexpr Code genericLiteral{"S151", "5.3"};
 // a number protocol given a width no type has, Int[12], or Char given any
 inline constexpr Code numberWidth{"S152", "5.3"};
+// an import that names no module
+inline constexpr Code moduleMissing{"S153", "8"};
+// a name, an operator, or a field used outside its module, which doesn't export it
+inline constexpr Code notExported{"S154", "8"};
+// an export of something the module doesn't declare
+inline constexpr Code exportMissing{"S155", "8"};
+// modules that import each other, directly or through others
+inline constexpr Code moduleCycle{"S156", "8"};
+// an import or an export inside something
+inline constexpr Code moduleTop{"S157", "8"};
+// fields written after a type in an import
+inline constexpr Code importFields{"S158", "8"};
 }

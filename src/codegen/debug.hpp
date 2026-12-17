@@ -33,9 +33,11 @@ class DebugInfo {
     DebugOptions options;
     llvm::DIFile* file;
     llvm::DICompileUnit* unit;
-    // the offset every line starts at, so a span's line and column come from a binary search instead of a count from the top
-    std::string_view text;
+    // the offset every line starts at, so a span's line and column come from a binary search instead of a count from the top, and each of the program's files, with the number of its first line among them all
+    const SourceManager& manager;
     std::vector<size_t> lineStarts;
+    std::vector<llvm::DIFile*> files;
+    std::vector<size_t> firstLines;
     // sema interns its types, so each one's debug type is made once and looked up by pointer after that
     std::unordered_map<SemaType*, llvm::DIType*> types;
     // the scope new locations and variables belong to: the function being emitted, then each scope inside it, innermost last
@@ -44,7 +46,12 @@ class DebugInfo {
     // the line and column of an offset, both counted from 1, where a column counts bytes
     std::pair<unsigned, unsigned> lineCol(size_t offset) const {
         size_t line = std::upper_bound(lineStarts.begin(), lineStarts.end(), offset) - lineStarts.begin() - 1;
-        return {static_cast<unsigned>(line + 1), static_cast<unsigned>(offset - lineStarts[line] + 1)};
+        return {static_cast<unsigned>(line - firstLines[manager.fileAt(offset)] + 1), static_cast<unsigned>(offset - lineStarts[line] + 1)};
+    }
+
+    // the file an offset is in
+    llvm::DIFile* fileOf(size_t offset) const {
+        return files[manager.fileAt(offset)];
     }
 
     // what a debug type is underneath its typedefs and qualifiers, which carry no size of their own
@@ -260,13 +267,18 @@ class DebugInfo {
         llvm::appendToUsed(module, {section});
     }
 public:
-    DebugInfo(llvm::Module& m, std::string_view source, DebugOptions o) : module(m), builder(m), options(std::move(o)), text(source) {
+    DebugInfo(llvm::Module& m, const SourceManager& source, DebugOptions o) : module(m), builder(m), options(std::move(o)), manager(source) {
+        std::string_view text = manager.text();
         lineStarts.push_back(0);
         for (size_t i = 0; i < text.size(); i++) {
             if (text[i] == '\n') lineStarts.push_back(i + 1);
         }
         // the file is named as it was given, in the directory the build ran in, so a debugger finds the source either way
-        file = builder.createFile(options.path, std::filesystem::current_path().string());
+        for (auto& each : manager.allFiles()) {
+            files.push_back(builder.createFile(files.empty() ? options.path : each.path, std::filesystem::current_path().string()));
+            firstLines.push_back(std::lower_bound(lineStarts.begin(), lineStarts.end(), each.start) - lineStarts.begin());
+        }
+        file = files[0];
         // C is the language whose expressions gdb parses best, and cherimoya's simple ones read the same, and both levels are LLVM's full debug info, since its line tables alone leave out functions, which a C program's symbols name anyway but cherimoya's don't, so a line table here still names every function, and leaves out only types, variables, and scopes
         unit = builder.createCompileUnit(llvm::dwarf::DW_LANG_C11, file, "cheri", options.isOptimized, "", 0, "", llvm::DICompileUnit::FullDebug);
         module.addModuleFlag(llvm::Module::Warning, "Debug Info Version", llvm::DEBUG_METADATA_VERSION);
@@ -288,7 +300,7 @@ public:
         unsigned line = lineCol(span.start).first;
         auto flags = isArtificial ? llvm::DINode::FlagArtificial : llvm::DINode::FlagPrototyped;
         auto spFlags = llvm::DISubprogram::SPFlagDefinition | (options.isOptimized ? llvm::DISubprogram::SPFlagOptimized : llvm::DISubprogram::SPFlagZero);
-        auto* subprogram = builder.createFunction(file, name, "", file, line, typeOf(returns, params), line, flags, spFlags);
+        auto* subprogram = builder.createFunction(fileOf(span.start), name, "", fileOf(span.start), line, typeOf(returns, params), line, flags, spFlags);
         f->setSubprogram(subprogram);
         scopes = {subprogram};
     }
@@ -303,7 +315,7 @@ public:
     void enterScope(Span span) {
         if (options.level != DebugLevel::Full) return;
         auto [line, col] = lineCol(span.start);
-        scopes.push_back(builder.createLexicalBlock(scopes.back(), file, line, col));
+        scopes.push_back(builder.createLexicalBlock(scopes.back(), fileOf(span.start), line, col));
     }
     void leaveScope() {
         if (options.level == DebugLevel::Full) scopes.pop_back();
@@ -314,8 +326,8 @@ public:
         if (options.level != DebugLevel::Full) return;
         unsigned line = lineCol(symbol.span.start).first;
         llvm::DILocalVariable* variable = input
-            ? builder.createParameterVariable(scopes.front(), symbol.name, input, file, line, typeOf(symbol), true)
-            : builder.createAutoVariable(scopes.back(), symbol.name, file, line, typeOf(symbol), true);
+            ? builder.createParameterVariable(scopes.front(), symbol.name, input, fileOf(symbol.span.start), line, typeOf(symbol), true)
+            : builder.createAutoVariable(scopes.back(), symbol.name, fileOf(symbol.span.start), line, typeOf(symbol), true);
         builder.insertDeclare(slot, variable, builder.createExpression(), location(symbol.span), block);
     }
 
@@ -323,7 +335,7 @@ public:
     void declareGlobal(llvm::GlobalVariable* global, const Symbol& symbol) {
         if (options.level != DebugLevel::Full) return;
         unsigned line = lineCol(symbol.span.start).first;
-        global->addDebugInfo(builder.createGlobalVariableExpression(unit, symbol.name, "", file, line, typeOf(symbol), true));
+        global->addDebugInfo(builder.createGlobalVariableExpression(unit, symbol.name, "", fileOf(symbol.span.start), line, typeOf(symbol), true));
     }
 
     // resolves everything the builder left open, once every function is emitted, and embeds the printers where gdb can find them

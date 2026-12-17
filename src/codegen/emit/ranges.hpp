@@ -268,7 +268,7 @@ inline llvm::Value* Codegen::emitRangeIndex(IndexExpr& index) {
     unsigned bits = std::max(position->getType()->getIntegerBitWidth(), last->getType()->getIntegerBitWidth());
     llvm::Value* wide = irbuilder.CreateZExt(position, irbuilder.getIntNTy(bits));
     llvm::Value* isPast = irbuilder.CreateOr(isEmpty, irbuilder.CreateICmpUGT(wide, irbuilder.CreateZExt(last, irbuilder.getIntNTy(bits))));
-    uint64_t line = manager.getLineCol(index.span.start).line;
+    uint64_t line = lineOf(index.span);
     llvm::Value* length = irbuilder.CreateSelect(isEmpty, llvm::ConstantInt::get(last->getType(), 0), irbuilder.CreateAdd(last, llvm::ConstantInt::get(last->getType(), 1)));
     trapIf(isPast, [&] {
         irbuilder.CreateCall(indexTrap(), {irbuilder.CreateZExtOrTrunc(position, irbuilder.getInt64Ty()), irbuilder.CreateZExtOrTrunc(length, irbuilder.getInt64Ty()), irbuilder.CreateGlobalString(sourceText(index.object->span)), irbuilder.getInt64(line)});

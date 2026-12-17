@@ -33,10 +33,32 @@ class Server {
         writeMessage(out, Object{{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}});
     }
 
+    // a module's text, the editor's where it's open, since that can be ahead of what's saved
+    std::optional<std::string> read(const std::string& path) {
+        std::string wanted = std::filesystem::path(path).lexically_normal().string();
+        for (auto& [uri, text] : texts) {
+            if (pathOf(uri) == wanted) return text;
+        }
+        return readFile(path);
+    }
+
     // checks a document's current text and publishes its diagnostics, which replace the ones before
-    void analyze(const std::string& uri) {
-        documents[uri] = std::make_unique<Document>(uri, texts[uri]);
+    void check(const std::string& uri) {
+        documents[uri] = std::make_unique<Document>(uri, texts[uri], [this](const std::string& path) { return read(path); });
         notify("textDocument/publishDiagnostics", Object{{"uri", uri}, {"diagnostics", diagnostics(*documents[uri])}});
+    }
+
+    // checks a document that changed, then every open one that imports it, directly or through another
+    void analyze(const std::string& uri) {
+        check(uri);
+        std::string path = pathOf(uri);
+        std::vector<std::string> importers;
+        for (auto& [other, document] : documents) {
+            auto& files = document->manager.allFiles();
+            bool isImporter = std::any_of(files.begin() + 1, files.end(), [&](auto& file) { return std::filesystem::absolute(file.path).lexically_normal().string() == path; });
+            if (other != uri && isImporter) importers.push_back(other);
+        }
+        for (auto& other : importers) check(other);
     }
 
     // what the server can do, which the editor learns once when it starts the server
@@ -122,7 +144,7 @@ class Server {
         if (found == documents.end()) return reply(id, nullptr);
         const Document& document = *found->second;
         const Object* position = params.getObject("position");
-        size_t offset = position ? document.lines->offset(positionOf(*position)) : 0;
+        size_t offset = position ? document.offset(positionOf(*position)) : 0;
         if (method == "textDocument/semanticTokens/full") return reply(id, Object{{"data", semanticTokens(document)}});
         if (method == "textDocument/hover") return reply(id, hover(document, offset));
         if (method == "textDocument/definition") return reply(id, definition(document, offset));
@@ -143,7 +165,7 @@ class Server {
         if (method == "textDocument/codeAction" || method == "textDocument/inlayHint") {
             const Object* range = params.getObject("range");
             if (!range) return reply(id, Array{});
-            Span span{document.lines->offset(positionOf(*range->getObject("start"))), document.lines->offset(positionOf(*range->getObject("end")))};
+            Span span{document.offset(positionOf(*range->getObject("start"))), document.offset(positionOf(*range->getObject("end")))};
             return reply(id, method == "textDocument/codeAction" ? codeActions(document, span) : inlayHints(document, span));
         }
         reply(id, signatureHelp(document, offset));

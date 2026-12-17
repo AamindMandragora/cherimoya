@@ -5,7 +5,10 @@
 // starts a function's debug info, where the debugger names it by its symbol without the module's prefix, so a nested function is outer.inner and a default is clamp.lo<-, and what's emitted before its first statement, like storing its inputs, has no line, so a breakpoint on the function lands after its inputs are stored, the way clang does it
 inline void Codegen::beginFunction(llvm::Function* f, SemaType* returns, const std::vector<SemaType*>& params, Span span, bool isArtificial) {
     if (!debug) return;
-    debug->beginFunction(f, f->getName().substr(symbolPrefix.size() + 1).str(), returns, params, span, isArtificial);
+    // one from another module keeps the module's name, list.push
+    std::string name = f->getName().str();
+    bool isOwn = name.compare(0, symbolPrefix.size() + 1, symbolPrefix + ".") == 0;
+    debug->beginFunction(f, name.substr(isOwn ? symbolPrefix.size() + 1 : std::string("cheri.").size()), returns, params, span, isArtificial);
     irbuilder.SetCurrentDebugLocation(llvm::DebugLoc());
 }
 
@@ -263,15 +266,22 @@ inline void Codegen::emitTestRunner(const std::vector<Test>& tests) {
     irbuilder.CreateRetVoid();
 }
 
+// what a module's symbols start with, cheri. and its name, or the file's for the one being built
+inline std::string Codegen::prefixOf(size_t file) {
+    return file == 0 ? symbolPrefix : "cheri." + manager.allFiles()[file].module;
+}
+
 // lowers a whole checked program: every function is declared first, nested ones included, then every body is defined, then start is exported for the runtime, or, for a file of tests, the runner that calls them
-inline std::unique_ptr<llvm::Module> Codegen::generate(std::vector<std::unique_ptr<Stmt>>& program, const std::vector<Test>& tests) {
+inline std::unique_ptr<llvm::Module> Codegen::generate(const std::vector<Unit>& units, const std::vector<Test>& tests) {
+    writeFileNames();
+    auto& program = *units.back().program;
     // functions can be declared anywhere at the top, including inside top-level blocks, so the whole program is searched
-    collectStmts(program, symbolPrefix);
-    // everything at the top that isn't a function runs once, in order, in cheri.module.init, which the runtime calls before start
+    for (auto& unit : units) collectStmts(*unit.program, prefixOf(unit.file));
+    // everything at the top that isn't a function runs once, in order, each module's after the ones it imports, in cheri.module.init, which the runtime calls before start
     llvm::Function* init = llvm::Function::Create(llvm::FunctionType::get(irbuilder.getVoidTy(), false), llvm::Function::ExternalLinkage, symbolPrefix + ".init", *module);
     irbuilder.SetInsertPoint(llvm::BasicBlock::Create(context, "definition", init));
     beginFunction(init, nullptr, {}, Span{0, 0}, true);
-    emitStmts(program);
+    for (auto& unit : units) emitStmts(*unit.program);
     irbuilder.CreateRetVoid();
     endFunction();
     llvm::GlobalAlias::create("cheri_init", init);

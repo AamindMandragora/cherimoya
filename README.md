@@ -69,6 +69,7 @@ Cherimoya is early. What works today:
 - **Fuzzy booleans**: `fool`, a truth value from 0 to 1 held in a byte, where `&&` is the minimum, `||` the maximum, `*` the product, and `!x` is 1 - x, with conversions to and from floats, its raw byte, and `bool`, and a cutoff like `x > 0.5` to turn one back into a `bool`.
 - **Three-valued booleans**: `tool`, `true`, `false`, or `indet`, with Kleene's `&&`, `||`, and `!`, so a program can say a question isn't decided, and has to match one to decide what `indet` does before it's a condition
 - **Generics** over types and integers, checked once where they're written, with protocols as bounds, `[T :: Ordered]`, which a type follows by having the functions, overloaded functions and operators, and orders made from what a type holds.
+- **Modules**: a file says what others can use, `export [Vec[x, y], warm, +];`, down to a type's fields, and `import [Vec, warm] <- shapes.vec;` brings it in with its operators and its order. A `cheri.toml` sets where modules are found from, and stdcheri's, like `std.float`, come with cheri.
 - **The numeric model**: every integer from 8 to 128 bits, signed or unsigned, trapping or wrapping, and every float from `f16` to `f128`, including bfloat16, NaN-free or NaN-carrying, and both FP8 encodings, stored as bytes and computed in f32. Literals take the type their context wants, and conversions go between any two numbers.
 - **Code generation through LLVM** for all of that, with optimization, native object files, cross-compilation, and linking with a small runtime. Overflow, division by zero, out-of-range shifts, a NaN made in or converted into a NaN-free float, an `f8` that overflows, a conversion into a trapping integer, a character, or a fool that doesn't hold the value, and a failed `assert` trap with their line.
 - **Tests** in `.toya` files, run by `cheri test`, each in a process of its own, with tests that expect a trap and timeouts.
@@ -76,7 +77,7 @@ Cherimoya is early. What works today:
 
 - **A language server**, `cheri lsp`, with extensions for VS Code, Emacs, and Zed, where Zed reads programs with a tree-sitter grammar that follows cheri's parser exactly: diagnostics as you type, highlighting by meaning, hover with the documentation your comments give a name, where a `##` documents every declaration below it up to a blank line, go to definition, references, rename, an outline, completion ranked by the type a position expects, signature help, quick fixes for the mistakes that have one, which `cheri check --fix` applies from the command line too, and inlay hints: the types cherimoya inferred, the input each argument goes to, the defaults a call leaves out, the type of each step of a pipe spread over lines, and the name of a long function at its closing brace, along with a Run test lens above every test in a `.toya` file.
 
-Not yet: printing, joining strings, comprehensions and folds, closures and functions as values, modules, and verification with Z3.
+Not yet: printing, joining strings, comprehensions and folds, closures and functions as values, most of stdcheri, and verification with Z3.
 
 ## Building
 
@@ -217,6 +218,8 @@ Any other editor that speaks the Language Server Protocol can start `cheri lsp` 
 | `src/source`, `src/diagnostics` | the source buffer, and diagnostics with notes |
 | `src/lexer` | the lexer and the operator table |
 | `src/parser` | the parser and the AST |
+| `src/modules` | the files a program is made of, and its `cheri.toml` |
+| `src/std` | stdcheri, written in cherimoya |
 | `src/sema` | name resolution and type checking |
 | `src/codegen` | lowering to LLVM IR |
 | `src/lsp` | the language server |

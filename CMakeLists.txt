@@ -38,6 +38,22 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/prelude/prelude.moya)
 configure_file(src/prelude/prelude.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/prelude.hpp @ONLY)
 
+# and so is every module of stdcheri, each named by its path under src, std.float for src/std/float.moya
+file(GLOB_RECURSE CHERI_STD_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/std/*.moya)
+set(CHERI_STDLIB "")
+foreach(source ${CHERI_STD_MODULES})
+  file(RELATIVE_PATH name ${CMAKE_CURRENT_SOURCE_DIR}/src ${source})
+  string(REGEX REPLACE "\\.moya$" "" name ${name})
+  string(REPLACE "/" "." name ${name})
+  file(READ ${source} text)
+  if(text MATCHES "\\)moya\"")
+    message(FATAL_ERROR "${source} can't contain )moya\", which ends the raw string it's embedded in")
+  endif()
+  string(APPEND CHERI_STDLIB "    {\"${name}\", R\"moya(${text})moya\"},\n")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${source})
+endforeach()
+configure_file(src/std/stdlib.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/stdlib.hpp @ONLY)
+
 # every file in docs/errors explains one code, and they're embedded as raw strings keyed by the file's name, so cheri guide works offline
 file(GLOB CHERI_ERROR_DOCS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/docs/errors/*.md)
 set(CHERI_EXPLANATIONS "")
@@ -59,6 +75,7 @@ target_include_directories(cheri INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/diagnostics
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lexer
     ${CMAKE_CURRENT_SOURCE_DIR}/src/parser
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules
     ${CMAKE_CURRENT_SOURCE_DIR}/src/sema
     ${CMAKE_CURRENT_SOURCE_DIR}/src/codegen
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lsp
@@ -107,6 +124,7 @@ if(CHERI_BUILD_TESTS)
     tests/unit/sema/test_generics.cpp
     tests/unit/sema/test_protocols.cpp
     tests/unit/sema/test_diagnostics.cpp
+    tests/unit/sema/test_modules.cpp
     tests/unit/runtime/test_fp8.cpp
     tests/unit/lsp/test_lsp.cpp
     runtime/fp8.c

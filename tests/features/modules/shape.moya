@@ -1,0 +1,11 @@
+# generics that call what a type they've never seen has
+
+import [size] <- modules.vec;
+export [Shape, describe, size];
+
+type Shape[T] <- [
+    let (s :: T) -> area -> (a :: i64),
+    let (s :: T) -> twice -> (a :: i64) { s.area() * 2 -| }
+];
+
+let [S :: Shape] (s :: S) -> describe -> (r :: i64) { s.area() + area(s) + s.twice() -| }

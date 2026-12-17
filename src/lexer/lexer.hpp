@@ -14,6 +14,8 @@ class Lexer {
     std::string_view code;
     std::vector<Token> tokens;
     std::vector<Span> comments;
+    // where the file being lexed starts in the code, which ends where it does
+    SourceLoc begin = 0;
     SourceLoc pos;
 
     // checks whether the code at the current position matches the string
@@ -207,13 +209,17 @@ class Lexer {
         }
     }
 public:
-    Lexer(DiagnosticEngine& e) : engine(e), code(e.getManager().text()) {}
+    Lexer(DiagnosticEngine& e, size_t file = 0) : engine(e) {
+        auto& source = e.getManager().allFiles()[file];
+        code = e.getManager().text().substr(0, source.end);
+        begin = source.start;
+    }
 
     // lexes the whole code into tokens, ending with an Eof token
     std::vector<Token> lex() {
         tokens = std::vector<Token>();
         comments = std::vector<Span>();
-        pos = 0;
+        pos = begin;
         while (pos < code.size()) {
             skipWhitespaceAndComments();
             // the file can end in whitespace or a comment

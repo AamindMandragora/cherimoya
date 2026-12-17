@@ -24,9 +24,10 @@ inline const std::vector<std::string> tokenTypes = {"keyword", "type", "number",
 enum TokenModifier : uint32_t { Declaration = 1, Readonly = 2, Documentation = 4 };
 inline const std::vector<std::string> tokenModifiers = {"declaration", "readonly", "documentation"};
 
-// an offset in a document as the editor's position
+// an offset in a document, or in a module it imports, as the editor's position in that file
 inline Value positionAt(const Document& document, size_t offset) {
     Position position = document.lines->position(offset);
+    position.line -= document.lines->position(document.manager.allFiles()[document.manager.fileAt(offset)].start).line;
     return Object{{"line", position.line}, {"character", position.character}};
 }
 
@@ -35,9 +36,40 @@ inline Value rangeOf(const Document& document, Span span) {
     return Object{{"start", positionAt(document, span.start)}, {"end", positionAt(document, span.end)}};
 }
 
-// a span in a document as the editor's location
+// where cheri keeps a copy of a file it has built in, the prelude or a module of stdcheri, for the editor to open
+inline std::string builtinPath(const std::string& file) {
+    const char* cache = std::getenv("XDG_CACHE_HOME");
+    const char* home = std::getenv("HOME");
+    std::filesystem::path dir = cache && *cache ? std::filesystem::path(cache) : std::filesystem::path(home ? home : ".") / ".cache";
+    return (dir / "cheri" / file).string();
+}
+
+// writes the copy of a built-in file the editor opens, if it isn't there yet or is out of date, and says whether it's there
+inline bool writeBuiltin(const std::string& file, std::string_view source) {
+    std::string path = builtinPath(file);
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+    if (readFile(path) == std::string(source)) return true;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << source;
+    return bool(out);
+}
+
+// the URI of the file an offset is in, the document's or a module's it imports
+inline std::string uriAt(const Document& document, size_t offset) {
+    size_t number = document.manager.fileAt(offset);
+    if (number == 0) return document.uri;
+    auto& file = document.manager.allFiles()[number];
+    if (file.module.compare(0, 4, "std.") == 0) {
+        writeBuiltin(file.path, document.manager.text().substr(file.start, file.end - file.start));
+        return uriOf(builtinPath(file.path));
+    }
+    return uriOf(std::filesystem::absolute(file.path).lexically_normal().string());
+}
+
+// a span in a document, or in a module it imports, as the editor's location
 inline Value locationOf(const Document& document, Span span) {
-    return Object{{"uri", document.uri}, {"range", rangeOf(document, span)}};
+    return Object{{"uri", uriAt(document, span.start)}, {"range", rangeOf(document, span)}};
 }
 
 // the use of a name at an offset, or null if there's no name there, where an offset just past a name still counts, since that's where the cursor sits after typing it
@@ -166,6 +198,7 @@ inline std::string render(const Document& document, const Symbol& symbol) {
 // what a user wrote to document a symbol: every ## above its declaration at its level, then the # comments right above it, then a comment at the end of the line it's declared on, each without its marks and the space after them
 inline std::string docOf(const Document& document, const Symbol& symbol) {
     std::string_view text = document.manager.text();
+    const Module& module = document.moduleAt(symbol.span.start);
     auto lineOf = [&](size_t offset) { return document.lines->position(offset).line; };
     // a ## documents a group of declarations, where a # documents one
     auto isGroup = [&](Span comment) { return comment.length() >= 2 && text[comment.start + 1] == '#'; };
@@ -193,7 +226,7 @@ inline std::string docOf(const Document& document, const Symbol& symbol) {
     // a comment is at a declaration's level when every bracket opened between them closes there too, so a ## over a function isn't its locals' and one in an earlier body isn't a later declaration's
     auto isLevelWith = [&](Span comment, size_t at) {
         int depth = 0;
-        for (auto& token : document.tokens) {
+        for (auto& token : module.tokens) {
             if (token.loc < comment.end) continue;
             if (token.loc >= at) break;
             if (token.kind == TokenKind::LParen || token.kind == TokenKind::LBracket || token.kind == TokenKind::LBrace) depth++;
@@ -203,7 +236,7 @@ inline std::string docOf(const Document& document, const Symbol& symbol) {
         return depth == 0;
     };
     std::map<uint32_t, Span> alone;
-    for (Span comment : document.comments) {
+    for (Span comment : module.comments) {
         if (isAlone(comment)) alone[lineOf(comment.start)] = comment;
     }
     // a function is declared from its let, and anything else from its name
@@ -234,7 +267,7 @@ inline std::string docOf(const Document& document, const Symbol& symbol) {
     std::string doc = groups.empty() ? own : own.empty() ? groups : groups + "\n\n" + own;
     // the trailing comment is on the name's line, after it, with no other declaration in between, so a parameter's comment isn't its function's too, where a function's own outputs and locals are part of its declaration
     uint32_t nameLine = lineOf(symbol.span.start);
-    for (Span comment : document.comments) {
+    for (Span comment : module.comments) {
         if (comment.start < symbol.span.end || lineOf(comment.start) != nameLine) continue;
         bool isTheirs = false;
         for (auto& use : document.sema.allUses()) {
@@ -266,7 +299,10 @@ inline Value diagnosticOf(const Document& document, const Diagnostic& diagnostic
 // every diagnostic in a document as the editor's
 inline Array diagnostics(const Document& document) {
     Array result;
-    for (auto& diagnostic : document.engine.all()) result.push_back(diagnosticOf(document, diagnostic));
+    // a module it imports shows its own when it's opened
+    for (auto& diagnostic : document.engine.all()) {
+        if (document.manager.fileAt(diagnostic.span.start) == 0) result.push_back(diagnosticOf(document, diagnostic));
+    }
     return result;
 }
 
@@ -436,10 +472,7 @@ inline std::string attributeHelp(std::string_view name) {
 
 // where the editor opens the prelude, a copy of it in cheri's cache, since cheri embeds it rather than installing it
 inline std::string preludePath() {
-    const char* cache = std::getenv("XDG_CACHE_HOME");
-    const char* home = std::getenv("HOME");
-    std::filesystem::path dir = cache && *cache ? std::filesystem::path(cache) : std::filesystem::path(home ? home : ".") / ".cache";
-    return (dir / "cheri" / "prelude.moya").string();
+    return builtinPath("prelude.moya");
 }
 
 // the prelude as a document of its own, checked once, whose declarations show and open like the user's
@@ -458,16 +491,7 @@ inline const Symbol* preludeSymbol(std::string_view name) {
 
 // where the prelude declares a name, writing the copy the editor opens if it isn't there yet or is out of date, or null where it can't be written
 inline Value preludeLocation(const Symbol& symbol) {
-    std::string path = preludePath();
-    std::error_code error;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
-    std::ifstream existing(path, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>());
-    if (text != preludeSource) {
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out << preludeSource;
-        if (!out) return nullptr;
-    }
+    if (!writeBuiltin("prelude.moya", preludeSource)) return nullptr;
     return locationOf(preludeDocument(), symbol.span);
 }
 
@@ -542,6 +566,10 @@ inline Value rename(const Document& document, size_t offset, const std::string& 
         return nullptr;
     }
     const Symbol& symbol = *target->symbol;
+    if (symbol.module != 0) {
+        error = "'" + std::string(symbol.name) + "' is declared in another module, so rename it there";
+        return nullptr;
+    }
     // the new name has to lex as exactly one identifier, which rules out keywords, types, _, and anything with spaces or symbols in it
     SourceManager manager;
     manager.loadString(newName);
@@ -645,6 +673,8 @@ inline Array completion(const Document& document, size_t offset) {
             if (found == visible.end() || isInside(symbol.scope, found->second->scope)) visible[symbol.name] = &symbol;
         }
     }
+    // what it imports can be named anywhere in it, unless a name of its own hides it
+    for (const Symbol* symbol : document.sema.allImported()) visible.emplace(symbol->name, symbol);
     Array result;
     for (auto& [name, symbol] : visible) {
         // what the name gives, where a function gives what calling it does, so it fits when its return type is the expected one

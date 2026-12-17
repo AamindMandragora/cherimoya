@@ -279,7 +279,8 @@ inline SemaType* Sema::passedAs(const Param& p, SemaType* type) {
 inline void Sema::checkStart(Scope& global) {
     Symbol* entry = global.lookup("start");
     if (entry == nullptr) {
-        std::string_view text = engine.getManager().text();
+        auto& file = engine.getManager().allFiles()[0];
+        std::string_view text = engine.getManager().text().substr(0, file.end);
         std::string lead = text.empty() ? "" : text.back() == '\n' ? "\n" : "\n\n";
         engine.printError(codes::startMissing, "cherimoya requires a program to have a 'start' function, please add 'let () -> start -> (code :: i64) { 0 -| }'", Span{0, 0}, {},
             {{"Add a 'start' function", {insertion(text.size(), lead + "let () -> start -> (code :: i64) { 0 -| }\n")}}});
@@ -291,15 +292,32 @@ inline void Sema::checkStart(Scope& global) {
     }
 }
 
-// checks a whole file as one list of statements, as the role says: a program has to have a start to run, and a file of tests can't have one, and gets a warning when it has no tests
+// checks one file parsed alone, which can import nothing
 inline void Sema::check(std::vector<std::unique_ptr<Stmt>>& program, Role checked) {
-    role = checked;
+    check({Unit{&program, 0, nullptr}}, checked);
+}
+
+// checks a program's modules, each as one list of statements and after the ones it imports, with the one being built last, as the role says: a program has to have a start to run, and a file of tests can't have one, and gets a warning when it has no tests
+inline void Sema::check(const std::vector<Unit>& units, Role checked) {
     isPrelude = engine.getManager().text() == preludeSource;
     Scope lang(nullptr, engine, Span{0, 0});
     declareLang(lang);
-    Scope global(&lang, engine, Span{0, engine.getManager().text().size()});
-    scope = &global;
-    checkStmts(program);
+    for (size_t i = 0; i < units.size(); i++) {
+        auto& unit = units[i];
+        auto& file = engine.getManager().allFiles()[unit.file];
+        bool isLast = i + 1 == units.size();
+        currentModule = unit.file;
+        role = isLast ? checked : Role::Module;
+        // what comes along with an import, a sum's variants, is in a scope around the module's own names, which hide it
+        importScopes.push_back(std::make_unique<Scope>(&lang, engine, Span{file.start, file.end}));
+        moduleScopes[unit.file] = std::make_unique<Scope>(importScopes.back().get(), engine, Span{file.start, file.end});
+        scope = moduleScopes[unit.file].get();
+        declareImports(unit, *importScopes.back());
+        checkStmts(*unit.program);
+        declareExports(unit);
+        checkWaiting(units, i + 1);
+    }
+    Scope& global = *scope;
     // a lang item's uses are the prelude's to show, so the language server finds it there
     uses.erase(std::remove_if(uses.begin(), uses.end(), [&](const Use& use) { return langSymbols.count(use.symbol); }), uses.end());
     if (role == Role::Program) checkStart(global);
@@ -326,4 +344,6 @@ inline void Sema::check(std::vector<std::unique_ptr<Stmt>>& program, Role checke
         std::sort(tests.begin(), tests.end(), [](const Test& a, const Test& b) { return a.fn->span.start < b.fn->span.start; });
     }
     scope = nullptr;
+    moduleScopes.clear();
+    importScopes.clear();
 }

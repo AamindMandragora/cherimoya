@@ -230,6 +230,7 @@ inline void Sema::scanLiterals(const FnDecl& fn) {
     // it's checked where it's declared, whichever scope the call is in, and leaves nothing behind for the editor or the caller
     Scope* savedScope = scope;
     if (auto declared = genericScopes.find(&fn); declared != genericScopes.end()) scope = declared->second;
+    size_t savedModule = std::exchange(currentModule, fn.decl->module);
     Inferring* savedInferring = inferring;
     inferring = nullptr;
     bool savedHoisting = isHoisting;
@@ -249,6 +250,7 @@ inline void Sema::scanLiterals(const FnDecl& fn) {
     isHoisting = savedHoisting;
     inferring = savedInferring;
     scope = savedScope;
+    currentModule = savedModule;
     copyTrees.push_back(std::move(copy));
 }
 

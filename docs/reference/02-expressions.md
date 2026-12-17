@@ -106,7 +106,7 @@ In an expression, an infix `<-` is only ever construction, so it must be followe
 - **Characters and integers:** a value's bits are its value, so `==` agrees with `=`.
 - **Recursive types** (recursive through a pointer) don't get automatic deep equality. They define `-> == ->`, which is the `Equatable` protocol.
 - **Shallow implies deep.** Equal bits always compare deep-equal. The reverse doesn't hold: `-0.0` and `+0.0` are deep-equal with different bits. There is no `===`.
-- **IEEE comparisons** for NaN-carrying floats are `std.float` intrinsics (`ieeeEq`, `ieeeLt`, and the rest), which lower to a raw `fcmp`.
+- **IEEE comparisons** for NaN-carrying floats are `std.float`'s `ieeeEq`, `ieeeNe`, `ieeeLt`, `ieeeLe`, `ieeeGt`, and `ieeeGe`, where every one but `ieeeNe` is false when either side is NaN.
 
 ## 2.6 Ranges
 

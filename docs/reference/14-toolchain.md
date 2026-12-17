@@ -18,6 +18,8 @@
 
 **Planned tools:** `cheri doc` (documentation from doc comments), `cheri bench` (benchmarks, including against other languages), a REPL with a JIT (after modules), hot reload, and custard, the package manager.
 
+**A project** has a `cheri.toml`, with its `name` and, when its modules aren't beside it, the `root` folder they're in (8).
+
 ## 14.2 Debug info
 
 | Flag | A debugger gets |

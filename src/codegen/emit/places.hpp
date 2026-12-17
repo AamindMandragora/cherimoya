@@ -44,7 +44,7 @@ inline llvm::Value* Codegen::elementAddress(IndexExpr& index) {
     llvm::Value* handle = heap ? irbuilder.CreateLoad(lower(objectType), base) : nullptr;
     llvm::Value* position = irbuilder.CreateZExt(emitExpr(*index.args[0]), irbuilder.getInt64Ty());
     llvm::Value* length = heap ? irbuilder.CreateExtractValue(handle, {1}) : irbuilder.getInt64(asArray(objectType)->size);
-    uint64_t line = manager.getLineCol(index.span.start).line;
+    uint64_t line = lineOf(index.span);
     trapIf(irbuilder.CreateICmpUGE(position, length), [&] {
         irbuilder.CreateCall(indexTrap(), {position, length, irbuilder.CreateGlobalString(sourceText(index.object->span)), irbuilder.getInt64(line)});
     });
@@ -89,7 +89,7 @@ inline llvm::Value* Codegen::emitSlice(IndexExpr& index) {
     llvm::Value* one = llvm::ConstantInt::get(wide, 1);
     llvm::Value* a = first ? end(*first) : llvm::ConstantInt::get(wide, 0);
     llvm::Value* b = last ? end(*last) : nullptr;
-    uint64_t line = manager.getLineCol(index.span.start).line;
+    uint64_t line = lineOf(index.span);
     auto narrow = [&](llvm::Value* v) { return irbuilder.CreateTrunc(v, irbuilder.getInt64Ty()); };
     // two ends with no marker count whichever way they're apart, so ones that count down only show when it runs
     if (first && last && !first->marker && !last->marker) {

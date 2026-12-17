@@ -21,6 +21,7 @@ inline std::optional<std::string_view> Sema::labelOf(const std::optional<Token>&
 // makes a symbol that lives as long as sema does
 inline Symbol* Sema::makeSymbol(std::string_view name, SymbolKind kind, SemaType* type, std::vector<bool> mutability, Span span, bool isOwned) {
     symbols.push_back(Symbol{name, kind, type, std::move(mutability), isOwned, span, owner, {}, nullptr});
+    symbols.back().module = currentModule;
     uses.push_back({span, &symbols.back(), true});
     return &symbols.back();
 }

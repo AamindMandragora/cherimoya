@@ -293,6 +293,7 @@ inline std::vector<Symbol*> Sema::memberCandidates(const FnDecl& member, SemaTyp
         return candidates;
     }
     candidates = scope->lookupFunctions(member.name.text);
+    for (Symbol* own : witnessed(member.name.text)) candidates.push_back(own);
     for (auto& assumption : assumed) {
         for (Symbol* has : assumption.members) {
             if (!has->function->name.op && has->name == member.name.text) candidates.push_back(has);
@@ -650,7 +651,9 @@ inline bool Sema::hasProtocolMethod(SemaType* type, std::string_view name) {
         size_t index = 0;
         while (protocol.members[index]->name != name || protocol.members[index]->function->name.op) index++;
         auto& wanted = static_cast<FunctionSemaType&>(*protocol.members[index]->type);
-        for (Symbol* candidate : scope->lookupFunctions(name)) {
+        auto candidates = scope->lookupFunctions(name);
+        for (Symbol* own : witnessed(name)) candidates.push_back(own);
+        for (Symbol* candidate : candidates) {
             auto& has = static_cast<FunctionSemaType&>(*candidate->type);
             if (has.params.empty() || has.params.size() != wanted.params.size() || unview(has.params[0]) != type) continue;
             Given found = given;

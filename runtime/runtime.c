@@ -2,27 +2,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+// the files a program is made of, by their numbers, which codegen writes, where a line's high half is its file's number, 0 for the one that was built, which a trap doesn't name
+extern const char* const cheri_files[];
+#define LOCATION(line) (line) & 0xFFFFFFFF, (line) >> 32 ? " of " : "", (line) >> 32 ? cheri_files[(line) >> 32] : ""
+
 // reports a failed runtime check, like assert, with the line it's on, and stops the program
 _Noreturn void cheri_trap(const char* message, long long line) {
-    fprintf(stderr, "trap at line %lld: %s\n", line, message);
+    fprintf(stderr, "trap at line %lld%s%s: %s\n", LOCATION(line), message);
     abort();
 }
 
 // reports an index past the end of an array, with the index, the array as it's written, and how many it holds, and stops the program
 _Noreturn void cheri_trap_index(unsigned long long index, unsigned long long length, const char* array, long long line) {
-    fprintf(stderr, "trap at line %lld: index %llu is past the end of '%s', which holds %llu\n", line, index, array, length);
+    fprintf(stderr, "trap at line %lld%s%s: index %llu is past the end of '%s', which holds %llu\n", LOCATION(line), index, array, length);
     abort();
 }
 
 // reports a slice past the end of an array, with its first and last index, the array as it's written, and how many it holds, and stops the program
 _Noreturn void cheri_trap_slice(unsigned long long first, unsigned long long last, unsigned long long length, const char* array, long long line) {
-    fprintf(stderr, "trap at line %lld: the slice from %llu to %llu is past the end of '%s', which holds %llu\n", line, first, last, array, length);
+    fprintf(stderr, "trap at line %lld%s%s: the slice from %llu to %llu is past the end of '%s', which holds %llu\n", LOCATION(line), first, last, array, length);
     abort();
 }
 
 // reports a slice whose ends, only known at run time, count down, which reverses it, and stops the program
 _Noreturn void cheri_trap_slice_down(unsigned long long first, unsigned long long last, long long line) {
-    fprintf(stderr, "trap at line %lld: the slice counts down from %llu to %llu, which needs a strided slice\n", line, first, last);
+    fprintf(stderr, "trap at line %lld%s%s: the slice counts down from %llu to %llu, which needs a strided slice\n", LOCATION(line), first, last);
     abort();
 }
 

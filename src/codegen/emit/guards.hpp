@@ -138,7 +138,7 @@ inline llvm::Constant* Codegen::noGuard() {
 // checks every guard in a chain after a write, trapping at the write's line with the first one that doesn't hold
 inline void Codegen::checkGuards(llvm::Value* chain, Span span) {
     if (llvm::isa<llvm::ConstantPointerNull>(chain)) return;
-    irbuilder.CreateCall(guardsFunction(), {chain, irbuilder.getInt64(manager.getLineCol(span.start).line)});
+    irbuilder.CreateCall(guardsFunction(), {chain, irbuilder.getInt64(lineOf(span))});
 }
 
 // the function that walks a chain of guards, cheri.guards, which checks each object, then the chains it joins, outside in

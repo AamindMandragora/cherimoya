@@ -1,0 +1,41 @@
+# importing a file's types, functions, and operators from another
+
+import [Vec, Kind, Pile, pile, height, at, kindOf] <- modules.vec;
+import [Shape, describe, size] <- modules.shape;
+import [isNan] <- std.float;
+
+type Square <- [side :: i64];
+let (s :: Square) -> area -> (a :: i64) { s.side * s.side -| }
+
+# an imported binding is a constant here too
+let table :: arr[size, i64] <- [1, 2, 3];
+
+# a type brings its operators, its order, and its variants
+@test
+let () -> types -> () {
+    let a :: Vec <- [1, 5];
+    let b :: Vec <- [x <- 2, y <- 0];
+    assert (a + b == [3, 5] && b < a && table[2] = 3);
+    let k <- match (kindOf(b)) { Round -> { 1 -| } Flat -> { 2 -| } };
+    assert (k = 2);
+}
+
+# another module's generics find what this one's types have, and its types that own memory are freed
+@test
+let () -> generics -> () {
+    let s :: Square <- [3];
+    let p <- pile(arr[i64]([1, 2]));
+    let q :: Pile[ascii] <- pile(arr[ascii]("abc"));
+    assert (describe(s) = 36 && height(q) = height(p) + 1);
+}
+
+# a trap in another file names it
+@test(traps <- "modules/vec.moya: index 7 is past the end of 'xs', which holds 2")
+let () -> traps -> () { _ <- at([1, 2], 7); }
+
+@test
+let () -> library -> () {
+    let x :: f64n <- nan;
+    let y :: f32n <- 1.0;
+    assert (isNan(x) && !isNan(f64n(y)));
+}

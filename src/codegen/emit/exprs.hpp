@@ -160,7 +160,7 @@ inline llvm::Value* Codegen::convertString(const std::vector<Expr*>& args, Handl
     }
     llvm::Type* i64 = irbuilder.getInt64Ty();
     llvm::Type* ptr = irbuilder.getPtrTy();
-    uint64_t line = manager.getLineCol(span.start).line;
+    uint64_t line = lineOf(span);
     llvm::Value* full = irbuilder.CreateGlobalString("out of memory making " + quoted(span));
     bool isRunes = from == sema.runeType();
     bool toRunes = handle.element == sema.runeType();

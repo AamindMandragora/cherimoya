@@ -750,6 +750,9 @@ inline Symbol* Sema::instantiate(Symbol& generic, const std::vector<std::pair<Se
     copyOf[copy.get()] = &fn;
     copies[&fn].push_back(copy.get());
     askedAt[copy.get()] = at;
+    // what its types have is found where it's asked for, and where a copy asking for it was
+    auto& from = askedFrom[copy.get()] = witnesses;
+    if (std::find(from.begin(), from.end(), currentModule) == from.end()) from.push_back(currentModule);
     pending.push_back(copy.get());
     instances.emplace(key, symbol);
     copyTrees.push_back(std::move(copy));
@@ -757,9 +760,12 @@ inline Symbol* Sema::instantiate(Symbol& generic, const std::vector<std::pair<Se
 }
 
 // checks every copy asked for of a generic declared in these statements, which can ask for more, where a copy reports nothing, since its generic was checked for every type, and what the editor learns from it is dropped, since it has the generic's spans, but a copy its check rejects is reported where it was first asked for
-inline void Sema::checkCopies(const void* statements) {
+inline bool Sema::checkCopies(const void* statements) {
     // a type's copy can ask for a function's, and a function's for a type's
-    if (checkTypeCopies(statements)) return checkCopies(statements);
+    if (checkTypeCopies(statements)) {
+        checkCopies(statements);
+        return true;
+    }
     bool isAny = false;
     for (size_t i = 0; i < pending.size();) {
         FnDecl* copy = pending[i];
@@ -774,7 +780,9 @@ inline void Sema::checkCopies(const void* statements) {
         if (failed.count(generic)) continue;
         size_t marks[] = {uses.size(), expectations.size(), calls.size(), bodies.size(), inferred.size(), steps.size(), labels.size(), tests.size()};
         copying++;
+        auto outside = std::exchange(witnesses, askedFrom[copy]);
         size_t errors = engine.muted([&] { checkFn(*copy); });
+        witnesses = std::move(outside);
         copying--;
         uses.resize(marks[0]);
         expectations.resize(marks[1]);
@@ -791,4 +799,5 @@ inline void Sema::checkCopies(const void* statements) {
         }
     }
     if (isAny) checkCopies(statements);
+    return isAny;
 }

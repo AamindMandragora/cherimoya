@@ -1,0 +1,23 @@
+# what modules.toya imports, a module of its own
+
+export [Vec[x, y], Kind, Pile, size, +, pile, height, at, kindOf];
+
+type Vec <- [x :: i64, y :: i64];
+type Kind <- Round | Flat;
+type Pile[T] <- [xs :: arr[T], n :: i64];
+
+let size <- 3;
+let made :: mut <- 0;
+
+let (a :: Vec, b :: Vec) -> + -> (r :: Vec) { [a.x + b.x, a.y + b.y] -| }
+let (a :: Vec, b :: Vec) -> cmp -> (o :: Order) { cmp(a.y, b.y) -| }
+let (v :: Vec) -> kindOf -> (k :: Kind) { match { (v.y = 0) -> { Flat -| } _ -> { Round -| } } -| }
+
+# a type that owns memory, whose fields stay here
+let [T] (xs :: unscoped arr[T]) -> pile -> (p :: Pile[T]) {
+    made +<- 1;
+    [xs <- xs, n <- made] -|
+}
+let [T] (p :: Pile[T]) -> height -> (n :: i64) { p.n -| }
+
+let (xs :: arr[i64], i :: i64u) -> at -> (x :: i64) { xs[i] -| }

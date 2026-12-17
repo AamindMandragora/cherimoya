@@ -316,18 +316,17 @@ static void fixFile(const std::string& path, Role role) {
     size_t applied = 0;
     for (int round = 0; round < 10; round++) {
         SourceManager manager;
-        manager.loadFile(path);
         DiagnosticEngine engine(manager, nullptr);
-        Lexer lexer(engine);
-        auto tokens = lexer.lex();
-        Parser parser(tokens, engine);
-        auto program = parser.parseProgram();
+        Program program;
+        program.load(engine, path, readFile(path).value_or(""));
         Sema sema(engine);
-        sema.check(program, role);
+        sema.check(program.units(), role);
+        size_t end = manager.allFiles()[0].end;
         std::vector<Edit> edits;
         size_t fixed = 0;
         for (auto& diagnostic : engine.all()) {
-            if (diagnostic.fixes.size() != 1) continue;
+            // a module it imports is fixed on its own
+            if (diagnostic.fixes.size() != 1 || manager.fileAt(diagnostic.span.start) > 0) continue;
             auto& fix = diagnostic.fixes[0];
             bool touches = false;
             for (auto& edit : fix.edits) {
@@ -338,7 +337,7 @@ static void fixFile(const std::string& path, Role role) {
             fixed++;
         }
         if (fixed == 0) break;
-        std::ofstream(path, std::ios::binary) << applyEdits(std::string(manager.text()), edits);
+        std::ofstream(path, std::ios::binary) << applyEdits(std::string(manager.text().substr(0, end)), edits);
         applied += fixed;
     }
     std::cerr << "cheri: applied " << applied << (applied == 1 ? " fix" : " fixes") << " to '" << path << "'" << std::endl;
@@ -462,24 +461,33 @@ static bool writeMachineCode(llvm::Module& module, llvm::TargetMachine& machine,
     return true;
 }
 
-// one file through the front end, which owns the text every later stage points into: lexed, parsed, and checked as the role says, with its diagnostics printed
+// one file through the front end with every module it imports, which owns the text every later stage points into: lexed, parsed, and checked as the role says, with its diagnostics printed
 struct Checked {
     SourceManager manager;
     std::unique_ptr<DiagnosticEngine> engine;
-    std::vector<std::unique_ptr<Stmt>> program;
+    Program program;
     std::unique_ptr<Sema> sema;
     bool isRead = false;
 
     Checked(const std::string& path, Role role) {
-        manager.loadFile(path);
-        if (manager.text() == "") return;
+        auto text = readFile(path);
+        if (!text || text->empty()) return;
         isRead = true;
         engine = std::make_unique<DiagnosticEngine>(manager);
-        Lexer lexer(*engine);
-        auto tokens = lexer.lex();
-        program = Parser(tokens, *engine).parseProgram();
+        program.load(*engine, path, *text);
+        if (!program.problem.empty()) return;
         sema = std::make_unique<Sema>(*engine);
-        sema->check(program, role);
+        sema->check(program.units(), role);
+    }
+
+    // whether anything stops it from being built, where what's wrong with its project's file is said here, before anything in it is checked
+    bool isBroken() {
+        if (!program.problem.empty()) {
+            std::cerr << program.problem << std::endl;
+            return true;
+        }
+        if (engine->hadErrors()) pointAtGuide(*engine);
+        return engine->hadErrors();
     }
 };
 
@@ -516,7 +524,7 @@ static std::optional<Built> buildModule(const Options& options, Checked& checked
     // the module is named after the file, so prog.moya defines cheri.prog.start, and knows the machine before anything is emitted, since a sum's size is its largest payload's
     built.codegen = std::make_unique<Codegen>(stem, checked.manager, *checked.sema, debugOptions);
     built.codegen->target(triple, built.machine->createDataLayout());
-    built.module = built.codegen->generate(checked.program, tests);
+    built.module = built.codegen->generate(checked.program.units(), tests);
     // broken IR is a codegen bug, so it's printed along with what's wrong with it before anything else touches it
     if (llvm::verifyModule(*built.module, &llvm::errs())) {
         llvm::errs() << *built.module << '\n';
@@ -618,8 +626,7 @@ static void testFile(const Options& options, const std::string& path, Tally& tal
         tally.unbuilt++;
         return;
     }
-    if (checked.engine->hadErrors()) {
-        pointAtGuide(*checked.engine);
+    if (checked.isBroken()) {
         tally.unbuilt++;
         return;
     }
@@ -726,8 +733,7 @@ int main(int argc, char** argv) {
         std::cerr << "cheri: '" << options.input << "' is empty or can't be read" << std::endl;
         return 1;
     }
-    if (checked.engine->hadErrors()) {
-        pointAtGuide(*checked.engine);
+    if (checked.isBroken()) {
         return 1;
     }
     if (options.command == "check") return 0;

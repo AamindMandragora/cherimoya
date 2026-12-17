@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -581,4 +582,49 @@ TEST_CASE("LSP: generic types", "[lsp]") {
     CHECK(shown(offsetOf(text, "Cons")) == "```cherimoya\nList[T].Cons[T, ptr[List[T]]]\n```");
     // its references are every place its name is written, whatever it's given
     CHECK(references(document, offsetOf(text, "List[i64]"), true).size() == 4);
+}
+
+// checks that what a document imports is shown and opened in the file it's from, and that another file's own errors aren't the document's
+TEST_CASE("LSP: modules", "[lsp]") {
+    auto read = [](const std::string& path) -> std::optional<std::string> {
+        if (path == "/p/shapes.moya") return "export [area, Circle[r]];\n\ntype Circle <- [r :: f64];\n# A circle's area.\nlet (c :: Circle) -> area -> (a :: f64) { c.r -| }\nlet wrong :: i64 <- true;";
+        return std::nullopt;
+    };
+    std::string text = "import [area, Circle] <- shapes;\nimport [isNan] <- std.float;\nlet (c :: Circle) -> f -> (a :: f64) { area(c) -| }\nlet (x :: f64n) -> g -> (b :: bool) { isNan(x) -| }";
+    Document document("file:///p/t.moya", text, read);
+    CHECK(diagnostics(document).empty());
+    auto opened = definition(document, offsetOf(text, "area(c)"));
+    CHECK(stringOf(opened, "uri") == "file:///p/shapes.moya");
+    auto* start = opened.getAsObject()->getObject("range")->getObject("start");
+    CHECK(start->getInteger("line") == 4);
+    CHECK(start->getInteger("character") == 21);
+    auto shown = hover(document, offsetOf(text, "area(c)"));
+    CHECK(stringOf(*shown.getAsObject()->get("contents"), "value").find("A circle's area.") != std::string::npos);
+    CHECK(references(document, offsetOf(text, "area(c)"), true).size() == 4);
+    std::string error;
+    rename(document, offsetOf(text, "area(c)"), "size", error);
+    CHECK(error == "'area' is declared in another module, so rename it there");
+    // its names complete, and only ones it can use
+    std::set<std::string> offered;
+    for (auto& item : completion(document, offsetOf(text, "area(c)"))) offered.insert(stringOf(item, "label"));
+    CHECK(offered.count("area") == 1);
+    CHECK(offered.count("isNan") == 1);
+    CHECK(offered.count("wrong") == 0);
+    // past the document's end is its end, not another file
+    CHECK(document.offset({99, 0}) == text.size());
+    CHECK(pathOf("file:///a%20b/c.moya") == "/a b/c.moya");
+    CHECK(uriOf("/a b/c.moya") == "file:///a%20b/c.moya");
+}
+
+// checks that a change to one open file checks the ones that import it again
+TEST_CASE("LSP: a change reaches importers", "[lsp]") {
+    auto open = [](const std::string& uri, const std::string& text) {
+        return R"({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":")" + uri + R"(","text":")" + text + R"("}}})";
+    };
+    auto session = serve({open("file:///nowhere/a.moya", "export [x]; let x <- 1;"), open("file:///nowhere/b.moya", "import [x] <- a; let y <- x;"), open("file:///nowhere/a.moya", "let x <- 1;")});
+    REQUIRE(session.sent.size() == 4);
+    auto found = [&](size_t i) { return session.sent[i].getAsObject()->getObject("params")->getArray("diagnostics")->size(); };
+    CHECK(found(1) == 0);
+    CHECK(found(2) == 0);
+    CHECK(found(3) == 1);
 }

@@ -62,6 +62,7 @@ inline SemaType* Sema::checkField(IndexExpr& index) {
     TupleSemaType* record = asTuple(object);
     if (record && record->isRecord()) {
         if (auto at = record->field(name)) {
+            if (refuseHidden(object, std::string(name), named)) return context.semaError;
             tupleIndices[&index] = *at;
             return record->elements[*at];
         }

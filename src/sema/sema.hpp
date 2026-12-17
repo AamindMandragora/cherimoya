@@ -3,6 +3,7 @@
 // sema is one class, declared in check/core.hpp, whose checks are defined by topic in the rest of check/
 #include "check/core.hpp"
 #include "check/basics.hpp"
+#include "check/modules.hpp"
 #include "check/lang.hpp"
 #include "check/habits.hpp"
 #include "check/types.hpp"

@@ -13,7 +13,7 @@
 #include "../scope.hpp"
 #include "../target.hpp"
 #include "ast.hpp"
-#include "parser.hpp"
+#include "program.hpp"
 #include "prelude.hpp"
 #include "../type.hpp"
 
@@ -108,6 +108,16 @@ class Sema {
     // the value of every immutable binding whose initializer folds to an integer, which array sizes and constant indices can use
     std::unordered_map<const Symbol*, uint64_t> constants;
     std::vector<std::string_view> enclosing;
+    // the module being checked, by its file's number, every module's scope, what each exports, and the fields that go with an exported type
+    size_t currentModule = 0;
+    std::unordered_map<size_t, std::unique_ptr<Scope>> moduleScopes;
+    std::vector<std::unique_ptr<Scope>> importScopes;
+    std::unordered_set<const Symbol*> exported;
+    std::vector<const Symbol*> imported;
+    std::unordered_map<const NamedSemaType*, std::unordered_set<std::string>> exportedFields;
+    // the modules that asked for the copy of a generic being checked, whose functions are what its types follow their bounds by, and the ones that asked for each copy
+    std::vector<size_t> witnesses;
+    std::unordered_map<const FnDecl*, std::vector<size_t>> askedFrom;
     // a literal in a generic's body that goes to one of its type parameters, or an argument of one's call, and what it needs of the type: an integer's value, a float's, a NaN, or a character
     struct LiteralNeed {
         enum Kind { Integer, Float, Nan, Character } kind;
@@ -507,6 +517,18 @@ private:
     SemaType* passedAs(const Param& p, SemaType* type);
     void checkStart(Scope& global);
 
+    // modules: what each imports and exports, in check/modules.hpp
+    size_t moduleOf(const NamedSemaType* named);
+    std::string moduleName(size_t module);
+    bool isExported(const Symbol* symbol);
+    bool isFieldHidden(SemaType* type, const std::string& field);
+    bool refuseHidden(SemaType* type, const std::string& field, Span span);
+    void declareMissing(const ModuleItem& item);
+    void declareImports(const Unit& unit, Scope& along);
+    void declareExports(const Unit& unit);
+    std::vector<Symbol*> witnessed(std::string_view name);
+    void checkWaiting(const std::vector<Unit>& units, size_t count);
+
     // generic functions and types: parameters, copies, inference, and substitution, in check/generics.hpp
     bool isGeneric(const FnDecl& fn) const;
     void declareGeneric(FnDecl& fn, const void* statements);
@@ -567,7 +589,7 @@ private:
     void unify(SemaType* param, SemaType* actual, Given& bound);
     FunctionSemaType* specialize(IdentifierExpr& name, IndexExpr* written, Symbol& generic, FunctionSemaType& signature, const std::vector<Argument>& args, const std::vector<std::optional<size_t>>& slots, SemaType* expected, Span span, size_t errorsBefore);
     Symbol* instantiate(Symbol& generic, const std::vector<std::pair<SemaType*, uint64_t>>& given, Span at);
-    void checkCopies(const void* statements);
+    bool checkCopies(const void* statements);
 
     // operator definitions and the uses that call them, in check/overloads.hpp
     void declareOperator(FnDecl& fn, const void* statements);
@@ -795,6 +817,7 @@ public:
     Sema(DiagnosticEngine& e) : engine(e), scope(nullptr), owner(0), functions(0) {}
     Sema(const Sema&) = delete;
 
+    void check(const std::vector<Unit>& units, Role checked);
     void check(std::vector<std::unique_ptr<Stmt>>& program, Role checked = Role::Module);
 
     // the bindings to free wherever control leaves a scope there: at a yield, at the end of a list of statements, past a match no arm of which matched, or where a loop's condition fails, last declared first
@@ -983,4 +1006,7 @@ public:
     const std::vector<const Symbol*>& allInferred() const { return inferred; }
     const std::vector<Step>& allSteps() const { return steps; }
     const std::vector<Label>& allLabels() const { return labels; }
+    // what the file being built imports
+    const std::vector<const Symbol*>& allImported() const { return imported; }
+    void keepMain(size_t end);
 };

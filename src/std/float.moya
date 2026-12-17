@@ -1,0 +1,14 @@
+# floats: what a float's own operators leave out
+
+export [isNan, ieeeEq, ieeeNe, ieeeLt, ieeeLe, ieeeGt, ieeeGe];
+
+# Whether a float is NaN, for a float that can be one.
+let [F :: FloatN] (x :: F) -> isNan -> (r :: bool) { x == nan -| }
+
+## IEEE 754's comparisons, where a NaN equals nothing, itself included, and is in no order with anything, so each is false when either is NaN, except ieeeNe, which is true
+let [F :: FloatN] (a :: F, b :: F) -> ieeeEq -> (r :: bool) { !isNan(a) && !isNan(b) && a == b -| }
+let [F :: FloatN] (a :: F, b :: F) -> ieeeNe -> (r :: bool) { !ieeeEq(a, b) -| }
+let [F :: FloatN] (a :: F, b :: F) -> ieeeLt -> (r :: bool) { !isNan(a) && !isNan(b) && a < b -| }
+let [F :: FloatN] (a :: F, b :: F) -> ieeeLe -> (r :: bool) { !isNan(a) && !isNan(b) && a <= b -| }
+let [F :: FloatN] (a :: F, b :: F) -> ieeeGt -> (r :: bool) { ieeeLt(b, a) -| }
+let [F :: FloatN] (a :: F, b :: F) -> ieeeGe -> (r :: bool) { ieeeLe(b, a) -| }

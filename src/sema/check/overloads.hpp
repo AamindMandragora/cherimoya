@@ -74,6 +74,7 @@ inline bool Sema::isBuiltinOperator(const OpInfo& op, const std::vector<SemaType
 inline Symbol* Sema::findOperator(const OpInfo& op, const std::vector<Expr*>& operands) {
     auto found = operators.find(op.spelling);
     Symbol* flowing = nullptr;
+    Symbol* hidden = nullptr;
     for (Expr* operand : operands) {
         if (operand->type == nullptr || isPoisoned(operand->type)) return nullptr;
     }
@@ -87,8 +88,17 @@ inline Symbol* Sema::findOperator(const OpInfo& op, const std::vector<Expr*>& op
             isExact = isExact && unview(params[i]) == type;
             isFlowing = isFlowing && isCompatible(unview(params[i]), type);
         }
+        // one another module defines comes with its types when that module exports it, and == always does, since it's what those types' equality is
+        if ((isExact || isFlowing) && op.spelling != "==" && !isExported(candidate)) {
+            hidden = candidate;
+            continue;
+        }
         if (isExact) return candidate;
         if (isFlowing && flowing == nullptr) flowing = candidate;
+    }
+    if (hidden && flowing == nullptr) {
+        engine.printError(codes::notExported, "cherimoya requires '" + op.spelling + "' to be exported by '" + moduleName(hidden->module) + "' to use it on '" + operands[0]->type->toString() + "' here, please add it to that module's 'export'", Span{operands.front()->span.start, operands.back()->span.end});
+        return brokenOperator();
     }
     // == is each type's own, which what it's made of asks for too
     if (flowing || op.spelling == "==") return flowing;

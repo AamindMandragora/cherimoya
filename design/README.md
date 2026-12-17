@@ -21,6 +21,7 @@ The concepts below run from least to most advanced. A concept's later commits li
 | Source | `src/source/source.hpp` | loads files, maps offsets to lines and columns |
 | Lexer | `src/lexer/` | tokens, the operator table, keywords, escapes |
 | Parser | `src/parser/` | a Pratt parser for expressions, recursive descent for everything else, and a round-trip printer |
+| Modules | `src/modules/` | the project file, and the files a program is made of, in the order they need each other |
 | Sema | `src/sema/` | names, types, places, modes, and the control-flow graph that ownership is checked on |
 | Codegen | `src/codegen/` | LLVM IR, DWARF, and the embedded gdb printers |
 | Runtime | `runtime/runtime.c` | traps and allocation |
@@ -116,7 +117,8 @@ The pipeline itself, from tokens to the first executable.
 
 ### 9. Modules and stdcheri
 
-- Planned: modules and `std.float`, stdcheri, then the launch: a WASM playground, benchmarks and a community
+- [9.1](commit_9.1.md) Modules
+- Planned: stdcheri, then the launch: a WASM playground, benchmarks and a community
 
 ### 10. Concurrency
 

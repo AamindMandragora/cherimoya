@@ -267,9 +267,14 @@ inline bool Sema::checkStmt(Stmt& s) {
                 case DeclKind::Type:
                     checkTypeDecl(static_cast<TypeDecl&>(decl));
                     break;
+                // what a module imports and exports is declared before and after the rest of it
                 case DeclKind::Export:
                 case DeclKind::Import:
-                    unsupported(codes::modules, "modules", decl.span);
+                    if (scope == moduleScopes.at(currentModule).get()) break;
+                    engine.printError(codes::moduleTop, "cherimoya requires imports and exports to be at the top of a file, please move this out of what it's in", decl.span);
+                    if (decl.kind == DeclKind::Import) {
+                        for (auto& item : static_cast<ImportDecl&>(decl).items) declareMissing(item);
+                    }
                     break;
                 default:
                     break;

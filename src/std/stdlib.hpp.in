@@ -1,0 +1,7 @@
+#pragma once
+
+#include <utility>
+
+// the standard library's modules, each its name and its text, which CMake fills in from src/std
+inline const std::pair<const char*, const char*> stdModules[] = {
+@CHERI_STDLIB@};

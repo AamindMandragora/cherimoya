@@ -99,17 +99,20 @@ public:
         LineCol startLc = manager.getLineCol(span.start);
         // a span ends just past its last character, which is on the next line when the span ends with a newline, so the last line is its last character's
         LineCol endLc = manager.getLineCol(span.length() > 0 ? span.end - 1 : span.end);
+        // a file other than the one being built is named
+        size_t file = manager.fileAt(span.start);
+        std::string in = file > 0 ? " of " + manager.allFiles()[file].path : "";
         std::string out;
         // writes the line(s) the span is on
         if (startLc.line == endLc.line) {
-            out += std::string(label) + " at line " + std::to_string(startLc.line) + ":\n";
+            out += std::string(label) + " at line " + std::to_string(startLc.line) + in + ":\n";
         } else {
             out += std::string(label) + " at lines " + std::to_string(startLc.line)
-                + "-" + std::to_string(endLc.line) + ":\n";
+                + "-" + std::to_string(endLc.line) + in + ":\n";
         }
         // loops through all the lines, underline portions belonging to the span
         for (uint32_t ln = startLc.line; ln <= endLc.line; ln++) {
-            std::string_view line = manager.getLineN(ln);
+            std::string_view line = manager.getLineN(ln, file);
             out += line;
             out += '\n';
             size_t colBegin = (ln == startLc.line) ? startLc.col : 1;

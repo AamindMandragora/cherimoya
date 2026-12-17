@@ -238,6 +238,12 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S150](S150.md) | A partialCmp takes two values of one type and yields a Maybe[Order] |
 | [S151](S151.md) | A generic is called with a type that holds its literals |
 | [S152](S152.md) | A number protocol's width is one its types have |
+| [S153](S153.md) | An import names a module that exists |
+| [S154](S154.md) | What a module doesn't export stays in it |
+| [S155](S155.md) | A module exports what it declares |
+| [S156](S156.md) | Modules don't import each other in a circle |
+| [S157](S157.md) | Imports and exports go at the top of a file |
+| [S158](S158.md) | An import names a type without its fields |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |
@@ -263,7 +269,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [N017](N017.md) | Extra operators aren't supported yet (retired) |
 | [N018](N018.md) | Asserting that a type parameter follows a protocol isn't supported yet (retired) |
 | [N019](N019.md) | Protocols aren't supported yet (retired) |
-| [N020](N020.md) | Modules aren't supported yet |
+| [N020](N020.md) | Naming a module where a type is used isn't supported yet |
 | [N021](N021.md) | Functions as values aren't supported yet |
 | [N022](N022.md) | Fields aren't supported yet (retired) |
 | [N023](N023.md) | Named packs aren't supported yet (retired) |

@@ -32,6 +32,19 @@ extract() {
     if [[ "$out" == *.moya ]] && [[ "$INFO" != *whole* ]] && ! grep -q -- "-> start ->" "$out"; then
         echo 'let () -> start -> (code :: i64) { 0 -| }' >> "$out"
     fi
+    split "$out"
+}
+
+# an example of more than one file says which each part is, with '# in shapes.moya' over it, and each is written to a folder of the example's own, where the last is the one to check
+split() {
+    local out="$1" dir="${1%.*}" last
+    CHECKED="$out"
+    last="$(grep '^# in .*\.moya$' "$out" | tail -1 | cut -d' ' -f3)"
+    if [ -n "$last" ]; then
+        mkdir -p "$dir"
+        awk -v dir="$dir" '/^# in .*\.moya$/ { file = dir "/" $3; printf "" > file; next } file { print > file }' "$out"
+        CHECKED="$dir/$last"
+    fi
 }
 
 # a block marked toya is checked as a file of tests
@@ -48,7 +61,9 @@ fi
 WRONG="$WORK/$CODE.wrong.$EXTENSION"
 FIXED="$WORK/$CODE.fixed.$EXTENSION"
 extract Wrong "$WRONG"
+WRONG="$CHECKED"
 extract Fixed "$FIXED"
+FIXED="$CHECKED"
 
 # the wrong program has to report this code and no other
 OUTPUT="$("$CHERI" check "$WRONG" 2>&1)"

@@ -13,7 +13,7 @@ inline llvm::Function* Codegen::trap() {
 
 // stops the program with a message and the line it's on when fails is true at run time
 inline void Codegen::trapIf(llvm::Value* fails, const std::string& message, Span span) {
-    uint64_t line = manager.getLineCol(span.start).line;
+    uint64_t line = lineOf(span);
     trapIf(fails, [&] { irbuilder.CreateCall(trap(), {irbuilder.CreateGlobalString(message), irbuilder.getInt64(line)}); });
 }
 
@@ -34,6 +34,19 @@ inline llvm::Function* Codegen::sliceTrap(bool isDown) {
     llvm::Function* f = llvm::cast<llvm::Function>(module->getOrInsertFunction(isDown ? "cheri_trap_slice_down" : "cheri_trap_slice", type).getCallee());
     f->addFnAttr(llvm::Attribute::NoReturn);
     return f;
+}
+
+// the line a trap names, with its file's number in the high half, which is 0 for the file being built
+inline uint64_t Codegen::lineOf(Span span) {
+    return uint64_t(manager.fileAt(span.start)) << 32 | manager.getLineCol(span.start).line;
+}
+
+// the names of the program's files, by their numbers, which the runtime reads when something traps
+inline void Codegen::writeFileNames() {
+    std::vector<llvm::Constant*> names;
+    for (auto& file : manager.allFiles()) names.push_back(irbuilder.CreateGlobalString(file.path, "file", 0, module.get()));
+    auto* type = llvm::ArrayType::get(irbuilder.getPtrTy(), names.size());
+    new llvm::GlobalVariable(*module, type, true, llvm::GlobalValue::ExternalLinkage, llvm::ConstantArray::get(type, names), "cheri_files");
 }
 
 // the source text of a span, which an assertion's trap message is

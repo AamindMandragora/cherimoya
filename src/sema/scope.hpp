@@ -36,6 +36,8 @@ struct Symbol {
     bool isView = false;
     // whether it's an input that takes over what it's given and frees what it doesn't move, scoped, rather than one that has to move it on, unscoped
     bool isScoped = false;
+    // the module it's declared in, by its file's number
+    size_t module = 0;
 
     // checks whether the binding itself can be replaced
     bool isMutable() const { return mutability[0]; }
@@ -130,6 +132,21 @@ public:
         if (auto it = symbols.find(name); it != symbols.end()) return it->second->kind == SymbolKind::Function ? std::vector<Symbol*>{it->second} : std::vector<Symbol*>{};
         if (variants.count(name)) return {};
         return parent == nullptr ? std::vector<Symbol*>{} : parent->lookupFunctions(name);
+    }
+
+    // the symbol, the type, and the variants declared in this scope itself, or null where there's none by the name
+    Symbol* local(std::string_view name) {
+        auto it = symbols.find(name);
+        return it == symbols.end() ? nullptr : it->second;
+    }
+    Symbol* localType(std::string_view name) {
+        auto it = types.find(name);
+        return it == types.end() ? nullptr : it->second;
+    }
+    std::vector<Symbol*> localVariants() {
+        std::vector<Symbol*> all;
+        for (auto& [name, list] : variants) all.insert(all.end(), list.begin(), list.end());
+        return all;
     }
 
     // the functions declared under a name in this scope itself

@@ -1,0 +1,30 @@
+# std.float
+
+import [isNan, ieeeEq, ieeeNe, ieeeLt, ieeeLe, ieeeGt, ieeeGe] <- std.float;
+
+@test
+let () -> nans -> () {
+    let n :: f64n <- nan;
+    let one :: f64n <- 1.0;
+    let small :: f32n <- nan;
+    assert (isNan(n) && !isNan(one) && isNan(small));
+}
+
+# a NaN equals nothing and comes before nothing
+@test
+let () -> comparingNans -> () {
+    let n :: f64n <- nan;
+    let one :: f64n <- 1.0;
+    assert (n == n && !ieeeEq(n, n) && ieeeNe(n, n) && ieeeNe(n, one));
+    assert (!ieeeLt(n, one) && !ieeeLe(n, one) && !ieeeGt(n, one) && !ieeeGe(n, one));
+    assert (!ieeeLt(one, n) && !ieeeLe(one, n) && !ieeeGt(one, n) && !ieeeGe(one, n) && !ieeeLe(n, n));
+}
+
+@test
+let () -> comparingNumbers -> () {
+    let one :: f64n <- 1.0;
+    let two :: f64n <- 2.0;
+    let zero :: f64n <- 0.0;
+    assert (ieeeLt(one, two) && ieeeLe(one, one) && ieeeGt(two, one) && ieeeGe(two, two) && ieeeEq(one, one) && !ieeeNe(one, one));
+    assert (!ieeeLt(two, one) && !ieeeGt(one, one) && ieeeEq(zero, -zero));
+}

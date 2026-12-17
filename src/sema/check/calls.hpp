@@ -448,6 +448,7 @@ inline SemaType* Sema::checkCall(Expr& call, Expr& callee, const std::vector<Arg
         auto candidates = scope->lookupFunctions(id.name);
         // a protocol's members and defaults are called like functions declared here, which they're never hidden by, since a type that defines one gets its own instead
         auto given = protocolFunctions(id.name);
+        for (Symbol* own : witnessed(id.name)) given.push_back(own);
         bool isGiven = !given.empty() && (!candidates.empty() || scope->lookup(id.name) == nullptr);
         if (isGiven && candidates.empty()) {
             id.decl = given[0];

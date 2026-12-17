@@ -19,7 +19,7 @@ inline void Codegen::storeWhole(llvm::Value* value, llvm::Value* address) {
 inline llvm::Value* Codegen::allocate(llvm::Value* count, llvm::Type* element, bool isZeroed, Span span) {
     auto* type = llvm::FunctionType::get(irbuilder.getPtrTy(), {irbuilder.getInt64Ty(), irbuilder.getInt64Ty(), irbuilder.getInt32Ty(), irbuilder.getPtrTy(), irbuilder.getInt64Ty()}, false);
     auto alloc = module->getOrInsertFunction("cheri_alloc", type);
-    uint64_t line = manager.getLineCol(span.start).line;
+    uint64_t line = lineOf(span);
     return irbuilder.CreateCall(alloc, {count, sizeOf(element), irbuilder.getInt32(isZeroed), irbuilder.CreateGlobalString("out of memory making " + quoted(span)), irbuilder.getInt64(line)});
 }
 

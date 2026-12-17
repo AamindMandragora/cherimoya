@@ -386,6 +386,7 @@ inline std::optional<std::vector<size_t>> Sema::recordParts(PackPattern& pack, T
             isWrong = true;
             continue;
         }
+        if (refuseHidden(subject, name, tokSpan(*e.name))) isWrong = true;
         isNamed[*at] = true;
         parts.push_back(*at);
     }
