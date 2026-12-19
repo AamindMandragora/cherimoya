@@ -79,3 +79,10 @@ TEST_CASE("Sema: generics across modules", "[sema]") {
         {{"/src/pile.moya", "export [Pile, pile, height]; type Pile[T] <- [xs :: arr[T], n :: i64]; let [T] (xs :: unscoped arr[T]) -> pile -> (p :: Pile[T]) { [xs <- xs, n <- 4] -| } let [T] (p :: Pile[T]) -> height -> (n :: i64) { p.n -| }"}}).empty());
 }
 
+// checks what a drop is: one that borrows its value, in the type's own module, and that a value with one is never copied
+TEST_CASE("Sema: drops", "[sema]") {
+    CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let () -> f -> () { let h :: H <- [n <- 1]; let k <- h; }").empty());
+    CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let (h :: H) -> f -> (k :: H) { h -| }") == Codes{"S003"});
+    CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let hs <- arr[3, H]([n <- 1]);") == Codes{"S161"});
+    CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> (n :: i64) { 0 -| }") == Codes{"S160"});
+}

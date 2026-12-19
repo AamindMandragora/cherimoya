@@ -87,6 +87,7 @@ The pipeline itself, from tokens to the first executable.
 - [4.3](commit_4.3.md) Views, Modes and the Control-Flow Graph
 - [4.4](commit_4.4.md) Brackets for Every Type Argument
 - [4.5](commit_4.5.md) Typed Addresses and Equality on Handles
+- [4.6](commit_4.6.md) A Type's Own Drop
 - Planned: uninitialized storage, allocators
 
 ### 5. Collections

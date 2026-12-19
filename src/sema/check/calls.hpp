@@ -29,6 +29,8 @@ inline SemaType* Sema::checkNamedConversion(Expr& call, Expr& callee, SemaType* 
         mismatch(named->base, source, value.span);
         return context.semaError;
     }
+    // what's converted is what the new value holds, so it moves into it
+    consume(value);
     namedConversions.insert(&call);
     if (named->predicate) checkInvariant(call, named);
     return defined;
@@ -210,6 +212,8 @@ inline SemaType* Sema::checkSizedMake(TypeExprExpr& callee, const HandleType& ha
         return result;
     }
     if (!isCompatible(element, fill.type, &fill)) mismatch(element, fill.type, fill.span);
+    // a fill is copied into each element, which a value with a drop never is
+    else if (dropsItself(element)) engine.printError(codes::dropCopied, "cherimoya requires a value with a drop to have one owner, please make each element on its own, since '" + textOf(fill.span) + "' would be copied into every one and dropped for each", fill.span);
     return result;
 }
 

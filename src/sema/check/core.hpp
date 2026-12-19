@@ -650,6 +650,8 @@ private:
     SemaType* unnamedSome(SemaType* type);
     bool isInputShaped(const FnDecl& fn, FunctionSemaType* type);
     void declareInput(FnDecl& fn, Symbol* symbol);
+    void declareDrop(FnDecl& fn, Symbol* symbol);
+    bool dropsItself(SemaType* type);
     bool isReadable(SemaType* type);
     std::tuple<uint64_t, uint64_t, uint64_t> floatShape(const FloatSemaType& type);
     Symbol* readerOf(SemaType* type, Span span);

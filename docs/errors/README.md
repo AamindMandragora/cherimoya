@@ -247,6 +247,8 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S157](S157.md) | Imports and exports go at the top of a file |
 | [S158](S158.md) | An import names a type without its fields |
 | [S159](S159.md) | A value in a string has to be Printable |
+| [S160](S160.md) | A drop has the wrong shape |
+| [S161](S161.md) | A value with a drop would be copied |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |

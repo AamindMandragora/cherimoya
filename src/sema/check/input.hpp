@@ -106,3 +106,36 @@ inline SemaType* Sema::checkInput(Expr& call, Expr& callee, const std::vector<Ar
     }
     return context.maybeType(read, context.semaVoid);
 }
+
+// records a type's drop, let (f :: File) -> drop -> (), which runs where one of its values is freed, before what it holds is, and which a type can have one of, in the module it's defined in
+inline void Sema::declareDrop(FnDecl& fn, Symbol* symbol) {
+    auto* type = static_cast<FunctionSemaType*>(symbol->type);
+    if (type->params.size() != 1 || !fn.generics.empty()) return;
+    NamedSemaType* named = asNamed(unview(type->params[0]));
+    if (!named || named->form == NamedForm::Protocol) return;
+    if (!named->hasDrop || moduleOf(named) != currentModule) {
+        engine.printError(codes::dropShape, "cherimoya requires a drop to be in the module that defines '" + named->toString() + "', written 'let (x :: " + named->toString() + ") -> drop -> ()', please move it there", tokSpan(fn.name));
+        return;
+    }
+    if (type->returns != context.semaVoid || isTaking(fn.inputs[0]) || modeOf(fn.inputs[0].type.get()) == TokenKind::KwPeek) {
+        engine.printError(codes::dropShape, "cherimoya requires a drop to borrow its value and yield nothing, please write 'let (x :: " + named->toString() + ") -> drop -> ()', since what it holds is freed after it", tokSpan(fn.name));
+        return;
+    }
+    named->dropper = symbol;
+}
+
+// whether a type has a drop, or holds something that does, which is never copied, since its drop would run for each copy
+inline bool Sema::dropsItself(SemaType* type) {
+    for (NamedSemaType* named = asNamed(type); named; named = asNamed(named->base)) {
+        if (named->hasDrop) return true;
+        type = named->base;
+    }
+    type = structural(type);
+    if (HandleSemaType* handle = asHandle(type)) return dropsItself(handle->element);
+    if (ArraySemaType* array = asArray(type)) return dropsItself(array->element);
+    if (TupleSemaType* tuple = asTuple(type)) return std::any_of(tuple->elements.begin(), tuple->elements.end(), [&](SemaType* each) { return dropsItself(each); });
+    if (SumSemaType* sum = asSum(type)) {
+        for (auto& v : sum->variants) if (std::any_of(v.elements.begin(), v.elements.end(), [&](SemaType* each) { return dropsItself(each); })) return true;
+    }
+    return false;
+}

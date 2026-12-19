@@ -12,6 +12,19 @@ inline void Sema::hoist(std::vector<std::unique_ptr<Stmt>>& stmts) {
     }
     isHoisting = true;
     hoistTypes(stmts);
+    // a type with a drop owns what it holds, which decides how every signature passes it, so it's known before any of them is worked out
+    for (auto& s : stmts) {
+        auto fn = fnOf(s.get());
+        if (!fn || fn->name.text != "drop" || !fn->generics.empty() || fn->inputs.size() != 1 || !fn->inputs[0].type) continue;
+        // one written with a mode is still the type's, which reports how it should take it
+        const Type* input = fn->inputs[0].type.get();
+        while (input->kind == TypeKind::Mode || input->kind == TypeKind::Qualified) input = input->kind == TypeKind::Mode ? static_cast<const ModeType*>(input)->inner.get() : static_cast<const QualifiedType*>(input)->inner.get();
+        if (!input || input->kind != TypeKind::Named) continue;
+        auto& written = static_cast<const NamedType&>(*input);
+        Symbol* declared = written.path.size() == 1 && written.args.empty() ? scope->lookupTypeSymbol(written.path[0].text) : nullptr;
+        NamedSemaType* named = declared ? asNamed(declared->type) : nullptr;
+        if (named && named->form != NamedForm::Protocol && !named->isGeneric() && moduleOf(named) == currentModule) named->hasDrop = true;
+    }
     for (auto& s : stmts) {
         auto found = fnOf(s.get());
         for (Stmt* attr = s.get(); attr && attr->kind == StmtKind::Attr; attr = static_cast<AttrStmt&>(*attr).target.get()) {
@@ -66,6 +79,7 @@ inline void Sema::hoist(std::vector<std::unique_ptr<Stmt>>& stmts) {
         if (fn.name.text == "default" && fn.inputs.empty() && fn.generics.empty() && type && !asView(type->returns) && !isPoisoned(type->returns)) writtenDefaults[type->returns] = symbol;
         if (fn.name.text == "output" && type) declareShow(fn, symbol);
         if (fn.name.text == "input" && type) declareInput(fn, symbol);
+        if (fn.name.text == "drop" && type) declareDrop(fn, symbol);
         if ((fn.name.text == "fromInt" || fn.name.text == "fromFloat") && type) declareMaker(fn, symbol);
         scope->insert(symbol);
         fn.decl = symbol;

@@ -38,6 +38,10 @@ inline void Codegen::drop(llvm::Value* value, SemaType* type, bool isFreed) {
     if (!owns(type)) return;
     // Some[T] is the T it holds
     if (NamedSemaType* named = asNamed(type); named && named->form == NamedForm::Some) return drop(value, named->base, isFreed);
+    // a drop written for the type, or for one it's made from, runs first, while what it holds is still there
+    for (NamedSemaType* named = asNamed(type); named; named = asNamed(named->base)) {
+        if (named->dropper) callDefinition(named->dropper, {value});
+    }
     // a defined type is freed by a function of its own, which a type holding itself calls from inside
     if (NamedSemaType* named = asNamed(type); named && isFreed) {
         irbuilder.CreateCall(ownedFunction(*named, false), {value});

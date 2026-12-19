@@ -424,4 +424,8 @@ inline constexpr Code moduleTop{"S157", "8"};
 inline constexpr Code importFields{"S158", "8"};
 // a value in a string, or given to show, has to be of a type that can be shown
 inline constexpr Code notShown{"S159", "5.8"};
+// a drop borrows its value and yields nothing, in the module the type's defined in
+inline constexpr Code dropShape{"S160", "4.10"};
+// a value with a drop is never copied
+inline constexpr Code dropCopied{"S161", "4.10"};
 }

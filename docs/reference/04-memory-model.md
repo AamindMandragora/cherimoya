@@ -191,6 +191,7 @@ Arrays may be created uninitialized, with `<- _` or `arr[n, mut T](_)`. Until Z3
 
 ## 4.10 Drops and copies
 
+- **A type's own `drop`,** `let (f :: File) -> drop -> () { ... }`, runs wherever one of its values is freed, before what it holds is, and is written in the module the type's defined in. It borrows the value and yields nothing (S160). A type with one owns its values, so they move rather than copy, even when what they hold doesn't own memory, and they're never copied into a fill (S161).
 - **Order:** at the end of a scope, at its `}` or wherever a yield leaves it early, owned values are dropped, last-declared first. A custom `Drop` runs first, then the field drop glue, which recurses, so an array that owns its elements frees them first.
 - **Moved-from and unwritten** places are skipped.
 - **Overwriting an owning place,** including writing an element or a pointee that owns something, frees the old value first.

@@ -68,6 +68,9 @@ public:
     // a generic type, Box[T], has its own parameters as its arguments, and a copy of it, Box[i64], has the generic it's a copy of and what it was given
     NamedSemaType* origin = nullptr;
     std::vector<TypeArg> args;
+    // whether a drop is written for it, which runs before what it holds is freed, and that function once it's declared
+    bool hasDrop = false;
+    Symbol* dropper = nullptr;
     NamedSemaType(std::string n, NamedForm f, const TypeDecl* d) : SemaType(SemaTypeKind::Named), name(std::move(n)), form(f), decl(d) {}
     bool isGeneric() const { return origin == nullptr && !args.empty(); }
     std::string toString() const override;
@@ -363,6 +366,10 @@ inline SemaType* elementOf(SemaType* type) {
 
 // checks whether a value of a type owns memory, which has to be freed exactly once, so it moves instead of copying: a handle, or a fixed array or a tuple of anything that owns
 inline bool owns(SemaType* type) {
+    // a type with a drop has one owner, so the drop runs once
+    for (NamedSemaType* named = asNamed(type); named; named = asNamed(named->base)) {
+        if (named->hasDrop) return true;
+    }
     if (asHandle(type)) return true;
     if (ParamSemaType* param = asParam(type)) return !param->isNumber;
     // what's defined over a type parameter owns what it does
