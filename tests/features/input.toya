@@ -1,0 +1,53 @@
+# checks input, which reads a value from a text, for every type it's built in for, and one written for a type
+
+type Point <- [x :: i64, y :: i64];
+let (s :: arr[i8u]) -> input -> (p :: Maybe[Point]) {
+    let n :: Maybe[i64] <- input(s);
+    match (n) { Some[v] -> { [v, v] -| input } None -> { } }
+    None -|
+}
+let [T :: Scannable] (s :: arr[i8u], other :: scoped T) -> orElse -> (r :: T) {
+    let read :: Maybe[T] <- input(s);
+    match (read) { Some[v] -> { v -| orElse } None -> { } }
+    other -|
+}
+
+@test
+let () -> integers -> () {
+    assert ((input("42") :: Maybe[i64]) = 42 && (input("-128") :: Maybe[i8]) = -128 && (input("+7") :: Maybe[i8u]) = 7);
+    assert ((input("-9223372036854775808") :: Maybe[i64]) = -9223372036854775808 && (input("0") :: Maybe[i8w]) = 0);
+    assert ((input("340282366920938463463374607431768211455") :: Maybe[i128u]) = 340282366920938463463374607431768211455);
+    assert ((input("-170141183460469231731687303715884105728") :: Maybe[i128]) = -170141183460469231731687303715884105728);
+    repeat (s) <- [arr[i8u]("128"), arr[i8u]("-129"), arr[i8u](""), arr[i8u]("-"), arr[i8u]("1 "), arr[i8u]("1.0"), arr[i8u]("x")] { assert ((input(s) :: Maybe[i8]) = None); }
+    assert ((input("-1") :: Maybe[i8u]) = None && (input("340282366920938463463374607431768211456") :: Maybe[i128u]) = None);
+}
+
+@test
+let () -> floats -> () {
+    assert ((input("0.1") :: Maybe[f64]) = 0.1 && (input("-2.5e3") :: Maybe[f32]) = -2500.0 && (input("7") :: Maybe[f16]) = 7.0 && (input(".5") :: Maybe[f64]) = 0.5);
+    assert ("{(input("1.7976931348623157e308") :: Maybe[f64])} {(input("5e-324") :: Maybe[f64])} {(input("1e-400") :: Maybe[f64])}" = "Some[1.7976931348623157e308] Some[5e-324] Some[0.0]");
+    assert ("{(input("0.3333333333333333333333333333333333") :: Maybe[f128])} {(input("-0") :: Maybe[f64])} {(input("-inf") :: Maybe[f64])} {(input("nan") :: Maybe[f32n])}" = "Some[0.3333333333333333333333333333333333] Some[-0.0] Some[-inf] Some[nan]");
+    # LLVM drops this one's sign when it optimizes
+    assert ("{(input("-0.0") :: Maybe[f16e8m7])}" = "Some[-0.0]");
+    assert ((input("448") :: Maybe[f8e4m3]) = 448.0 && (input("500") :: Maybe[f8e4m3]) = None && (input("1.8e308") :: Maybe[f64]) = None && (input("1e99999999999") :: Maybe[f64]) = None);
+    repeat (s) <- [arr[i8u]("nan"), arr[i8u](""), arr[i8u]("."), arr[i8u]("1e"), arr[i8u]("1.2.3"), arr[i8u]("e5"), arr[i8u]("1e+")] { assert ((input(s) :: Maybe[f64]) = None); }
+}
+
+@test
+let () -> others -> () {
+    assert ((input("true") :: Maybe[bool]) = true && (input("yes") :: Maybe[bool]) = None && (input("a") :: Maybe[ascii]) = 'a' && (input("é") :: Maybe[rune]) = 'é' && (input("é") :: Maybe[ascii]) = None);
+    let s :: Maybe[arr[rune]] <- input("né");
+    assert ("{s}" = "Some[\"né\"]");
+    let bad <- arr[2, mut i8u](255);
+    let t :: Maybe[arr[rune]] <- input(bad);
+    assert ("{t}" = "None");
+}
+
+@test
+let () -> written -> () {
+    let p :: Maybe[Point] <- input("3");
+    assert ("{p}" = "Some[[x <- 3, y <- 3]]");
+    assert (orElse("12", 5) = 12 && orElse("a", 5) = 5 && orElse("1.5", 0.0) = 1.5 && orElse("9", (([0, 0]) :: Point)).x = 9);
+    let n :: Maybe[i64] <- "8" |> input;
+    assert (n = 8);
+}

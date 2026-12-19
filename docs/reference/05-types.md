@@ -62,6 +62,7 @@ A protocol is a set of operations that any number of types can each provide.
   ```
 
   A literal is then given to it wherever a `Money` is expected, `let m :: Money <- 5` and `m + 1`. `m * 3` with a `*` that takes a `Money` and an `i64` uses that one. A generic writes literals for a type bounded by one, `[T :: Addable & IntExpressible]`, with no other number protocol.
+- **`String`** is followed by the three kinds of string (5.8), on the heap or of a fixed length, and by nothing else. `let [S :: String] (s :: S) -> shout -> (t :: arr[i8u]) { "{s}!" -| }` takes any of them.
 - **Number protocols** are followed only by built-in types, and are named for them:
 
   | Protocol | Types | Prefix `-` |
@@ -251,6 +252,18 @@ A string is an array of characters, of one of three kinds: `arr[ascii]`, ASCII, 
 `s.outputArr()` shows any array by its elements, so a string is `['a', 'b']`.
 
 An `output` written for a type, `let (p :: Point) -> output -> (s :: arr[i8u]) { "({p.x}, {p.y})" -| }`, replaces the one it has, wherever the type is shown. A function has none until functions are values (6).
+
+**`input`.** `input(s)` reads a value from a text, as a `Maybe` of the type expected, `let n :: Maybe[i64] <- input(s);`. It's `None` when the text, all of it, isn't one, or when the type can't hold it. `Scannable` is its protocol.
+
+| Type | What's read |
+|---|---|
+| integers | digits after an optional `+` or `-` |
+| floats | digits with an optional point and power of ten, `1.5e-7`, or `inf`, as the closest float, and `nan` for one that can be NaN |
+| `bool`, `tool` | `true`, `false`, and for a `tool` `indet` |
+| `ascii`, `rune` | one character |
+| strings | the whole text, when it's all that kind's characters |
+
+A type of your own is read by `let (s :: arr[i8u]) -> input -> (p :: Maybe[Point]) { ... }`.
 
 > Open: how `string` and `cstring` are defined.
 

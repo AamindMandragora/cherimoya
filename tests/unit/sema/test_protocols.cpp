@@ -372,6 +372,17 @@ TEST_CASE("Sema: literals for any type", "[sema]") {
     CHECK(semaCodes("let [T :: Addable & IntExpressible] (x :: T) -> f -> (r :: T) { x + 300 -| } let a <- f[i8](3);") == Codes{"S151"});
     CHECK(semaCodes("let [T :: Addable & IntExpressible] (x :: T) -> f -> (r :: T) { x + 1.5 -| }") == Codes{"S148"});
     CHECK(semaCodes("let [T] (x :: T) -> f -> (r :: T) { x + 1 -| }") == Codes{"S148"});
+    // String is every kind of string, and no other array
+    CHECK(semaCodes("wit {arr[ascii] :: String}; wit {arr[i8u] :: String}; wit {arr[3, rune] :: String}; let [S :: String] (s :: S) -> f -> (n :: i64u) { s.len() -| } let [S :: String] (s :: S) -> g -> (n :: i64u) { f(s) -| }").empty());
+    CHECK(semaCodes("wit {arr[i64] :: String};") == Codes{"S148"});
+    // Scannable is what input reads, which the type expected of it says
+    CHECK(semaCodes("wit {i64 :: Scannable}; wit {f32 :: Scannable}; wit {arr[rune] :: Scannable}; let a :: Maybe[i64] <- input(\"1\"); let [T :: Scannable] (s :: arr[i8u]) -> f -> (r :: Maybe[T]) { input(s) -| }").empty());
+    CHECK(semaCodes("wit {[0, ..., <5] :: Scannable};") != Codes{});
+    CHECK(semaCodes("type P <- [x :: i64]; wit {P :: Scannable};") == Codes{"S148"});
+    CHECK(semaCodes("type P <- [x :: i64]; let (s :: arr[i8u]) -> input -> (p :: Maybe[P]) { None -| } wit {P :: Scannable}; let p :: Maybe[P] <- input(\"1\"); let n :: Maybe[i64] <- input(\"1\");").empty());
+    CHECK(semaCodes("type P <- [x :: i64]; let p :: Maybe[P] <- input(\"1\");") == Codes{"S148"});
+    CHECK(semaCodes("let p <- input(\"1\");") == Codes{"S130"});
+    CHECK(semaCodes("let (s :: arr[i8u]) -> input -> (n :: Maybe[i64]) { None -| }") == Codes{"S137"});
     // Floating is every float, and no integer
     CHECK(semaCodes("wit {f64 :: Floating}; wit {f16n :: Floating}; let [T :: Floating] (x :: T) -> f -> (r :: T) { x * 2 + 0.5 -| } let (a :: f64n, b :: f32) -> g -> () { let c <- f(a); let d <- f(b); }").empty());
     CHECK(semaCodes("wit {i64 :: Floating};") == Codes{"S148"});

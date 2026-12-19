@@ -122,6 +122,12 @@ inline bool Sema::requireShown(SemaType* type, Span span) {
     return false;
 }
 
+// whether a type follows String, which only a string of one of the three kinds does, or a type parameter bounded by it
+inline bool Sema::followsString(SemaType* type) {
+    if (!asParam(type)) return stringElement(type) != nullptr;
+    return std::any_of(assumed.begin(), assumed.end(), [&](const Assumption& each) { return each.protocol == stringProtocol && !each.types.empty() && each.types[0] == type; });
+}
+
 // checks a string with values in it, which is made when it runs, so each value has to be one that can be shown
 inline SemaType* Sema::checkText(TextExpr& text) {
     for (auto& value : text.values) requireShown(unview(checkExpr(*value)), value->span);

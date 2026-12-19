@@ -44,7 +44,7 @@ inline std::optional<std::pair<std::string, std::string>> Sema::protocolTakes(st
     if (name == "FloatN") return bounded("any float that can be NaN", "FloatN", "f64n");
     if (name == "Floating") return bounded("any float, NaN or not", "Floating", "f64");
     if (name == "Char") return bounded("'ascii' or 'rune'", "Char", "ascii");
-    if (name == "String") return std::pair<std::string, std::string>{"any kind of string", "take an 'arr[C]' with '[C :: Char]', or use 'arr[i8u]', 'arr[ascii]', or 'arr[rune]'"};
+    if (name == "String") return bounded("any kind of string", "String", "arr[i8u]");
     if (name == "Signed") return std::pair<std::string, std::string>{"any signed integer", "bound a type parameter by 'Int', or use a type like 'i64'"};
     if (name == "Unsigned") return std::pair<std::string, std::string>{"any unsigned integer", "bound a type parameter by 'IntU', or use a type like 'i64u'"};
     return std::nullopt;

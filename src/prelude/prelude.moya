@@ -101,6 +101,13 @@ type Default[T] <- [let () -> default -> (r :: T)];
 # One written for a type replaces the one it's given, `let (p :: Point) -> output -> (s :: arr[i8u]) { "({p.x}, {p.y})" -| }`.
 type Printable[T] <- [let (x :: T) -> output -> (s :: arr[i8u])];
 
+# A type that's read from a text, `(input("42") :: Maybe[i64])`, which is the other way around from `Printable`. It's `None` when the text, all of it, isn't one.
+# Built in: integers and floats, `None` past what the type holds, a `bool`, a `tool`, a character, and a string, which is the whole text. One of your own is read by `let (s :: arr[i8u]) -> input -> (p :: Maybe[Point]) { ... }`.
+type Scannable[T] <- [let (s :: arr[i8u]) -> input -> (r :: Maybe[T])];
+
+# Any kind of string, `arr[ascii]`, `arr[i8u]`, or `arr[rune]`, on the heap or of a fixed length, where `s.output()` is its bytes whichever it is. Only those follow it.
+type String[S] <- Sized & Printable & Ordered;
+
 # A type a whole number can be written for, so `x + 1` works with `[T :: Addable & IntExpressible]`.
 # Built in: every integer and float. One of your own is made by `let (n :: i128) -> fromInt -> (m :: Money) { ... }`, which `let m :: Money <- 5` then calls.
 type IntExpressible[T] <- [let (n :: i128) -> fromInt -> (r :: T)];

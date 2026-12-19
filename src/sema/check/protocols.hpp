@@ -235,6 +235,7 @@ inline std::vector<std::pair<NamedSemaType*, Sema::Given>> Sema::requiredOf(Name
 // whether a type follows a protocol, with a function for each of its members, and following what the protocol requires of it
 inline bool Sema::follows(NamedSemaType* named, const Given& given) {
     if (numberProtocols.count(named)) return followsNumber(named, given.types.at(protocols[named].params[0]->type));
+    if (named == stringProtocol && !followsString(given.types.at(protocols[named].params[0]->type))) return false;
     if (!missingMembers(named, given).empty()) return false;
     for (auto& [required, requiredGiven] : requiredOf(named, given)) {
         if (!follows(required, requiredGiven)) return false;
@@ -473,6 +474,8 @@ inline std::vector<size_t> Sema::missingMembers(NamedSemaType* named, const Give
             SemaType* made = wanted->returns;
             isFollowed = makerOf(made, isFloatMaker) || asFloat(made) || (!isFloatMaker && asInt(made));
         }
+        // input is built in for numbers, characters, and strings
+        if (!isFollowed && member.name.text == "input" && wanted->params.size() == 1 && unview(wanted->params[0]) == textType() && readOf(wanted->returns)) isFollowed = isReadable(readOf(wanted->returns));
         // show is built in or derived for every type whose parts can be shown, where the protocol asks for the text it makes
         if (!isFollowed && member.name.text == "output" && wanted->params.size() == 1 && unview(wanted->returns) == textType()) isFollowed = unshownPart(unview(wanted->params[0])) == nullptr;
         if (!isFollowed) missing.push_back(i);
@@ -497,6 +500,13 @@ inline bool Sema::requireFollows(SemaType* type, NamedSemaType* named, const Giv
         if (!isParam && name == "Floating") fix = "please use a float, since only the built-in ones follow it";
         if (!isParam && name == "Integer") fix = "please use an integer, since only the built-in ones follow it";
         engine.printError(codes::notFollowing, "cherimoya requires '" + param + "' to follow '" + name + "', " + fix, span, also);
+        return false;
+    }
+    // String is followed by the three kinds of string, whatever functions another type has
+    if (named == stringProtocol) {
+        if (followsString(type)) return true;
+        std::string fix = isParam ? "please bound it, like '[" + type->toString() + " :: String]'" : "please use a string, since only 'arr[ascii]', 'arr[i8u]', and 'arr[rune]' follow it, of any length";
+        engine.printError(codes::notFollowing, "cherimoya requires '" + type->toString() + "' to follow 'String', " + fix, span, also);
         return false;
     }
     auto missing = missingMembers(named, given);

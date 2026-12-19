@@ -7,7 +7,7 @@ inline void Sema::declareLang(Scope& lang) {
     static const std::unordered_set<std::string_view> items{"Order", "Equatable", "PartiallyOrdered", "Ordered",
         "Addable", "Subtractable", "Multipliable", "Divisible", "Remaindable", "BitAndable", "BitOrable", "BitXorable", "LeftShiftable", "RightShiftable",
         "Negatable", "BitInvertible", "Invertible",
-        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable", "IntExpressible", "FloatExpressible",
+        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable", "IntExpressible", "FloatExpressible", "String", "Scannable",
         "Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Floating", "Char"};
     langEngine.muted([&] {
         langSource.loadString(std::string(preludeSource));
@@ -38,6 +38,8 @@ inline void Sema::declareLang(Scope& lang) {
     floatExpressible = asNamed(lang.lookupType("FloatExpressible"));
     integerProtocol = asNamed(lang.lookupType("Integer"));
     floatingProtocol = asNamed(lang.lookupType("Floating"));
+    stringProtocol = asNamed(lang.lookupType("String"));
+    scanProtocol = asNamed(lang.lookupType("Scannable"));
     lengthProtocol = asNamed(lang.lookupType("IntU"));
     partialOrder = context.maybeType(orderType, context.semaVoid);
 }

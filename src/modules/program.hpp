@@ -144,7 +144,7 @@ private:
         auto program = Parser(tokens, engine).parseProgram();
         std::vector<std::string> names;
         for (const ImportDecl* import : importsIn(program)) names.push_back(nameOf(*import));
-        bool isShowing = std::any_of(tokens.begin(), tokens.end(), [](const Token& token) { return token.kind == TokenKind::TextStart || token.text == "output" || token.text == "outputArr" || token.text == "Printable"; });
+        bool isShowing = std::any_of(tokens.begin(), tokens.end(), [](const Token& token) { return token.kind == TokenKind::TextStart || token.text == "output" || token.text == "outputArr" || token.text == "Printable" || token.text == "input" || token.text == "Scannable"; });
         // the prelude only declares what showing is
         if (isShowing && text != preludeSource) names.push_back("std.text");
         return names;

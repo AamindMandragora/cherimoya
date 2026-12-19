@@ -39,6 +39,8 @@
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Analysis/ValueTracking.h>
 #include <llvm/IR/DebugProgramInstruction.h>
+#include <llvm/IR/InstIterator.h>
+#include <llvm/IR/IntrinsicInst.h>
 #include <llvm/Transforms/Scalar/SROA.h>
 
 // the few things that differ between platforms, so the rest of the driver reads the same everywhere
@@ -415,6 +417,24 @@ static void keepDebugParts(llvm::Function& function) {
     }
 }
 
+// works out each copysign of a bfloat as a float's, whose top half is the bfloat, since LLVM 21's x86 backend gives one onto 0.0 no sign, and the optimizer makes one of any x * 0.0
+static void widenCopysigns(llvm::Function& function) {
+    std::vector<llvm::IntrinsicInst*> found;
+    for (auto& instruction : llvm::instructions(function)) {
+        auto* call = llvm::dyn_cast<llvm::IntrinsicInst>(&instruction);
+        if (call && call->getIntrinsicID() == llvm::Intrinsic::copysign && call->getType()->getScalarType()->isBFloatTy()) found.push_back(call);
+    }
+    for (auto* call : found) {
+        llvm::IRBuilder<> builder(call);
+        auto typed = [&](llvm::Type* scalar) { return call->getType()->getWithNewType(scalar); };
+        auto widened = [&](unsigned i) { return builder.CreateFPExt(call->getArgOperand(i), typed(builder.getFloatTy())); };
+        auto* bits = builder.CreateBitCast(builder.CreateBinaryIntrinsic(llvm::Intrinsic::copysign, widened(0), widened(1)), typed(builder.getInt32Ty()));
+        auto* half = builder.CreateTrunc(builder.CreateLShr(bits, 16), typed(builder.getInt16Ty()));
+        call->replaceAllUsesWith(builder.CreateBitCast(half, call->getType()));
+        call->eraseFromParent();
+    }
+}
+
 // runs LLVM's standard pipeline at the chosen level, which promotes every stack slot to registers and phis early on, where -O0 runs nothing
 static void optimize(llvm::Module& module, llvm::TargetMachine* machine, char level) {
     if (level == '0') return;
@@ -445,6 +465,7 @@ static void optimize(llvm::Module& module, llvm::TargetMachine* machine, char le
     }
     llvm::ModulePassManager pipeline = builder.buildPerModuleDefaultPipeline(chosen);
     pipeline.run(module, modules);
+    for (auto& function : module) widenCopysigns(function);
 }
 
 // writes the module as machine code, an object file or assembly, returning false after reporting what went wrong

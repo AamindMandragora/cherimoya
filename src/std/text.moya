@@ -262,3 +262,216 @@ let (s :: arr[i8u], quote :: i8u) -> escaped -> (r :: arr[i8u]) {
     }
     made -|
 }
+
+## reading: each gives a value from all of a text, or None when the text isn't one
+
+# a byte's digit, or 10 for one that isn't
+let (b :: i8u) -> digitOf -> (d :: i8u) { match (b >= 48 && b <= 57) { true -> { b - 48 -| } false -> { 10 -| } } -| }
+
+# whether a text, from one place up to another, is a word
+let (s :: arr[i8u], from :: i64u, word :: arr[i8u]) -> isWord -> (r :: bool) {
+    match (s.len() != from + word.len()) { true -> { false -| isWord } false -> { } }
+    repeat (i) <- [0, ..., <word.len()] {
+        match (s[from + i] != word[i]) { true -> { false -| isWord } false -> { } }
+    }
+    true -|
+}
+
+# an integer of a width, where isSigned is 1 or 0: an optional sign, then digits, as large as the type holds
+let [T :: Integer, bits :: i64u, isSigned :: i64u] (s :: arr[i8u]) -> readInteger -> (r :: Maybe[T]) {
+    match (s.len() = 0) { true -> { None -| readInteger } false -> { } }
+    let isNegative <- s[0] = 45;
+    let start :: i64u <- match (isNegative || s[0] = 43) { true -> { 1 -| } false -> { 0 -| } };
+    match (s.len() = start) { true -> { None -| readInteger } false -> { } }
+    let every :: i128u <- 340282366920938463463374607431768211455;
+    let largest <- every >> i128u(128 - bits + isSigned);
+    let most <- match (isNegative) { true -> { match (isSigned = 1) { true -> { largest + 1 -| } false -> { i128u(0) -| } } -| } false -> { largest -| } };
+    let size :: mut i128u <- 0;
+    repeat (i) <- [start, ..., <s.len()] {
+        let digit <- i128u(digitOf(s[i]));
+        match (digit = 10 || size > (every - digit) / 10) { true -> { None -| readInteger } false -> { } }
+        size <- size * 10 + digit;
+        match (size > most) { true -> { None -| readInteger } false -> { } }
+    }
+    match (isNegative && size > 0) { true -> { T(0) - T(size - 1) - 1 -| readInteger } false -> { } }
+    T(size) -|
+}
+
+# A float: an optional sign, digits with or without a point, and an optional power of ten, 1.5e-7, or inf. It's the float closest to what's written, the even one when two are as close, and None when what's written is past the largest.
+# precision is how many bits its multiple has, lowest is how far below zero the exponent of the smallest float's last bit is, and highest the exponent of the largest float's last bit. isShort is 1 for an E4M3, whose largest multiple isn't a number and which has no inf, and hasNan for a float that nan can be.
+let [F :: Floating, precision :: i64u, lowest :: i64u, highest :: i64u, isShort :: i64u, hasNan :: i64u] (s :: arr[i8u]) -> readFloat -> (r :: Maybe[F]) {
+    match (s.len() = 0) { true -> { None -| readFloat } false -> { } }
+    let isNegative <- s[0] = 45;
+    let start :: i64u <- match (isNegative || s[0] = 43) { true -> { 1 -| } false -> { 0 -| } };
+    let sign :: F <- match (isNegative) { true -> { -1 -| } false -> { 1 -| } };
+    match (hasNan = 1 && isWord(s, 0, "nan")) { true -> { let none :: F <- 0; none / none -| readFloat } false -> { } }
+    match (isShort = 0 && isWord(s, start, "inf")) {
+        true -> {
+            let huge :: mut F <- sign;
+            repeat (_) <- [0, ..., highest + precision + 1] { huge *<- 2; }
+            huge -| readFloat
+        }
+        false -> { }
+    }
+    # the digits, and how many of them come after the point
+    let digits :: mut i64u <- 0;
+    let after :: mut i64 <- 0;
+    let isPast :: mut <- false;
+    let end :: mut <- s.len();
+    repeat (i) <- [start, ..., <s.len()] {
+        match {
+            (i >= end) -> { }
+            (digitOf(s[i]) < 10) -> {
+                digits +<- 1;
+                match (isPast) { true -> { after +<- 1; } false -> { } }
+            }
+            (s[i] = 46 && !isPast) -> { isPast <- true; }
+            (s[i] = 101 || s[i] = 69) -> { end <- i; }
+            _ -> { None -| readFloat }
+        }
+    }
+    match (digits = 0) { true -> { None -| readFloat } false -> { } }
+    let power :: mut i64 <- 0;
+    match (end < s.len()) {
+        true -> {
+            let from :: mut <- end + 1;
+            let isDown <- from < s.len() && s[from] = 45;
+            match (isDown || (from < s.len() && s[from] = 43)) { true -> { from +<- 1; } false -> { } }
+            match (from = s.len()) { true -> { None -| readFloat } false -> { } }
+            repeat (i) <- [from, ..., <s.len()] {
+                let digit <- digitOf(s[i]);
+                match (digit = 10) { true -> { None -| readFloat } false -> { } }
+                # a power past any float's is as good as any other
+                match (power < 100000000) { true -> { power <- power * 10 + i64(digit); } false -> { } }
+            }
+            match (isDown) { true -> { power <- -power; } false -> { } }
+        }
+        false -> { }
+    }
+    let ten <- power - after;
+    let isZero :: mut <- true;
+    repeat (i) <- [start, ..., <end] {
+        match (s[i] != 46 && s[i] != 48) { true -> { isZero <- false; } false -> { } }
+    }
+    match {
+        (isZero || ten + i64(digits) < -5100) -> { sign * 0 -| readFloat }
+        (ten > 5100) -> { None -| readFloat }
+        _ -> { }
+    }
+    # what's written is top / bottom
+    let room <- (digits + size(ten)) * 4 / 32 + 2 * (precision + lowest) / 32 + 16;
+    let top :: arr[mut i32u] <- whole(0, room);
+    let bottom :: arr[mut i32u] <- whole(1, room);
+    let one :: arr[mut i32u] <- whole(0, room);
+    let nothing <- whole(0, room);
+    repeat (i) <- [start, ..., <end] {
+        match (s[i] != 46) { true -> { scale(top, 10); one[0] <- i32u(digitOf(s[i])); include(top, one); } false -> { } }
+    }
+    repeat (_) <- [0, ..., <ten] { scale(top, 10); }
+    repeat (_) <- [ten, ..., <0] { scale(bottom, 10); }
+    # it's between 2 ^ (precision - 1) and 2 ^ (precision + 1) of 2 ^ exponent, unless it's smaller than the smallest of those
+    let least <- -i64(lowest);
+    let guess <- i64(bitsOf(top)) - i64(bitsOf(bottom)) - i64(precision);
+    let exponent :: mut <- match (guess < least) { true -> { least -| } false -> { guess -| } };
+    match (exponent > 0) { true -> { shift(bottom, i64u(exponent)); } false -> { shift(top, size(exponent)); } }
+    # the multiple of it, a bit at a time from the highest
+    shift(bottom, precision + 1);
+    let multiple :: mut i128u <- 0;
+    repeat (i) <- [0, ..., precision + 1] {
+        match (i > 0) { true -> { multiple *<- 2; shift(top, 1); } false -> { } }
+        match (compareSum(top, nothing, bottom) != Less) { true -> { subtract(top, bottom); multiple +<- 1; } false -> { } }
+    }
+    # how what's left compares with half, after the bit past the precision goes to it
+    let left :: mut <- compareSum(top, top, bottom);
+    let limit :: i128u <- 1 << i128u(precision);
+    match (multiple >= limit) {
+        true -> {
+            let isExact <- compareSum(top, nothing, nothing) = Same;
+            left <- match { (multiple % 2 = 0) -> { Less -| } (isExact) -> { Same -| } _ -> { More -| } };
+            multiple /<- 2;
+            exponent +<- 1;
+        }
+        false -> { }
+    }
+    match (left = More || (left = Same && multiple % 2 = 1)) { true -> { multiple +<- 1; } false -> { } }
+    match (multiple = limit) { true -> { multiple /<- 2; exponent +<- 1; } false -> { } }
+    let isPastLast <- exponent = i64(highest) && multiple > limit - 1 - i128u(isShort);
+    match (exponent > i64(highest) || isPastLast) { true -> { None -| readFloat } false -> { } }
+    let made :: mut F <- F(multiple) * sign;
+    repeat (_) <- [0, ..., <exponent] { made *<- 2; }
+    repeat (_) <- [exponent, ..., <0] { made /<- 2; }
+    made -|
+}
+
+# how far a number is from zero
+let (n :: i64) -> size -> (m :: i64u) { match (n < 0) { true -> { i64u(-n) -| } false -> { i64u(n) -| } } -| }
+
+# adds b to a
+let (a :: arr[mut i32u], b :: arr[i32u]) -> include -> () {
+    let carry :: mut i64u <- 0;
+    repeat (i) <- [0, ..., <a.len()] {
+        carry +<- i64u(a[i]) + i64u(b[i]);
+        a[i] <- i32u(carry & 4294967295);
+        carry >><- 32;
+    }
+}
+
+# how many bits a number has, up to its highest 1
+let (xs :: arr[i32u]) -> bitsOf -> (n :: i64u) {
+    let count :: mut i64u <- 0;
+    repeat (i) <- [0, ..., <xs.len()] {
+        let rest :: mut <- xs[i];
+        let bits :: mut i64u <- 0;
+        repeat (rest > 0) { rest /<- 2; bits +<- 1; }
+        match (bits > 0) { true -> { count <- 32 * i + bits; } false -> { } }
+    }
+    count -|
+}
+
+let (s :: arr[i8u]) -> readBool -> (r :: Maybe[bool]) {
+    match { (isWord(s, 0, "true")) -> { true -| readBool } (isWord(s, 0, "false")) -> { false -| readBool } _ -> { None -| readBool } }
+}
+
+let (s :: arr[i8u]) -> readTool -> (r :: Maybe[tool]) {
+    match { (isWord(s, 0, "true")) -> { true -| readTool } (isWord(s, 0, "false")) -> { false -| readTool } (isWord(s, 0, "indet")) -> { indet -| readTool } _ -> { None -| readTool } }
+}
+
+# whether bytes are UTF-8: each character's first byte says how many follow, with none longer than it has to be, no surrogates, and none past 10FFFF
+let (s :: arr[i8u]) -> isUtf8 -> (r :: bool) {
+    let at :: mut i64u <- 0;
+    repeat (at < s.len()) {
+        let b <- s[at];
+        let more :: i64u <- match { (b < 128) -> { 0 -| } (b >= 194 && b < 224) -> { 1 -| } (b >= 224 && b < 240) -> { 2 -| } (b >= 240 && b < 245) -> { 3 -| } _ -> { false -| isUtf8 } };
+        match (more >= s.len() - at) { true -> { false -| isUtf8 } false -> { } }
+        let k :: mut i64u <- 1;
+        repeat (k <= more) {
+            let next <- s[at + k];
+            let low :: i8u <- match { (k = 1 && b = 224) -> { 160 -| } (k = 1 && b = 240) -> { 144 -| } _ -> { 128 -| } };
+            let high :: i8u <- match { (k = 1 && b = 237) -> { 159 -| } (k = 1 && b = 244) -> { 143 -| } _ -> { 191 -| } };
+            match (next < low || next > high) { true -> { false -| isUtf8 } false -> { } }
+            k +<- 1;
+        }
+        at +<- more + 1;
+    }
+    true -|
+}
+
+let (s :: arr[i8u]) -> isAscii -> (r :: bool) {
+    repeat (b) <- s { match (b > 127) { true -> { false -| isAscii } false -> { } } }
+    true -|
+}
+
+# strings are all of the text, and a character is a text of one
+let (s :: arr[i8u]) -> readBytes -> (r :: Maybe[arr[i8u]]) {
+    let made <- arr[s.len(), mut i8u](0);
+    repeat (i) <- [0, ..., <s.len()] { made[i] <- s[i]; }
+    made -|
+}
+let (s :: arr[i8u]) -> readRunes -> (r :: Maybe[arr[rune]]) { match (isUtf8(s)) { true -> { arr[rune](s) -| readRunes } false -> { None -| readRunes } } }
+let (s :: arr[i8u]) -> readChars -> (r :: Maybe[arr[ascii]]) { match (isAscii(s)) { true -> { arr[ascii](s) -| readChars } false -> { None -| readChars } } }
+let (s :: arr[i8u]) -> readChar -> (r :: Maybe[ascii]) { match (s.len() = 1 && s[0] < 128) { true -> { ascii(s[0]) -| readChar } false -> { None -| readChar } } }
+let (s :: arr[i8u]) -> readRune -> (r :: Maybe[rune]) {
+    match (!isUtf8(s)) { true -> { None -| readRune } false -> { } }
+    let all <- arr[rune](s);
+    match (all.len() = 1) { true -> { all[0] -| readRune } false -> { None -| readRune } }
+}

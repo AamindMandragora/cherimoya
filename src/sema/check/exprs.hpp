@@ -257,6 +257,8 @@ inline SemaType* Sema::typeOf(Expr& e, SemaType* expected) {
             if (const Expr* literal = literalOf(e)) {
                 auto type = literal->kind == ExprKind::FloatLiteral ? floatLiteral(static_cast<FloatLiteralExpr&>(*unary.operand), expected, true, e.span)
                     : intLiteral(static_cast<IntLiteralExpr&>(*unary.operand), expected, true, e.span);
+                // a type parameter's was already checked with its minus, so it's one of the values its types hold
+                if (asParam(unrefined(type))) return type;
                 return unaryType(*unary.op.op, type, unary.operand->span);
             }
             SemaType* operand = checkExpr(*unary.operand, expected);

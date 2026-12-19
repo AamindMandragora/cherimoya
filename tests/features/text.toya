@@ -55,3 +55,9 @@ let () -> elements -> () {
     assert ("{s} {s.outputArr()} {heap.outputArr()} {bytes.outputArr()}" = "ab ['a', 'b'] ['\\n', 'é'] [104, 105]");
     assert ("{words.outputArr()} {(s |> .outputArr)} {[1, 2].outputArr()}" = "[\"ab\", \"cd\"] ['a', 'b'] [1, 2]");
 }
+let [S :: String] (s :: S) -> shout -> (t :: arr[i8u]) { "{s}! ({s.len()})" -| }
+@test
+let () -> anyString -> () {
+    let output <- 1;
+    assert (shout("hi") = "hi! (2)" && shout(arr[i8u]("é")) = "é! (2)" && shout(arr[rune]("é")) = "é! (1)" && output.output() = "1");
+}

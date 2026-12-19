@@ -2,9 +2,11 @@
 
 #include <map>
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <regex>
 #include <set>
+#include <tuple>
 #include <unordered_set>
 #include "../cfg.hpp"
 #include "codes/sema.hpp"
@@ -282,6 +284,10 @@ private:
     NamedSemaType* floatExpressible = nullptr;
     NamedSemaType* integerProtocol = nullptr;
     NamedSemaType* floatingProtocol = nullptr;
+    NamedSemaType* stringProtocol = nullptr;
+    // the input written for each type, which reads it from a text, and the protocol
+    std::unordered_map<const SemaType*, Symbol*> inputs;
+    NamedSemaType* scanProtocol = nullptr;
     std::unordered_map<const SemaType*, Symbol*> equalities;
     // the default written for each type, let () -> default -> (r :: T), and the type each call of default() makes
     std::unordered_map<const SemaType*, Symbol*> writtenDefaults;
@@ -639,6 +645,16 @@ private:
     SemaType* checkMadeLiteral(Expr& e, SemaType* expected);
     SemaType* checkMaker(Expr& call, Expr& callee, const std::vector<Argument>& args, SemaType* expected, Span span);
 
+    // reading a value from a text, in check/input.hpp
+    SemaType* readOf(SemaType* type);
+    SemaType* unnamedSome(SemaType* type);
+    bool isInputShaped(const FnDecl& fn, FunctionSemaType* type);
+    void declareInput(FnDecl& fn, Symbol* symbol);
+    bool isReadable(SemaType* type);
+    std::tuple<uint64_t, uint64_t, uint64_t> floatShape(const FloatSemaType& type);
+    Symbol* readerOf(SemaType* type, Span span);
+    SemaType* checkInput(Expr& call, Expr& callee, const std::vector<Argument>& args, SemaType* expected, Span span);
+
     // strings with values in them, and the show that makes each value's text, in check/text.hpp
     SemaType* textType();
     bool isBuiltinShown(SemaType* type);
@@ -646,6 +662,7 @@ private:
     void findShows(SemaType* type);
     SemaType* unshownPart(SemaType* type);
     bool requireShown(SemaType* type, Span span);
+    bool followsString(SemaType* type);
     SemaType* checkText(TextExpr& text);
     bool isShowCall(std::string_view name, const std::vector<Argument>& args, size_t count);
     SemaType* checkShow(const Expr& call, Expr& value);
