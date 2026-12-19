@@ -14,6 +14,8 @@
 #include "emit/numbers.hpp"
 #include "emit/exprs.hpp"
 #include "emit/text.hpp"
+#include "emit/system.hpp"
+#include "emit/scan.hpp"
 #include "emit/calls.hpp"
 #include "emit/stmts.hpp"
 #include "emit/matches.hpp"

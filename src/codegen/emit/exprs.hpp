@@ -471,6 +471,8 @@ inline llvm::Value* Codegen::emitValue(Expr& e) {
         case ExprKind::Call: {
             auto& call = static_cast<CallExpr&>(e);
             if (SemaType* type = sema.defaultCallOf(&e)) return emitDefault(type, e);
+            if (const Sema::SystemCall* asked = sema.systemCallOf(&e)) return emitSyscall(*asked, call);
+            if (const Sema::ScanCall* scan = sema.scanCallOf(&e)) return emitScan(*scan, e);
             if (Expr* shown = sema.shownBy(&e)) return emitShow(*shown, sema.isShowingElements(&e), e.span);
             // cmp(a, b) is the cmp written for the type, or its order as an Order
             if (const Sema::OrderCall* order = sema.orderCallOf(&e)) {

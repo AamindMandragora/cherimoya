@@ -128,6 +128,9 @@ class Codegen {
     llvm::Value* makeText(Span span, const std::function<void(const Making&)>& fill);
     llvm::Value* emitText(TextExpr& e);
     llvm::Value* emitShow(Expr& value, bool isByElement, Span span);
+    llvm::Value* emitSyscall(const Sema::SystemCall& asked, CallExpr& call);
+    llvm::Value* callPart(Symbol* function, std::vector<llvm::Value*> args);
+    llvm::Value* emitScan(const Sema::ScanCall& scan, Expr& e);
 
     void freeMemory(llvm::Value* memory);
     llvm::Value* allocate(llvm::Value* count, llvm::Type* element, bool isZeroed, Span span);
@@ -411,6 +414,9 @@ public:
         if (debugOptions.level != DebugLevel::None) debug = std::make_unique<DebugInfo>(*module, manager, std::move(debugOptions));
     }
     void target(const llvm::Triple& triple, const llvm::DataLayout& layout);
+    static bool isSystemKnown(const llvm::Triple& triple);
+    // whether the program asks the system for anything
+    bool usesSystem = false;
     void emitTestRunner(const std::vector<Test>& tests);
 
     std::unique_ptr<llvm::Module> generate(const std::vector<Unit>& units, const std::vector<Test>& tests = {});

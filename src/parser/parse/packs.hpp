@@ -52,6 +52,13 @@ inline std::unique_ptr<Expr> Parser::parseText(const Token& open) {
     pieces.push_back(contents(open));
     while (true) {
         values.push_back(parseNested());
+        // a value can say its type, which is how scan's format names what it reads, "{x :: i64}"
+        if (peek().kind == TokenKind::ColonColon && values.back()->kind != ExprKind::Error) {
+            advance();
+            auto annotation = parseType();
+            Span span{values.back()->span.start, annotation->span.end};
+            values.back() = std::make_unique<AnnExpr>(std::move(values.back()), std::move(annotation), span);
+        }
         // what's left of a value that went wrong is skipped, up to the piece after it
         bool isPiece = peek().kind == TokenKind::TextMiddle || peek().kind == TokenKind::TextEnd;
         if (!isPiece && values.back()->kind != ExprKind::Error) expected(codes::textValueEnd, "'}' after the value in a string, as in \"x is {x}\"", peek());

@@ -563,8 +563,8 @@ module.exports = grammar({
     // a string holds any characters, newlines too, escapes, and values in braces
     string: ($) => seq('"', repeat(choice($._stringContent, $.escapeSequence, $.interpolation)), token.immediate('"')),
 
-    // a value in a string, "x is {x}"
-    interpolation: ($) => seq(token.immediate('{'), $._expression, '}'),
+    // a value in a string, "x is {x}", which can say its type, as a scan's format does, "{x :: i64}"
+    interpolation: ($) => seq(token.immediate('{'), $._expression, optional(seq('::', field('type', $._type))), '}'),
 
     // a run of characters in a string, which outranks a comment so a # inside a string stays in it
     _stringContent: (_) => token.immediate(prec(1, /[^"\\{]+/)),

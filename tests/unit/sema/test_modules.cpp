@@ -79,10 +79,29 @@ TEST_CASE("Sema: generics across modules", "[sema]") {
         {{"/src/pile.moya", "export [Pile, pile, height]; type Pile[T] <- [xs :: arr[T], n :: i64]; let [T] (xs :: unscoped arr[T]) -> pile -> (p :: Pile[T]) { [xs <- xs, n <- 4] -| } let [T] (p :: Pile[T]) -> height -> (n :: i64) { p.n -| }"}}).empty());
 }
 
-// checks what a drop is: one that borrows its value, in the type's own module, and that a value with one is never copied
-TEST_CASE("Sema: drops", "[sema]") {
+TEST_CASE("Sema: std.io", "[sema]") {
+    CHECK(moduleCodes("import [print, printl] <- std.io; let () -> f -> () { print(1, end <- \", \"); printl(\"a\"); }").empty());
+    // a name that only has to be imported, another language's name for it, and a syscall, which only std has
+    CHECK(moduleCodes("let () -> f -> () { print(1); }") == Codes{"S036"});
+    CHECK(moduleCodes("let () -> f -> () { println(1); }") == Codes{"S036"});
+    CHECK(moduleCodes("let (s :: arr[i8u]) -> f -> () { let _ <- syscall(\"write\", 1, s); }") == Codes{"S036"});
+    // a scan reads the record its format names, from stdin or a file it can use up
+    CHECK(moduleCodes("import [scanl, fscan, stdin] <- std.io; let () -> f -> () { match (scanl(\"{x :: i64}, {s :: arr[rune]}\")) { Some[r] -> { let n :: i64 <- r.x; } None[e] -> { } } match (fscan(stdin, \"{b :: bool}\")) { Some[[b]] -> { } None[_] -> { } } }").empty());
+    CHECK(moduleCodes("import [scanl] <- std.io; let () -> f -> () { match (scanl(\"{x}\")) { Some[r] -> { } None[e] -> { } } }") == Codes{"S162"});
+    CHECK(moduleCodes("import [scanl] <- std.io; let () -> f -> () { match (scanl(\"{x :: i64} {x :: i64}\")) { Some[r] -> { } None[e] -> { } } }") == Codes{"S162"});
+    CHECK(moduleCodes("import [scanl] <- std.io; let (s :: arr[i8u]) -> f -> () { match (scanl(s)) { Some[r] -> { } None[e] -> { } } }") == Codes{"S162"});
+    CHECK(moduleCodes("import [scanl] <- std.io; let () -> f -> () { match (scanl(\"{r :: [0, ..., <5]}\")) { Some[r] -> { } None[e] -> { } } }") != Codes{});
+    CHECK(moduleCodes("import [fscan, File] <- std.io; let (g :: File) -> f -> () { match (fscan(g, \"{x :: i64}\")) { Some[r] -> { } None[e] -> { } } }") != Codes{});
+    // a file's variants come with the function that takes them, and a file closes itself, so it's never copied
+    CHECK(moduleCodes("import [open] <- std.io; let () -> f -> () { match (open(\"a\", Write)) { Some[g] -> { } None[e] -> { } } }").empty());
+    CHECK(moduleCodes("import [open, File] <- std.io; let (g :: File) -> f -> () { let h <- g; }") == Codes{"S003"});
+    // a drop borrows its value, in the type's own module
     CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let () -> f -> () { let h :: H <- [n <- 1]; let k <- h; }").empty());
     CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let (h :: H) -> f -> (k :: H) { h -| }") == Codes{"S003"});
     CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let hs <- arr[3, H]([n <- 1]);") == Codes{"S161"});
     CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> (n :: i64) { 0 -| }") == Codes{"S160"});
+    CHECK(moduleCodes("import [File] <- std.io; let (h :: File) -> drop -> () { }") == Codes{"S160"});
+    // a default that's another input can't go to one that takes it over
+    CHECK(moduleCodes("let (a :: arr[i8u], b :: scoped arr[i8u] <- a) -> f -> (n :: i64u) { b.len() -| }") == Codes{"S003"});
+    CHECK(moduleCodes("let (a :: arr[i8u], b :: arr[i8u] <- a) -> f -> (n :: i64u) { b.len() -| }").empty());
 }

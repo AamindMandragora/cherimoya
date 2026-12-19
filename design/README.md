@@ -122,7 +122,8 @@ The pipeline itself, from tokens to the first executable.
 ### 9. Modules and stdcheri
 
 - [9.1](commit_9.1.md) Modules
-- Planned: stdcheri, then the launch: a WASM playground, benchmarks and a community
+- [9.2](commit_9.2.md) Printing, Files, and Scanning
+- Planned: the rest of stdcheri, then the launch: a WASM playground, benchmarks and a community
 
 ### 10. Concurrency
 

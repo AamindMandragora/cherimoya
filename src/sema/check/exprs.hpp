@@ -36,6 +36,17 @@ inline SemaType* Sema::checkIdentifier(IdentifierExpr& id, bool callee) {
             engine.printError(codes::maybeHabit, "cherimoya uses 'None' for a missing value instead of '" + name + "' as follows: None", id.span, {}, {{"Write 'None'", {{id.span, "None"}}}});
             return context.semaError;
         }
+        // other languages' names for printing, and one a standard module has, which only has to be imported
+        std::string meant = name == "println" || name == "puts" || name == "echo" ? "printl" : name == "printf" ? "print" : name == "scanf" ? "scan" : name == "fopen" ? "open" : name;
+        if (auto from = standardModuleOf(meant); !from.empty() && callee) {
+            std::string import = "import [" + meant + "] <- " + std::string(from) + ";";
+            size_t top = engine.getManager().allFiles()[currentModule].start;
+            std::vector<Edit> edits{{Span{top, top}, import + "\n"}};
+            if (meant != name) edits.push_back({id.span, meant});
+            std::string why = meant != name ? "cherimoya uses '" + meant + "' for " + (meant == "scan" ? "reading" : meant == "open" ? "opening a file" : "printing") + " instead of '" + name + "' as follows: " + import : "cherimoya requires '" + name + "' to be imported before it's used, please write '" + import + "'";
+            engine.printError(codes::undeclaredName, why, id.span, {}, {{"Import '" + meant + "'", edits}});
+            return context.semaError;
+        }
         engine.printError(codes::undeclaredName, "cherimoya requires names to be declared before they're used, please declare '" + name + "' with 'let " + name + " <- ...;'", id.span);
         return context.semaError;
     }
@@ -240,7 +251,8 @@ inline SemaType* Sema::typeOf(Expr& e, SemaType* expected) {
             // a name a variant has, where no binding is nearer, is that variant
             auto& id = static_cast<IdentifierExpr&>(e);
             bool isBuiltin = (id.name == "Some" || id.name == "None") && scope->lookup(id.name) == nullptr;
-            if (!scope->lookupVariants(id.name).empty() || isBuiltin) {
+            bool isExpected = scope->lookup(id.name) == nullptr && isVariantOf(id.name, expected);
+            if (!scope->lookupVariants(id.name).empty() || isBuiltin || isExpected) {
                 auto choice = chooseVariant(id.name, expected, id.span);
                 return choice ? bareVariant(e, *choice) : context.semaError;
             }

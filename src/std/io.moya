@@ -1,0 +1,177 @@
+# printing, reading, and files
+
+export [print, printl, fprint, fprintl, scan, scanl, fscan, fscanl, File, open, Mode, IoError, ScanError, stdin, stdout, stderr];
+
+# A file the program has open. One that `open` gives is closed once nothing owns it, and `stdin`, `stdout`, and `stderr` never are.
+type File <- [number :: i64, isClosing :: bool, held :: arr[mut i8u], start :: i64u, end :: i64u];
+let (f :: File) -> drop -> () {
+    match (f.isClosing) { true -> { _ <- syscall("close", f.number); } false -> { } }
+}
+
+# a file by its number, which holds what's read from it but not yet used
+let (number :: i64, isClosing :: bool) -> fileOf -> (f :: File) { [number <- number, isClosing <- isClosing, held <- room(0), start <- 0, end <- 0] -| }
+let (n :: i64u) -> room -> (xs :: arr[mut i8u]) { arr[n, mut i8u](0) -| }
+
+let stdin :: mut File <- fileOf(0, false);
+let stdout :: File <- fileOf(1, false);
+let stderr :: File <- fileOf(2, false);
+
+# What a file is opened for: reading it, writing it from the start, which makes it if it isn't there, or adding to its end.
+type Mode <- Read | Write | Append;
+
+# Why a file couldn't be opened.
+type IoError <-
+    # Nothing is there by that name.
+    NotFound
+    # The program isn't allowed to.
+    | Denied
+    # It's a folder.
+    | IsFolder
+    # There's no room left.
+    | Full
+    # Anything else, by the number the system gave.
+    | Other[code :: i64];
+
+# Opens a file by its path: `open("notes.txt", Write)`.
+let (path :: arr[i8u], mode :: Mode) -> open -> (f :: Maybe[File, IoError]) {
+    # the system reads a path up to a 0, so it has one at its end and none inside
+    let named <- arr[path.len() + 1, mut i8u](0);
+    repeat (i) <- [i64u(0), ..., <path.len()] {
+        match (path[i] = 0) { true -> { (None <- [NotFound]) -| open } false -> { } }
+        named[i] <- path[i];
+    }
+    # what to open it for, and that it's closed in a program this one starts
+    let flags :: i64 <- match (mode) { Read -> { 0 -| } Write -> { 1 + 64 + 512 -| } Append -> { 1 + 64 + 1024 -| } };
+    let answer <- syscall("openat", -100, named, flags + 524288, 420);
+    match (answer >= 0) {
+        true -> {
+            fileOf(answer, true) -| open
+        }
+        false -> { }
+    }
+    let why :: IoError <- match (-answer) { 2 -> { NotFound -| } 13 -> { Denied -| } 21 -> { IsFolder -| } 28 -> { Full -| } _ -> { (Other <- [code <- -answer]) -| } };
+    (None <- [why]) -|
+}
+
+# Prints a value's text, then `end`, which is nothing unless it's given: `print("x is {x}")`, or `print(x, end <- ", ")`.
+let [T :: Printable] (x :: T, end :: arr[i8u] <- arr[i8u]("")) -> print -> () { send(1, "{x}{end}"); }
+
+# Prints a value's text on a line of its own.
+let [T :: Printable] (x :: T) -> printl -> () { send(1, "{x}\n"); }
+
+# Writes a value's text to a file, then `end`: `fprint(log, x)`.
+let [T :: Printable] (f :: File, x :: T, end :: arr[i8u] <- arr[i8u]("")) -> fprint -> () { send(f.number, "{x}{end}"); }
+
+# Writes a value's text to a file on a line of its own.
+let [T :: Printable] (f :: File, x :: T) -> fprintl -> () { send(f.number, "{x}\n"); }
+
+# gives all of some bytes to a file, by its number, where the system can take only some at a time, or be interrupted, which it answers with -4, before it takes any
+let (file :: i64, bytes :: arr[i8u]) -> send -> () {
+    let sent :: mut i64u <- 0;
+    repeat (sent < bytes.len()) {
+        let answer <- syscall("write", file, bytes[sent, ...]);
+        let isWritten <- answer > 0 || answer = -4;
+        assert (isWritten);
+        match (answer > 0) { true -> { sent +<- i64u(answer); } false -> { } }
+    }
+}
+
+# Why a scan has no values: what was there wasn't in its format, or there was nothing left to read.
+type ScanError <- Unmatched | Ended;
+
+## Reads values from `stdin` in a format, where each value says its type, and a space matches any whitespace, so `scan("{x :: i64}, {y :: i64}")` reads `3, 4` as `Some[[x <- 3, y <- 4]]`, and `scanl` reads a whole line. `fscan` and `fscanl` read a file. A string in the format is a word, or the rest of the line when it's last in `scanl`, and a `scanl` that doesn't match skips the rest of its line.
+let (format :: arr[i8u]) -> scan -> (r :: Maybe[bool, ScanError]) { (None <- [Unmatched]) -| }
+let (format :: arr[i8u]) -> scanl -> (r :: Maybe[bool, ScanError]) { (None <- [Unmatched]) -| }
+let (f :: peek mut File, format :: arr[i8u]) -> fscan -> (r :: Maybe[bool, ScanError]) { (None <- [Unmatched]) -| }
+let (f :: peek mut File, format :: arr[i8u]) -> fscanl -> (r :: Maybe[bool, ScanError]) { (None <- [Unmatched]) -| }
+
+## what a scan is made of, which the compiler calls for each part of its format
+
+# the next byte of a file, without using it up, or -1 at its end, where what's read is kept in the file for later
+let (f :: peek mut File) -> nextByte -> (b :: i64) {
+    match (f.start < f.end) { true -> { i64(f.held[f.start]) -| nextByte } false -> { } }
+    match (f.held.len() = 0) { true -> { f.held <- room(65536); } false -> { } }
+    repeat (true) {
+        let answer <- syscall("read", f.number, f.held);
+        match {
+            (answer > 0) -> {
+                f.start <- 0;
+                f.end <- i64u(answer);
+                i64(f.held[0]) -| nextByte
+            }
+            (answer = 0) -> { -1 -| nextByte }
+            _ -> { assert (answer = -4); }
+        }
+    }
+    -1 -|
+}
+
+# whether a byte is a space, a tab, a carriage return, or, when lines count, a new line
+let (b :: i64, isLines :: bool) -> isSpace -> (r :: bool) { b = 32 || b = 9 || b = 13 || (isLines && b = 10) -| }
+
+# uses up the whitespace at the start of what's left
+let (f :: peek mut File, isLines :: bool) -> skipSpaces -> () {
+    repeat (isSpace(nextByte(f), isLines)) { f.start +<- 1; }
+}
+
+# whether there's nothing left but whitespace, which a scan that reads nothing reports
+let (f :: peek mut File) -> isEnded -> (r :: bool) {
+    skipSpaces(f, true);
+    nextByte(f) = -1 -|
+}
+
+# matches a piece of a format, where a space matches any whitespace, and any other byte itself
+let (f :: peek mut File, piece :: arr[i8u]) -> matchPiece -> (r :: bool) {
+    repeat (b) <- piece {
+        match (b = 32) {
+            true -> { skipSpaces(f, true); }
+            false -> {
+                match (nextByte(f) != i64(b)) { true -> { false -| matchPiece } false -> { } }
+                f.start +<- 1;
+            }
+        }
+    }
+    true -|
+}
+
+# the text of one value in a format: what's before stop, a byte, before whitespace when it's -1, or before the end of the line when it's -2, where a value that isn't a string has the spaces around it skipped
+let (f :: peek mut File, stop :: i64, isTrimmed :: bool) -> word -> (t :: arr[i8u]) {
+    match (isTrimmed) { true -> { skipSpaces(f, false); } false -> { } }
+    let made :: mut arr[mut i8u] <- room(16);
+    let count :: mut i64u <- 0;
+    repeat (true) {
+        let b <- nextByte(f);
+        let isLineEnd <- b = 10 || b = 13;
+        let isStopped <- b = -1 || isLineEnd || match (stop) { -1 -> { isSpace(b, true) -| } -2 -> { false -| } _ -> { b = stop -| } };
+        match (isStopped) { true -> { -| repeat } false -> { } }
+        match (count = made.len()) {
+            true -> {
+                let wider :: arr[mut i8u] <- room(count * 2);
+                repeat (i) <- [i64u(0), ..., <count] { wider[i] <- made[i]; }
+                made <- wider;
+            }
+            false -> { }
+        }
+        made[count] <- i8u(b);
+        count +<- 1;
+        f.start +<- 1;
+    }
+    # trailing spaces aren't part of a number
+    match (isTrimmed) { true -> { repeat (count > 0 && isSpace(i64(made[count - 1]), false)) { count -<- 1; } } false -> { } }
+    let whole :: arr[mut i8u] <- room(count);
+    repeat (i) <- [i64u(0), ..., <count] { whole[i] <- made[i]; }
+    whole -|
+}
+
+# uses up the end of a line, after any spaces, which scanl needs, where the file's end is one too
+let (f :: peek mut File) -> endLine -> (r :: bool) {
+    skipSpaces(f, false);
+    let b <- nextByte(f);
+    match (b = 10 || b = -1) { true -> { match (b = 10) { true -> { f.start +<- 1; } false -> { } } true -| endLine } false -> { false -| endLine } }
+}
+
+# uses up the rest of a line, which a scanl that didn't match does, so the next one starts at a line of its own
+let (f :: peek mut File) -> skipLine -> () {
+    repeat (nextByte(f) != -1 && nextByte(f) != 10) { f.start +<- 1; }
+    match (nextByte(f) = 10) { true -> { f.start +<- 1; } false -> { } }
+}

@@ -216,7 +216,7 @@ inline SemaType* Sema::checkConstruct(ConstructExpr& construct, SemaType* expect
     }
     SemaType* defined = definedType(name);
     // a name that's a variant of the sum expected is that variant, even when a type has the name too, like a product a variant holds
-    bool isVariant = !scope->lookupVariants(name).empty() || name == "Some" || name == "None";
+    bool isVariant = !scope->lookupVariants(name).empty() || name == "Some" || name == "None" || (defined == nullptr && isVariantOf(name, expected));
     if (isVariant && (defined == nullptr || isVariantOf(name, expected))) {
         auto choice = chooseVariant(name, expected, target.span);
         if (!choice) {

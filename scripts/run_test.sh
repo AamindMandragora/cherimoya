@@ -29,7 +29,7 @@ for LEVEL in -O0 -O3; do
         exit 1
     fi
     # runs it with a time limit, so a loop that never ends fails the test instead of hanging the run, and compares the exit code, which is only checked, never fatal, so set -e is off
-    timeout 30 "${RUNNER[@]}" "$OUT/$NAME" 2> "$OUT/$NAME.stderr"
+    timeout 30 "${RUNNER[@]}" "$OUT/$NAME" < <(sed -n 's/^# input: //p' "$TEST") > "$OUT/$NAME.stdout" 2> "$OUT/$NAME.stderr"
     ACTUAL=$?
     if [ "$ACTUAL" -eq 124 ]; then
         echo "$TEST: timed out after 30 seconds at $LEVEL"
@@ -38,6 +38,11 @@ for LEVEL in -O0 -O3; do
     if [ "$ACTUAL" -ne "$EXPECTED" ]; then
         echo "$TEST: expected $EXPECTED at $LEVEL, got $ACTUAL"
         cat "$OUT/$NAME.stderr"
+        exit 1
+    fi
+    # a test that reads names each line it reads on a "# input: line" line, and one that prints each line it prints on a "# prints: line" line, and has to print exactly those
+    if ! diff <(sed -n 's/^# prints: //p' "$TEST") "$OUT/$NAME.stdout"; then
+        echo "$TEST: printed something else at $LEVEL"
         exit 1
     fi
     # a test that traps has to trap for the reason it names, not just any reason

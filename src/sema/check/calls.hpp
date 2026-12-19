@@ -387,6 +387,8 @@ inline SemaType* Sema::checkCall(Expr& call, Expr& callee, const std::vector<Arg
     }
     if (SemaType* made = checkMaker(call, callee, args, expected, span)) return made;
     if (SemaType* read = checkInput(call, callee, args, expected, span)) return read;
+    if (SemaType* answer = checkSyscall(call, callee, args, span)) return answer;
+    if (SemaType* read = checkScan(call, callee, args, span)) return read;
     // a binding by the name is what's called, and isn't a function
     Symbol* bound = callee.kind == ExprKind::Identifier ? scope->lookup(static_cast<IdentifierExpr&>(callee).name) : nullptr;
     bool isBound = bound && bound->kind != SymbolKind::Function;

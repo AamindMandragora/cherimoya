@@ -106,14 +106,19 @@ inline llvm::Value* Codegen::emitArguments(Symbol* function, std::vector<Expr*> 
         }
         // a default that owns something and goes to an input that borrows it is the call's temporary, freed with the rest of its statement's
         auto& input = function->function->inputs[i];
-        args.push_back(emitCall(defaults[&input], args));
+        llvm::Value* made = emitCall(defaults[&input], args);
+        args.push_back(made);
         SemaType* type = unview(params[i]);
         if (asView(params[i])) {
             llvm::AllocaInst* held = makeAlloca(lower(type), "default");
             irbuilder.CreateStore(args.back(), held);
             args.back() = held;
         }
-        if (owns(type) && !input.decl->isOwned && !temporaries.empty()) temporaries.back().push_back({args.back(), type, false});
+        // a default that's another input, or part of one, is that input's to free
+        Expr& written = *const_cast<Expr*>(stripped(input.fallback.get()));
+        bool isMade = sema.variantOf(&written) || sema.wrapsOf(&written) || sema.widenedTo(&written);
+        bool isBorrowed = !isMade && (written.kind == ExprKind::Identifier || written.kind == ExprKind::Index || viewCallee(written));
+        if (owns(type) && !input.decl->isOwned && !isBorrowed && !temporaries.empty()) temporaries.back().push_back({made, type, false});
     }
     // each view input's guards follow the inputs, where a default's have none
     std::vector<llvm::Value*> guards;

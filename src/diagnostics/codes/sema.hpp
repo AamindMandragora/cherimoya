@@ -428,4 +428,6 @@ inline constexpr Code notShown{"S159", "5.8"};
 inline constexpr Code dropShape{"S160", "4.10"};
 // a value with a drop is never copied
 inline constexpr Code dropCopied{"S161", "4.10"};
+// a scan's format is written where it's called, with a name and a type for each value
+inline constexpr Code scanFormat{"S162", "8"};
 }

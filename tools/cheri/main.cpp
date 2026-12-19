@@ -520,7 +520,8 @@ struct Built {
 };
 static std::optional<Built> buildModule(const Options& options, Checked& checked, const std::string& stem, const std::vector<Test>& tests = {}) {
     // the machine to build for, which decides the debug format, CodeView for Windows' MSVC debuggers and DWARF everywhere else
-    llvm::Triple triple(options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : options.triple);
+    // a short name, aarch64-linux-gnu, is spelled out, so its system is found
+    llvm::Triple triple(llvm::Triple::normalize(options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : options.triple));
     DebugOptions debugOptions{options.debug, options.input, options.level != '0', triple.isWindowsMSVCEnvironment(), triple.isOSBinFormatELF()};
     Built built;
     // sets up the machine to build for, which how values are laid out, the optimizer, and every output after it depend on, with every target available for cross-compiling
@@ -528,6 +529,8 @@ static std::optional<Built> buildModule(const Options& options, Checked& checked
     llvm::InitializeAllTargets();
     llvm::InitializeAllTargetMCs();
     llvm::InitializeAllAsmPrinters();
+    // a system call is written as assembly
+    llvm::InitializeAllAsmParsers();
     std::string error;
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, error);
     if (!target) {
@@ -546,6 +549,10 @@ static std::optional<Built> buildModule(const Options& options, Checked& checked
     built.codegen = std::make_unique<Codegen>(stem, checked.manager, *checked.sema, debugOptions);
     built.codegen->target(triple, built.machine->createDataLayout());
     built.module = built.codegen->generate(checked.program.units(), tests);
+    if (built.codegen->usesSystem && !Codegen::isSystemKnown(triple)) {
+        llvm::errs() << "cheri: cherimoya doesn't support std.io on " << triple.str() << " yet, only on Linux on x86-64 and ARM64\n";
+        return std::nullopt;
+    }
     // broken IR is a codegen bug, so it's printed along with what's wrong with it before anything else touches it
     if (llvm::verifyModule(*built.module, &llvm::errs())) {
         llvm::errs() << *built.module << '\n';

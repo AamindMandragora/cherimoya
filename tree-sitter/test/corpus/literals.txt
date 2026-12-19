@@ -292,3 +292,27 @@ Values in strings
           (interpolation
             (identifier)))))))
 
+================================================================================
+A value in a string with its type
+================================================================================
+
+scan("{x :: i64}, {name :: arr[i8u]}");
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (expressionStatement
+    (callExpression
+      callee: (identifier)
+      arguments: (argumentList
+        (string
+          (interpolation
+            (identifier)
+            type: (namedType
+              name: (builtinType)))
+          (interpolation
+            (identifier)
+            type: (handleType
+              type: (namedType
+                name: (builtinType)))))))))
+

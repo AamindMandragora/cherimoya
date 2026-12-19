@@ -204,6 +204,14 @@ inline void Sema::checkBody(FnDecl& fn) {
             if (p.fallback) checkDefault(*p.fallback, type);
             // a scoped input is freed wherever it isn't moved, like a binding, and an unscoped one has to be moved on
             bool isTakenOver = isTaking(p) && owns(type);
+            // another input given by default to one that takes it over would be freed twice
+            const Expr* given = p.fallback.get();
+            while (given && given->kind == ExprKind::Ann) given = static_cast<const AnnExpr*>(given)->expr.get();
+            bool isPlace = given && !variantOf(given) && (given->kind == ExprKind::Identifier || given->kind == ExprKind::Index);
+            if (isTakenOver && isPlace && !isPoisoned(given->type)) {
+                std::string name = textOf(given->span);
+                engine.printError(codes::moveBorrowed, "cherimoya requires a default to make its own value for an input that takes it over, please make '" + std::string(p.name.text) + "' borrow it instead, as ':: " + type->toString() + "', since '" + name + "' already has an owner", given->span);
+            }
             auto param = makeSymbol(p.name.text, SymbolKind::Param, type, mutabilityOf(p.type.get(), type), tokSpan(p.name), isTakenOver);
             param->isScoped = isTakenOver && !isUnscoped(p);
             if (isTakenOver && isUnscoped(p)) facts.mustMove.insert(param);

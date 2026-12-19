@@ -1,0 +1,26 @@
+# exit: 0
+# input: 3,   4
+# input: name: Ada Lovelace
+# input:  2.5 né
+# input:  true
+# input: 300 and more
+# input:   -7
+# prints: sum 7
+# prints: hi Ada Lovelace!
+# prints: [f <- 2.5, w <- "né", b <- true]
+# prints: fourth: Unmatched
+# prints: [n <- -7]
+# prints: sixth: Ended
+# checks scan and scanl reading stdin in a format, where a scanl that doesn't match skips the rest of its line
+
+import [scan, scanl, printl, stdin, fscanl] <- std.io;
+
+let () -> start -> (code :: i64) {
+    match (scanl("{x :: i64}, {y :: i64}")) { Some[[x, y]] -> { printl("sum {x + y}"); } None[e] -> { printl("first: {e}"); } }
+    match (scanl("name: {name :: arr[i8u]}")) { Some[[name]] -> { printl("hi {name}!"); } None[e] -> { printl("second: {e}"); } }
+    match (scan("{f :: f64} {w :: arr[rune]} {b :: bool}")) { Some[r] -> { printl(r); } None[e] -> { printl("third: {e}"); } }
+    match (scanl("{n :: i8}")) { Some[r] -> { printl(r); } None[e] -> { printl("fourth: {e}"); } }
+    match (fscanl(stdin, "{n :: i8}")) { Some[r] -> { printl(r); } None[e] -> { printl("fifth: {e}"); } }
+    match (scanl("{n :: i8}")) { Some[r] -> { printl(r); } None[e] -> { printl("sixth: {e}"); } }
+    0 -|
+}

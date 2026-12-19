@@ -8,6 +8,8 @@
 #include "check/text.hpp"
 #include "check/expressible.hpp"
 #include "check/input.hpp"
+#include "check/system.hpp"
+#include "check/scan.hpp"
 #include "check/habits.hpp"
 #include "check/types.hpp"
 #include "check/definitions.hpp"

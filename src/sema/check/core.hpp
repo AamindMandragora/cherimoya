@@ -86,6 +86,27 @@ struct PackLayout {
 
 // sema resolves every name to its symbol and gives every expression a type, writing both straight into the AST
 class Sema {
+public:
+    // what a scan reads: its format's pieces, the function reading each value and whether it's a string, which reads a word, the file, as a place or stdin, whether it reads a whole line, and std.io's isEnded, matchPiece, word, endLine, and skipLine
+    struct ScanCall {
+        std::vector<std::string> pieces;
+        std::vector<Symbol*> readers;
+        std::vector<bool> isWords;
+        Expr* file = nullptr;
+        Symbol* input = nullptr;
+        bool isLine = false;
+        std::vector<Symbol*> parts;
+    };
+
+    // a request a standard module can make of the system: its name, its inputs, and its number on x86-64 and ARM64 Linux
+    struct SystemCall {
+        const char* name;
+        const char* inputs;
+        int x86;
+        int arm64;
+    };
+
+private:
     TypeContext context;
     DiagnosticEngine& engine;
     // every symbol lives here, so the pointers in scopes and identifiers never dangle
@@ -280,6 +301,10 @@ private:
     // the functions that make a type from a literal, by the type and whether the literal is a float, and the one each literal or call of fromInt or fromFloat is made by
     std::map<std::pair<const SemaType*, bool>, Symbol*> makers;
     std::unordered_map<const Expr*, Symbol*> madeBy;
+    // the system call each syscall makes
+    std::unordered_map<const Expr*, const SystemCall*> systemCalls;
+    // what each scan reads
+    std::unordered_map<const Expr*, ScanCall> scanCalls;
     NamedSemaType* intExpressible = nullptr;
     NamedSemaType* floatExpressible = nullptr;
     NamedSemaType* integerProtocol = nullptr;
@@ -657,6 +682,15 @@ private:
     Symbol* readerOf(SemaType* type, Span span);
     SemaType* checkInput(Expr& call, Expr& callee, const std::vector<Argument>& args, SemaType* expected, Span span);
 
+    // asking the system for something, in check/system.hpp
+    static const SystemCall* systemCall(std::string_view name);
+    SemaType* checkSyscall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span);
+    std::string_view standardModuleOf(std::string_view name) const;
+
+    // reading values in a format, in check/scan.hpp
+    Scope* ioScope();
+    SemaType* checkScan(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span);
+
     // strings with values in them, and the show that makes each value's text, in check/text.hpp
     SemaType* textType();
     bool isBuiltinShown(SemaType* type);
@@ -1012,6 +1046,16 @@ public:
     Symbol* makerFor(const Expr* e) const {
         auto found = madeBy.find(e);
         return found == madeBy.end() ? nullptr : found->second;
+    }
+    // what a scan reads, or null for any other expression
+    const ScanCall* scanCallOf(const Expr* e) const {
+        auto found = scanCalls.find(e);
+        return found == scanCalls.end() ? nullptr : &found->second;
+    }
+    // the system call a syscall makes, or null for any other expression
+    const SystemCall* systemCallOf(const Expr* e) const {
+        auto found = systemCalls.find(e);
+        return found == systemCalls.end() ? nullptr : found->second;
     }
     // what kind of string a type holds, by its elements, or null when it isn't one
     SemaType* elementOfString(SemaType* type) const { return const_cast<Sema*>(this)->stringElement(type); }

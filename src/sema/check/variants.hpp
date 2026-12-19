@@ -48,6 +48,13 @@ inline std::optional<Sema::VariantChoice> Sema::chooseVariant(std::string_view n
     for (auto& choice : choices) {
         if (choice.type == expected) return chosen(choice);
     }
+    // the sum expected has it, though it isn't in scope, like a module's Mode where its function takes one
+    if (choices.empty() && isVariantOf(name, expected)) {
+        SumSemaType* sum = asSum(expected);
+        size_t index = *sum->variant(name);
+        if (Symbol* symbol = sum->variants[index].symbol) uses.push_back({span, symbol, false});
+        return VariantChoice{expected, sum, index, sum->variants[index].symbol};
+    }
     // a generic sum's variant is of the copy expected, Nil where a List[i64] goes
     if (NamedSemaType* wanted = asNamed(expected); wanted && wanted->origin) {
         for (auto& choice : choices) {

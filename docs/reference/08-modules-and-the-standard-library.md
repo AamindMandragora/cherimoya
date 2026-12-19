@@ -35,6 +35,7 @@
 | Module or area | Holds |
 |---|---|
 | `std.float` | `isNan`, square roots and the other float functions, and the IEEE comparisons |
+| `std.io` | `print`, `printl`, `scan`, `scanl`, files with `open`, `fprint`, `fprintl`, `fscan`, and `fscanl`, and `stdin`, `stdout`, and `stderr` |
 | `std.unsafe` | `Raw[T]`, bit reinterpretation, pointer/address conversions |
 | `std.mem` | allocators |
 | collections | `List`, `Map` |

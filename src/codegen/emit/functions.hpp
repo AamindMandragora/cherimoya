@@ -43,7 +43,8 @@ inline void Codegen::declare(FnDecl& fn, std::string prefix) {
         auto& input = fn.inputs[i];
         if (!input.fallback) continue;
         std::vector<llvm::Type*> before(type->param_begin(), type->param_begin() + i);
-        auto defaultType = llvm::FunctionType::get(type->getParamType(i), before, false);
+        // a default gives the value, which an input that borrows it is lent by the call
+        auto defaultType = llvm::FunctionType::get(lower(unview(static_cast<FunctionSemaType*>(fn.decl->type)->params[i])), before, false);
         defaults[&input] = llvm::Function::Create(defaultType, llvm::Function::InternalLinkage, name + "." + std::string(input.name.text) + "<-", *module);
         collectExpr(*input.fallback, name);
     }
@@ -185,7 +186,7 @@ inline void Codegen::defineDefault(FnDecl& fn, size_t index) {
     llvm::Function* f = defaults[&fn.inputs[index]];
     irbuilder.SetInsertPoint(llvm::BasicBlock::Create(context, "definition", f));
     auto& params = static_cast<FunctionSemaType*>(fn.decl->type)->params;
-    beginFunction(f, params[index], {params.begin(), params.begin() + index}, fn.inputs[index].fallback->span);
+    beginFunction(f, unview(params[index]), {params.begin(), params.begin() + index}, fn.inputs[index].fallback->span);
     for (size_t i = 0; i < index; i++) {
         Symbol* symbol = fn.inputs[i].decl;
         (f->args().begin() + i)->setName(symbol->name);

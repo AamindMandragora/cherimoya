@@ -1,0 +1,40 @@
+# checks files: writing, adding to, and reading one back with fscanl, where each closes once nothing owns it, and the reasons a file can't be opened
+
+import [open, fprint, fprintl, fscan, fscanl, File] <- std.io;
+
+type Point <- [x :: i64, y :: i64];
+let (s :: arr[i8u]) -> input -> (p :: Maybe[Point]) {
+    let n :: Maybe[i64] <- input(s);
+    match (n) { Some[v] -> { [v, -v] -| input } None -> { } }
+    None -|
+}
+
+let path <- "io_test_scratch.txt";
+
+@test
+let () -> roundTrip -> () {
+    match (open(path, Write)) {
+        Some[f] -> { fprintl(f, "1, 2"); fprint(f, "words here", end <- "\n"); }
+        None[e] -> { assert (false); }
+    }
+    match (open(path, Append)) { Some[f] -> { fprintl(f, "7 2.5"); fprintl(f, "x"); } None[e] -> { assert (false); } }
+    let opened <- open(path, Read);
+    match (opened) {
+        Some[f] -> {
+            let reading :: mut File <- f;
+            match (fscanl(reading, "{a :: i64}, {b :: i8u}")) { Some[r] -> { assert (r.a = 1 && r.b = 2); } None[e] -> { assert (false); } }
+            match (fscanl(reading, "{line :: arr[i8u]}")) { Some[[line]] -> { assert (line = "words here"); } None[e] -> { assert (false); } }
+            match (fscan(reading, "{p :: Point} {g :: f32}")) { Some[r] -> { assert (r.p.y = -7 && r.g = 2.5); } None[e] -> { assert (false); } }
+            match (fscanl(reading, "{n :: i64}")) { Some[r] -> { assert (false); } None[e] -> { assert ("{e}" = "Unmatched"); } }
+            match (fscanl(reading, "{n :: i64}")) { Some[r] -> { assert (false); } None[e] -> { assert ("{e}" = "Ended"); } }
+        }
+        None[e] -> { assert (false); }
+    }
+}
+
+@test
+let () -> reasons -> () {
+    match (open("/no/such/folder/file", Read)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "NotFound"); } }
+    match (open("/", Write)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "IsFolder"); } }
+    match (open("a\0b", Read)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "NotFound"); } }
+}

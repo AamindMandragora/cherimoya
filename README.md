@@ -77,7 +77,7 @@ Cherimoya is early. What works today:
 
 - **A language server**, `cheri lsp`, with extensions for VS Code, Emacs, and Zed, where Zed reads programs with a tree-sitter grammar that follows cheri's parser exactly: diagnostics as you type, highlighting by meaning, hover with the documentation your comments give a name, where a `##` documents every declaration below it up to a blank line, go to definition, references, rename, an outline, completion ranked by the type a position expects, signature help, quick fixes for the mistakes that have one, which `cheri check --fix` applies from the command line too, and inlay hints: the types cherimoya inferred, the input each argument goes to, the defaults a call leaves out, the type of each step of a pipe spread over lines, and the name of a long function at its closing brace, along with a Run test lens above every test in a `.toya` file.
 
-Not yet: printing, joining strings, comprehensions and folds, closures and functions as values, most of stdcheri, and verification with Z3.
+Not yet: joining strings with an operator, comprehensions and folds, closures and functions as values, most of stdcheri, and verification with Z3.
 
 ## Building
 

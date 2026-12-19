@@ -1,0 +1,19 @@
+# exit: 0
+# prints: 1 and [1, 2]
+# prints: hé, 2.5, [x <- 1]
+# prints: 0 1 2 
+# checks std.io's print and printl, which ask the system itself to write
+
+import [print, printl] <- std.io;
+
+type P <- [x :: i64];
+let () -> start -> (code :: i64) {
+    let p :: P <- [x <- 1];
+    printl("{1} and {[1, 2]}");
+    print("hé", end <- ", ");
+    print(2.5, ", ");
+    printl(p);
+    repeat (i) <- [0, ..., <3] { print(i, end <- " "); }
+    print("\n");
+    0 -|
+}
