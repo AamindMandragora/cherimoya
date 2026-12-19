@@ -250,6 +250,8 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S160](S160.md) | A drop has the wrong shape |
 | [S161](S161.md) | A value with a drop would be copied |
 | [S162](S162.md) | A scan's format is wrong |
+| [S163](S163.md) | A function's written effects leave one out |
+| [S164](S164.md) | What's written as an effect isn't one |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |

@@ -859,3 +859,26 @@ type Numeric[T] <- Arithmetic & Ordered;
         (identifier))
       (namedType
         (identifier)))))
+
+================================================================================
+Effects written after a function's name
+================================================================================
+
+let (n :: i64) -> loud -> io & alloc () { }
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (functionDeclaration
+    parameters: (parameterList
+      (parameter
+        name: (identifier)
+        type: (namedType
+          name: (builtinType))))
+    name: (identifier)
+    effects: (effects
+      (identifier)
+      (identifier))
+    outputs: (parameterList)
+    body: (block)))
+

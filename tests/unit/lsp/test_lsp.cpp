@@ -595,6 +595,11 @@ TEST_CASE("LSP: modules", "[lsp]") {
     CHECK(diagnostics(document).empty());
     auto opened = definition(document, offsetOf(text, "area(c)"));
     CHECK(stringOf(opened, "uri") == "file:///p/shapes.moya");
+    // a module's name in an import opens its file at the start, a standard one too
+    auto module = definition(document, offsetOf(text, "shapes;"));
+    CHECK(stringOf(module, "uri") == "file:///p/shapes.moya");
+    CHECK(module.getAsObject()->getObject("range")->getObject("start")->getInteger("line") == 0);
+    CHECK(stringOf(definition(document, offsetOf(text, "float;")), "uri").find("float.moya") != std::string::npos);
     auto* start = opened.getAsObject()->getObject("range")->getObject("start");
     CHECK(start->getInteger("line") == 4);
     CHECK(start->getInteger("character") == 21);

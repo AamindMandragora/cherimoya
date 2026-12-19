@@ -110,6 +110,7 @@ inline SemaType* Sema::callOperator(const void* at, Expr& call, Span spelled, Sy
     if (&definition == broken) return context.semaError;
     uses.push_back({spelled, &definition, false});
     operatorCalls[at] = &definition;
+    callsFunction(&definition);
     auto& signature = static_cast<FunctionSemaType&>(*definition.type);
     std::vector<Argument> args;
     std::vector<std::optional<size_t>> slots;

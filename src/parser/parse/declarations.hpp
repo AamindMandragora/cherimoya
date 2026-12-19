@@ -84,6 +84,13 @@ inline std::unique_ptr<FnDecl> Parser::parseFnDecl(const Token& start, bool memb
     if (!isFnName(name)) expected(codes::signatureShape, "a function name (an identifier or an overloadable operator) in 'let (inputs) -> name -> (outputs) { body }'", name);
     if (name.kind != TokenKind::RArrow) advance();
     expect(codes::signatureShape, TokenKind::RArrow, "'->' after the function's name in 'let (inputs) -> name -> (outputs) { body }'");
+    // its effects, which are worked out when they aren't written, -> io & alloc (outputs)
+    std::vector<Token> effects;
+    while (peek().kind == TokenKind::Identifier) {
+        effects.push_back(advance());
+        if (peek().kind != TokenKind::Amp) break;
+        advance();
+    }
     expect(codes::signatureShape, TokenKind::LParen, "'(' before the outputs in 'let (inputs) -> name -> (outputs) { body }'");
     auto outputs = parseParamList();
     std::unique_ptr<Expr> obligations = nullptr;
@@ -107,6 +114,7 @@ inline std::unique_ptr<FnDecl> Parser::parseFnDecl(const Token& start, bool memb
     auto fn = std::make_unique<FnDecl>(std::move(generics), std::move(inputs), name, std::move(outputs), std::move(obligations), std::move(body), Span{start.loc, prevEnd()});
     fn->tokens = &tokens;
     fn->first = first;
+    fn->effects = std::move(effects);
     return fn;
 }
 

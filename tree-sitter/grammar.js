@@ -373,9 +373,13 @@ module.exports = grammar({
       '->',
       field('name', $._functionName),
       '->',
+      optional(field('effects', $.effects)),
       field('outputs', $.parameterList),
       optional(seq('wit', '{', field('obligations', $._expression), '}')),
     ),
+
+    // what a function does to the world, written after its name, io & alloc, or pure
+    effects: ($) => seq($.identifier, repeat(seq('&', $.identifier))),
 
     // a function is named by an identifier or an overloadable operator, built-in or extra
     _functionName: ($) => choice($.identifier, $.operatorName),

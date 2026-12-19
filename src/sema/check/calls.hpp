@@ -146,6 +146,7 @@ inline SemaType* Sema::checkDefaultCall(Expr& call, Expr& callee, SemaType* expe
 
 // checks making an array of a length in brackets, arr[n, T](...): n of T's default, n deep copies of a fill, or n uninitialized elements, where n is any unsigned integer, which makes a fixed array when the program knows it when it compiles, and one on the heap when it doesn't, and the fill is borrowed
 inline SemaType* Sema::checkSizedMake(TypeExprExpr& callee, const HandleType& handle, const std::vector<Argument>& args, Span span) {
+    useEffect(effectAlloc);
     for (auto& arg : args) {
         if (arg.name) engine.printError(codes::conversionUnnamed, "cherimoya requires a conversion's value to be unnamed, please remove '" + std::string(arg.name->text) + " <-'", tokSpan(*arg.name), {}, {{"Remove '" + std::string(arg.name->text) + " <-'", {{{arg.name->loc, arg.value->span.start}, ""}}}});
     }
@@ -219,6 +220,7 @@ inline SemaType* Sema::checkSizedMake(TypeExprExpr& callee, const HandleType& ha
 
 // checks making a handle by calling its type: ptr[T](v) puts v on the heap, and arr[T](xs) puts a fixed array's elements there, where what either is made from moves into it, and a length goes in brackets, arr[n, T](fill)
 inline SemaType* Sema::checkMake(TypeExprExpr& callee, HandleSemaType& handle, const std::vector<Argument>& args, Span span) {
+    useEffect(effectAlloc);
     for (auto& arg : args) {
         if (arg.name) engine.printError(codes::conversionUnnamed, "cherimoya requires a conversion's value to be unnamed, please remove '" + std::string(arg.name->text) + " <-'", tokSpan(*arg.name), {}, {{"Remove '" + std::string(arg.name->text) + " <-'", {{{arg.name->loc, arg.value->span.start}, ""}}}});
     }

@@ -193,6 +193,8 @@ inline void Sema::checkBody(FnDecl& fn) {
     size_t saved = owner;
     owner = ++functions;
     bodies.push_back({fn.span, owner});
+    effectOwners.push_back(&fn);
+    if (!copyOf.count(&fn)) effectChecked.push_back(&fn);
     auto savedFresh = std::move(fresh);
     fresh.clear();
     if (fn.body) labels.push_back({fn.body->span, fn.name.text});
@@ -263,6 +265,7 @@ inline void Sema::checkBody(FnDecl& fn) {
         }
     });
     owner = saved;
+    effectOwners.pop_back();
     fresh = std::move(savedFresh);
 }
 
@@ -345,6 +348,7 @@ inline void Sema::check(const std::vector<Unit>& units, Role checked) {
     Scope& global = *scope;
     // a lang item's uses are the prelude's to show, so the language server finds it there
     uses.erase(std::remove_if(uses.begin(), uses.end(), [&](const Use& use) { return langSymbols.count(use.symbol); }), uses.end());
+    inferEffects();
     if (role == Role::Program) checkStart(global);
     // a handle of a known size that never leaves its binding's scope, or a temporary of one, can live on the stack, since nothing outlives the function that made it
     auto fits = [&](const Expr* e) {

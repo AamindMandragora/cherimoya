@@ -715,7 +715,10 @@ inline Symbol* Sema::instantiate(Symbol& generic, const std::vector<std::pair<Se
     const FnDecl& fn = *generic.function;
     auto& params = genericParams[&fn];
     auto key = std::make_pair(&fn, given);
-    if (auto found = instances.find(key); found != instances.end()) return found->second;
+    if (auto found = instances.find(key); found != instances.end()) {
+        callsFunction(found->second);
+        return found->second;
+    }
     std::unique_ptr<FnDecl> copy;
     engine.muted([&] { copy = Parser(*fn.tokens, engine).reparse(fn); });
     std::string name = std::string(fn.name.text) + "[";
@@ -755,6 +758,7 @@ inline Symbol* Sema::instantiate(Symbol& generic, const std::vector<std::pair<Se
     if (std::find(from.begin(), from.end(), currentModule) == from.end()) from.push_back(currentModule);
     pending.push_back(copy.get());
     instances.emplace(key, symbol);
+    callsFunction(symbol);
     copyTrees.push_back(std::move(copy));
     return symbol;
 }

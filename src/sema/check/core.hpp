@@ -27,6 +27,15 @@ struct Use {
     bool isDeclaration;
 };
 
+// every use, which tells what's noted of each as it's added, so a use of a function is a call of it wherever it's made, even in a generic's copy, whose uses are dropped after
+struct Uses : std::vector<Use> {
+    std::function<void(const Use&)> noted;
+    void push_back(const Use& use) {
+        if (noted) noted(use);
+        std::vector<Use>::push_back(use);
+    }
+};
+
 // the type an expression's context wanted, which the language server ranks completions by
 struct Expectation {
     Span span;
@@ -119,7 +128,15 @@ private:
     // every construct a yield could target right now, innermost last
     std::vector<Target> targets;
     // what the language server reads once checking is done: every use of a name, every expected type, every call, every function body, every binding whose type was inferred, every pipe step, and every named scope
-    std::vector<Use> uses;
+    Uses uses;
+    // what each function does to the world, io and alloc, by itself, through what it calls, and all of it, and the functions whose written effects are checked
+    static constexpr unsigned effectIo = 1;
+    static constexpr unsigned effectAlloc = 2;
+    std::vector<const FnDecl*> effectOwners;
+    std::unordered_map<const FnDecl*, unsigned> directEffects;
+    std::unordered_map<const FnDecl*, std::set<const FnDecl*>> callees;
+    std::unordered_map<const FnDecl*, unsigned> effects;
+    std::vector<const FnDecl*> effectChecked;
     std::vector<Expectation> expectations;
     std::vector<Call> calls;
     std::vector<Body> bodies;
@@ -687,6 +704,14 @@ private:
     SemaType* checkSyscall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span);
     std::string_view standardModuleOf(std::string_view name) const;
 
+    // what functions do to the world, in check/effects.hpp
+    void useEffect(unsigned effect);
+    void callsFunction(const Symbol* function);
+    void callsWritten(SemaType* type, bool isShown);
+    std::optional<unsigned> writtenEffects(const FnDecl& fn);
+    void inferEffects();
+    static std::string effectText(unsigned effect);
+
     // reading values in a format, in check/scan.hpp
     Scope* ioScope();
     SemaType* checkScan(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span);
@@ -906,7 +931,11 @@ private:
     }
 
 public:
-    Sema(DiagnosticEngine& e) : engine(e), scope(nullptr), owner(0), functions(0) {}
+    Sema(DiagnosticEngine& e) : engine(e), scope(nullptr), owner(0), functions(0) {
+        uses.noted = [this](const Use& use) {
+            if (!use.isDeclaration && use.symbol && use.symbol->kind == SymbolKind::Function) callsFunction(use.symbol);
+        };
+    }
     Sema(const Sema&) = delete;
 
     void check(const std::vector<Unit>& units, Role checked);
@@ -1046,6 +1075,11 @@ public:
     Symbol* makerFor(const Expr* e) const {
         auto found = madeBy.find(e);
         return found == madeBy.end() ? nullptr : found->second;
+    }
+    // a function's effects as they're written, io & alloc, or pure for none
+    std::string effectsOf(const FnDecl* fn) const {
+        auto found = effects.find(fn);
+        return effectText(found == effects.end() ? 0 : found->second);
     }
     // what a scan reads, or null for any other expression
     const ScanCall* scanCallOf(const Expr* e) const {

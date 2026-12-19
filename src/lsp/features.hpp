@@ -195,7 +195,9 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     // a generic shows its type parameters first, let [T] (a :: T) -> f -> (r :: T)
     std::string generics;
     for (size_t i = 0; i < fn.generics.size(); i++) generics += (i ? ", " : "[") + std::string(fn.generics[i].name.text) + (i + 1 == fn.generics.size() ? "] " : "");
-    return "let " + generics + "(" + inputs + ") -> " + name + " -> (" + outputs + ")";
+    // its effects, worked out or written, which a pure function has none of
+    std::string effects = document.sema.effectsOf(&fn);
+    return "let " + generics + "(" + inputs + ") -> " + name + " -> " + (effects == "pure" ? "" : effects + " ") + "(" + outputs + ")";
 }
 
 // what a user wrote to document a symbol: every ## above its declaration at its level, then the # comments right above it, then a comment at the end of the line it's declared on, each without its marks and the space after them
@@ -539,6 +541,14 @@ inline Value hover(const Document& document, size_t offset) {
 // where the name under the cursor is declared, or null where there's no name
 inline Value definition(const Document& document, size_t offset) {
     const Use* use = useAt(document, offset);
+    // a module's name in an import opens its file, at its start
+    for (auto& [import, found] : document.loaded.modules[0]->imports) {
+        if (import->path.empty() || !found.file) continue;
+        const Token& last = import->path.back();
+        if (offset < import->path.front().loc || offset > last.loc + last.text.size()) continue;
+        size_t start = document.manager.allFiles()[*found.file].start;
+        return locationOf(document, Span{start, start});
+    }
     // a name the prelude declares opens there
     if (use == nullptr) {
         const Token* token = tokenAt(document, offset);

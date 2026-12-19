@@ -30,6 +30,7 @@ inline SemaType* Sema::checkSyscall(Expr& call, Expr& callee, const std::vector<
         }
     }
     systemCalls[&call] = asked;
+    useEffect(effectIo);
     return context.semaI64;
 }
 

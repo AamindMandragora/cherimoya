@@ -97,6 +97,8 @@ inline SemaType* Sema::checkScan(Expr& call, Expr& callee, const std::vector<Arg
     SemaType* why = io->lookupType("ScanError");
     SemaType* result = context.maybeType(record, why);
     for (std::string_view part : {"isEnded", "matchPiece", "word", "endLine", "skipLine"}) made.parts.push_back(io->localFunctions(part).front());
+    for (Symbol* part : made.parts) callsFunction(part);
+    for (Symbol* reader : made.readers) callsFunction(reader);
     if (scanning == 0) scanCalls[&call] = std::move(made);
     return result;
 }

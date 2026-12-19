@@ -430,4 +430,8 @@ inline constexpr Code dropShape{"S160", "4.10"};
 inline constexpr Code dropCopied{"S161", "4.10"};
 // a scan's format is written where it's called, with a name and a type for each value
 inline constexpr Code scanFormat{"S162", "8"};
+// a function's written effects have to include every one it uses
+inline constexpr Code effectMissing{"S163", "6.6"};
+// what's written as an effect has to be one
+inline constexpr Code effectUnknown{"S164", "6.6"};
 }

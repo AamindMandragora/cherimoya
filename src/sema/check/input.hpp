@@ -102,7 +102,10 @@ inline SemaType* Sema::checkInput(Expr& call, Expr& callee, const std::vector<Ar
         return context.semaError;
     }
     if (!asParam(read) && scanning == 0) {
-        if (Symbol* reader = readerOf(read, span)) madeBy[&call] = reader;
+        if (Symbol* reader = readerOf(read, span)) {
+            madeBy[&call] = reader;
+            callsFunction(reader);
+        }
     }
     return context.maybeType(read, context.semaVoid);
 }

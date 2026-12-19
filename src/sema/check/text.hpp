@@ -130,7 +130,12 @@ inline bool Sema::followsString(SemaType* type) {
 
 // checks a string with values in it, which is made when it runs, so each value has to be one that can be shown
 inline SemaType* Sema::checkText(TextExpr& text) {
-    for (auto& value : text.values) requireShown(unview(checkExpr(*value)), value->span);
+    useEffect(effectAlloc);
+    for (auto& value : text.values) {
+        SemaType* type = unview(checkExpr(*value));
+        requireShown(type, value->span);
+        callsWritten(type, true);
+    }
     return textType();
 }
 
@@ -161,6 +166,8 @@ inline SemaType* Sema::checkShowArr(const Expr& call, Expr& value, std::string_v
 inline SemaType* Sema::checkShow(const Expr& call, Expr& value) {
     SemaType* type = value.type ? value.type : checkExpr(value);
     showCalls[&call] = &value;
+    useEffect(effectAlloc);
+    callsWritten(unview(type), true);
     requireShown(unview(type), value.span);
     return textType();
 }

@@ -22,7 +22,10 @@ inline bool Sema::checkStmts(std::vector<std::unique_ptr<Stmt>>& stmts) {
         // whatever owning value the statement made and didn't move is its temporary, freed once the statement is done with it
         size_t mark = fresh.size();
         if (checkStmt(*s)) completes = false;
-        for (size_t j = mark; j < fresh.size(); j++) temporaries.insert(fresh[j]);
+        for (size_t j = mark; j < fresh.size(); j++) {
+            temporaries.insert(fresh[j]);
+            callsWritten(fresh[j]->type, false);
+        }
         fresh.resize(std::min(mark, fresh.size()));
     }
     for (auto& s : stmts) {

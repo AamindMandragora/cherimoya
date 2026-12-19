@@ -101,6 +101,14 @@ TEST_CASE("Sema: std.io", "[sema]") {
     CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> () { } let hs <- arr[3, H]([n <- 1]);") == Codes{"S161"});
     CHECK(moduleCodes("type H <- [n :: i64]; let (h :: H) -> drop -> (n :: i64) { 0 -| }") == Codes{"S160"});
     CHECK(moduleCodes("import [File] <- std.io; let (h :: File) -> drop -> () { }") == Codes{"S160"});
+    // effects are worked out, and checked where they're written, through what a function calls, itself included
+    CHECK(moduleCodes("let (a :: i64, b :: i64) -> add -> pure (r :: i64) { a + b -| } let (n :: i64) -> again -> pure (r :: i64) { match (n = 0) { true -> { 0 -| again } false -> { again(n - 1) -| } } -| }").empty());
+    CHECK(moduleCodes("let (n :: i64) -> label -> pure (s :: arr[i8u]) { \"n is {n}\" -| }") == Codes{"S163"});
+    CHECK(moduleCodes("import [printl] <- std.io; let (n :: i64) -> loud -> alloc () { printl(n); }") == Codes{"S163"});
+    CHECK(moduleCodes("import [printl] <- std.io; let (n :: i64) -> loud -> io & alloc () { printl(n); } let (n :: i64) -> deep -> io & alloc () { loud(n); }").empty());
+    CHECK(moduleCodes("import [print] <- std.io; type P <- [x :: i64]; let (p :: P) -> output -> (s :: arr[i8u]) { print(1); arr[i8u](\"p\") -| } let (p :: P) -> f -> alloc (s :: arr[i8u]) { \"{p}\" -| }") == Codes{"S163"});
+    CHECK(moduleCodes("let (n :: i64) -> f -> io & fast () { }") == Codes{"S164"});
+    CHECK(moduleCodes("let (n :: i64) -> f -> pure & io () { }") == Codes{"S164"});
     // a default that's another input can't go to one that takes it over
     CHECK(moduleCodes("let (a :: arr[i8u], b :: scoped arr[i8u] <- a) -> f -> (n :: i64u) { b.len() -| }") == Codes{"S003"});
     CHECK(moduleCodes("let (a :: arr[i8u], b :: arr[i8u] <- a) -> f -> (n :: i64u) { b.len() -| }").empty());

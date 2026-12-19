@@ -67,6 +67,7 @@ inline SemaType* Sema::checkMadeLiteral(Expr& e, SemaType* expected) {
     if (!maker) return nullptr;
     if (isPoisoned(typeOf(e, literalInput(isFloat)))) return context.semaError;
     madeBy[&e] = maker;
+    callsFunction(maker);
     return expected;
 }
 
@@ -94,6 +95,7 @@ inline SemaType* Sema::checkMaker(Expr& call, Expr& callee, const std::vector<Ar
     if (Symbol* maker = makerOf(type, isFloat)) {
         uses.push_back({callee.span, maker, false});
         madeBy[&call] = maker;
+        callsFunction(maker);
         return type;
     }
     if (isExpressible(type, isFloat)) return type;

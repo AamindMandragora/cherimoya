@@ -2583,6 +2583,21 @@
     }
   },
   {
+    "type": "effects",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "exclusiveBound",
     "named": true,
     "fields": {
@@ -3905,6 +3920,16 @@
         "types": [
           {
             "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "effects": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "effects",
             "named": true
           }
         ]
