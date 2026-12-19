@@ -263,6 +263,7 @@ class Codegen {
     llvm::Value* convertString(const std::vector<Expr*>& args, HandleSemaType& handle, Span span);
     llvm::Value* emitMake(Expr& made, Expr& callee, const std::vector<Expr*>& args, Span span);
     llvm::Value* emitExpr(Expr& e);
+    llvm::Value* emitMade(Expr& e, Symbol* maker);
     llvm::Value* emitValue(Expr& e);
 
     // calls, and the views they yield, in emit/calls.hpp

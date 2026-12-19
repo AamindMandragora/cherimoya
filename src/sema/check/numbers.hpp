@@ -2,7 +2,7 @@
 
 #include "core.hpp"
 
-// the built-in types a number protocol takes, Int, IntU, IntW, IntUW, Integer, Float, FloatN, or Char, narrowest first, where one with a width in its brackets takes only the type of that width
+// the built-in types a number protocol takes, Int, IntU, IntW, IntUW, Integer, Float, FloatN, Floating, or Char, narrowest first, where one with a width in its brackets takes only the type of that width
 inline std::vector<SemaType*> Sema::numberTypes(NamedSemaType* protocol) {
     auto found = numberProtocols.find(protocol);
     if (found == numberProtocols.end()) return {};
@@ -10,10 +10,15 @@ inline std::vector<SemaType*> Sema::numberTypes(NamedSemaType* protocol) {
     std::string_view kind = family->name;
     if (kind == "Char") return {context.semaAscii, context.semaRune};
     std::vector<SemaType*> types;
-    if (kind == "Float" || kind == "FloatN") {
-        std::string end = kind == "FloatN" ? "n" : "";
-        if (bits) return {context.floatType("f" + std::to_string(bits) + end)};
-        for (const char* name : {"f8e4m3", "f8e5m2", "f16", "f16e8m7", "f32", "f64", "f128"}) types.push_back(context.floatType(name + end));
+    if (kind == "Float" || kind == "FloatN" || kind == "Floating") {
+        for (std::string end : {"", "n"}) {
+            if (kind == (end.empty() ? "FloatN" : "Float")) continue;
+            if (bits) {
+                types.push_back(context.floatType("f" + std::to_string(bits) + end));
+                continue;
+            }
+            for (const char* name : {"f8e4m3", "f8e5m2", "f16", "f16e8m7", "f32", "f64", "f128"}) types.push_back(context.floatType(name + end));
+        }
         return types;
     }
     std::vector<std::string> ends{std::string(kind == "IntU" ? "u" : kind == "IntW" ? "w" : kind == "IntUW" ? "uw" : "")};
@@ -89,7 +94,7 @@ inline bool Sema::requireNumber(const Expr& left, SemaType* lhs, const Expr& rig
     const Expr* literal = isLiteral(left) ? &left : isLiteral(right) ? &right : nullptr;
     if (!param || !literal || lhs == rhs || isPoisoned(lhs) || isPoisoned(rhs) || !assumedTypes(param).empty()) return false;
     std::string name = param->toString();
-    std::string protocol = isFloatLiteral(*literal) ? "Float" : "Int";
+    std::string protocol = isFloatLiteral(*literal) ? "FloatExpressible" : "IntExpressible";
     engine.printError(codes::notFollowing, "cherimoya requires '" + name + "' to follow '" + protocol + "' to use " + textOf(literal->span) + " as one, please bound it, like '[" + name + " :: " + protocol + "]'", literal->span);
     return true;
 }
@@ -151,7 +156,17 @@ inline SemaType* Sema::paramLiteral(LiteralNeed need, SemaType* expected) {
     // a refinement of a parameter is checked once the literal is one
     expected = unrefined(expected);
     auto types = assumedTypes(expected);
-    if (types.empty()) return nullptr;
+    if (types.empty()) {
+        // one that's only said to be what a literal can make takes any its function is given, and the type each call picks has to hold it
+        bool isFloat = need.kind == LiteralNeed::Float;
+        if ((!isFloat && need.kind != LiteralNeed::Integer) || !isExpressible(expected, isFloat)) return nullptr;
+        if (!holdsLiteral(literalInput(isFloat), need)) {
+            engine.printError(codes::intLiteralRange, "cherimoya requires " + need.text + " to fit in '" + literalInput(isFloat)->toString() + "' to make a '" + expected->toString() + "' from it, please use a smaller one", need.span);
+            return context.semaError;
+        }
+        literalNeeds[expected].push_back(need);
+        return expected;
+    }
     // a literal of another kind, like 1.5 for an Int or a character for a Float, keeps its own type, which doesn't match
     bool isNumber = asInt(types[0]) || asFloat(types[0]);
     if ((need.kind == LiteralNeed::Character) == isNumber) return nullptr;
@@ -221,7 +236,7 @@ inline std::vector<Sema::LiteralNeed> Sema::needsOf(const SemaType* param, bool 
 // finds the literals a generic's body needs its type parameters to hold, before any call of it picks a type, by checking a copy of it that reports nothing and isn't kept in the program, since a call can come before the body is checked
 inline void Sema::scanLiterals(const FnDecl& fn) {
     auto& params = genericParams[&fn];
-    bool hasNumber = std::any_of(params.begin(), params.end(), [&](Symbol* param) { return param->kind == SymbolKind::Type && !boundedTypes(param).empty(); });
+    bool hasNumber = std::any_of(params.begin(), params.end(), [&](Symbol* param) { return param->kind == SymbolKind::Type && !literalTypes(param).empty(); });
     if (!hasNumber || fn.decl == nullptr || !fn.body || !scanned.insert(&fn).second) return;
     std::unique_ptr<FnDecl> copy;
     engine.muted([&] { copy = Parser(*fn.tokens, engine).reparse(fn); });
@@ -290,7 +305,7 @@ inline bool Sema::chooseNumbers(const FnDecl& fn, const std::vector<Symbol*>& pa
     std::vector<std::pair<Symbol*, std::vector<SemaType*>>> numbers;
     for (Symbol* param : params) {
         if (param->kind != SymbolKind::Type || !bound.types.count(param->type)) continue;
-        if (auto types = boundedTypes(param); !types.empty()) numbers.push_back({param, types});
+        if (auto types = literalTypes(param); !types.empty()) numbers.push_back({param, types});
     }
     if (numbers.empty()) return true;
     scanLiterals(fn);

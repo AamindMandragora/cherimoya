@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <algorithm>
 #include <deque>
 #include <regex>
@@ -274,6 +275,13 @@ private:
     // the calls of outputArr, which show a string by its characters
     std::unordered_set<const Expr*> elementCalls;
     NamedSemaType* showProtocol = nullptr;
+    // the functions that make a type from a literal, by the type and whether the literal is a float, and the one each literal or call of fromInt or fromFloat is made by
+    std::map<std::pair<const SemaType*, bool>, Symbol*> makers;
+    std::unordered_map<const Expr*, Symbol*> madeBy;
+    NamedSemaType* intExpressible = nullptr;
+    NamedSemaType* floatExpressible = nullptr;
+    NamedSemaType* integerProtocol = nullptr;
+    NamedSemaType* floatingProtocol = nullptr;
     std::unordered_map<const SemaType*, Symbol*> equalities;
     // the default written for each type, let () -> default -> (r :: T), and the type each call of default() makes
     std::unordered_map<const SemaType*, Symbol*> writtenDefaults;
@@ -620,6 +628,16 @@ private:
     Symbol* findDerived(const OpInfo& op, const std::vector<Expr*>& operands);
 
     void findComparisons(SemaType* type);
+
+    // what a literal can make, in check/expressible.hpp
+    SemaType* literalInput(bool isFloat);
+    bool isMakerShaped(const FnDecl& fn, FunctionSemaType* type);
+    void declareMaker(FnDecl& fn, Symbol* symbol);
+    Symbol* makerOf(SemaType* type, bool isFloat);
+    bool isExpressible(SemaType* type, bool isFloat);
+    std::vector<SemaType*> literalTypes(Symbol* param);
+    SemaType* checkMadeLiteral(Expr& e, SemaType* expected);
+    SemaType* checkMaker(Expr& call, Expr& callee, const std::vector<Argument>& args, SemaType* expected, Span span);
 
     // strings with values in them, and the show that makes each value's text, in check/text.hpp
     SemaType* textType();
@@ -970,6 +988,11 @@ public:
     Symbol* showOf(SemaType* type) const {
         auto found = shows.find(type);
         return found == shows.end() ? nullptr : found->second;
+    }
+    // the function that makes a literal, or a call of fromInt or fromFloat, a value of a type that has one, or null
+    Symbol* makerFor(const Expr* e) const {
+        auto found = madeBy.find(e);
+        return found == madeBy.end() ? nullptr : found->second;
     }
     // what kind of string a type holds, by its elements, or null when it isn't one
     SemaType* elementOfString(SemaType* type) const { return const_cast<Sema*>(this)->stringElement(type); }

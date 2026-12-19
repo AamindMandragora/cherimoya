@@ -7,8 +7,8 @@ inline void Sema::declareLang(Scope& lang) {
     static const std::unordered_set<std::string_view> items{"Order", "Equatable", "PartiallyOrdered", "Ordered",
         "Addable", "Subtractable", "Multipliable", "Divisible", "Remaindable", "BitAndable", "BitOrable", "BitXorable", "LeftShiftable", "RightShiftable",
         "Negatable", "BitInvertible", "Invertible",
-        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable",
-        "Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Char"};
+        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable", "IntExpressible", "FloatExpressible",
+        "Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Floating", "Char"};
     langEngine.muted([&] {
         langSource.loadString(std::string(preludeSource));
         langTokens = Lexer(langEngine).lex();
@@ -30,10 +30,14 @@ inline void Sema::declareLang(Scope& lang) {
     orderType = asNamed(lang.lookupType("Order"));
     defaultProtocol = asNamed(lang.lookupType("Default"));
     showProtocol = asNamed(lang.lookupType("Printable"));
-    for (const char* name : {"Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Char"}) {
+    for (const char* name : {"Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Floating", "Char"}) {
         NamedSemaType* named = asNamed(lang.lookupType(name));
         numberProtocols[named] = {named, 0};
     }
+    intExpressible = asNamed(lang.lookupType("IntExpressible"));
+    floatExpressible = asNamed(lang.lookupType("FloatExpressible"));
+    integerProtocol = asNamed(lang.lookupType("Integer"));
+    floatingProtocol = asNamed(lang.lookupType("Floating"));
     lengthProtocol = asNamed(lang.lookupType("IntU"));
     partialOrder = context.maybeType(orderType, context.semaVoid);
 }

@@ -294,9 +294,27 @@ inline llvm::Value* Codegen::emitMake(Expr& made, Expr& callee, const std::vecto
     return heapArray(lower(&handle), memory, length);
 }
 
+// a value made from a literal, or by a call of fromInt or fromFloat, by the function written for its type
+inline llvm::Value* Codegen::emitMade(Expr& e, Symbol* maker) {
+    if (e.kind == ExprKind::Call) return callOperator(e, maker, {static_cast<CallExpr&>(e).args[0].value.get()});
+    if (e.kind == ExprKind::Pipe) {
+        auto& pipe = static_cast<PipeExpr&>(e);
+        return callOperator(e, maker, {pipe.op.kind == TokenKind::PipeFwd ? pipe.lhs.get() : pipe.rhs.get()});
+    }
+    // the literal is what the function takes, and its own type is what the function makes
+    bool isNegated = e.kind == ExprKind::Unary;
+    Expr& literal = isNegated ? *static_cast<UnaryExpr&>(e).operand : e;
+    SemaType* made = std::exchange(literal.type, unview(static_cast<FunctionSemaType*>(maker->type)->params[0]));
+    llvm::Value* given = emitValue(literal);
+    literal.type = made;
+    if (isNegated) given = literal.kind == ExprKind::IntLiteral ? irbuilder.CreateNeg(given) : irbuilder.CreateFNeg(given);
+    return callDefinition(maker, {given});
+}
+
 // emits an expression into the current block and returns its value, or null for void and never, which have none, where an owning value nothing moves is its statement's to free
 inline llvm::Value* Codegen::emitExpr(Expr& e) {
-    llvm::Value* value = emitValue(e);
+    Symbol* maker = sema.makerFor(&e);
+    llvm::Value* value = maker ? emitMade(e, maker) : emitValue(e);
     if (auto checks = sema.refinementsOf(&e); checks && value) {
         for (NamedSemaType* refinement : *checks) checkRefinement(value, *refinement, e.span);
     }

@@ -1,0 +1,46 @@
+# checks types of your own made from literals, by fromInt and fromFloat, and generics that use literals without saying they're numbers
+
+type Money <- [cents :: i64];
+let (n :: i128) -> fromInt -> (m :: Money) { [i64(n) * 100] -| }
+let (x :: f128) -> fromFloat -> (m :: Money) { [i64(x * 100.0)] -| }
+let (a :: Money, b :: Money) -> + -> (c :: Money) { [a.cents + b.cents] -| }
+let (a :: Money, n :: i64) -> * -> (c :: Money) { [a.cents * n] -| }
+
+type Big <- [digits :: arr[i64]];
+let (n :: i128) -> fromInt -> (b :: Big) { [arr[i64]([i64(n)])] -| }
+
+let [T :: Addable & IntExpressible] (x :: T) -> next -> (r :: T) { x + 1 -| }
+let [T :: Addable & IntExpressible] (x :: T) -> far -> (r :: T) { x + 300 -| }
+let [T :: Addable & FloatExpressible] (x :: T) -> half -> (r :: T) { x + 0.5 -| }
+let [T :: IntExpressible] (n :: i128, like :: T) -> made -> (r :: T) { fromInt(n) -| }
+
+@test
+let () -> written -> () {
+    let m :: Money <- 5;
+    let owed :: Money <- -2;
+    let part :: Money <- 1.25;
+    assert (m.cents = 500 && owed.cents = -200 && part.cents = 125);
+    assert ((m + 1).cents = 600 && (1 + m).cents = 600 && (m * 3).cents = 1500);
+    let made :: Money <- fromInt(7);
+    assert (made.cents = 700);
+}
+
+@test
+let () -> generic -> () {
+    let m :: Money <- 5;
+    assert (next(m).cents = 600 && next(4) = 5 && next(2.5) = 3.5 && next(i8u(3)) = 4);
+    assert (far(i8(3)) = 303 && half(m).cents = 550 && half(1.5) = 2.0);
+    assert (made(9, m).cents = 900 && made(9, i8(0)) = 9);
+}
+
+# a type that owns memory is freed like any other value made there
+@test
+let () -> owning -> () {
+    let b :: Big <- 12;
+    assert (b.digits[0] = 12);
+    let many :: arr[Big] <- arr[Big]([b]);
+    assert (many.len() = 1);
+}
+
+@test(traps <- "doesn't fit in i8")
+let () -> tooLarge -> () { let n :: i128 <- 300; assert (made(n, i8(0)) = 0); }

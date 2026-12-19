@@ -250,7 +250,7 @@ TEST_CASE("Sema: number protocols", "[sema]") {
     CHECK(semaCodes("let [T :: IntU] (a :: T) -> f -> (r :: T) { a * -1 -| }") == std::vector<std::string>{"S043"});
     CHECK(semaCodes("let [T :: IntU] (a :: T) -> f -> (r :: T) { -a -| }") == std::vector<std::string>{"S148"});
     CHECK(semaCodes("let [T :: Float] (a :: T) -> f -> (r :: bool) { a = nan -| }") == std::vector<std::string>{"S107"});
-    CHECK(firstMessage("let [T :: Numeric] (a :: T) -> f -> (r :: T) { a + 1 -| }") == "cherimoya requires 'T' to follow 'Int' to use 1 as one, please bound it, like '[T :: Int]'");
+    CHECK(firstMessage("let [T :: Numeric] (a :: T) -> f -> (r :: T) { a + 1 -| }") == "cherimoya requires 'T' to follow 'IntExpressible' to use 1 as one, please bound it, like '[T :: IntExpressible]'");
     // a number copies, converts, counts, and is part of a bundle or a string
     CHECK(semaErrors("let [T :: Int, U :: Float] (a :: T) -> f -> (r :: U) { let b <- a; U(a + b) -| } let x :: f32 <- f(2);") == 0);
     CHECK(semaErrors("let [T :: Int] (n :: T) -> f -> (r :: T) { let t :: mut T <- 0; repeat (i) <- [1, ..., n] { t <- t + i; } t -| } let x <- f(4);") == 0);
@@ -333,7 +333,7 @@ TEST_CASE("Sema: refinements over type parameters", "[sema]") {
     CHECK(semaErrors("type Below[N :: i64u] <- i64u {i : i < N}; let a :: Below[4] <- 3;") == 0);
     CHECK(semaErrors("type D[T :: Int] <- [v :: T <- 7, w :: T]; let a :: D[i8] <- [w <- 1];") == 0);
     // it's checked once, over its parameters
-    CHECK(firstMessage("type Small[T] <- T {s : s < 10};") == "cherimoya requires 'T' to follow 'Int' to use 10 as one, please bound it, like '[T :: Int]'");
+    CHECK(firstMessage("type Small[T] <- T {s : s < 10};") == "cherimoya requires 'T' to follow 'IntExpressible' to use 10 as one, please bound it, like '[T :: IntExpressible]'");
     CHECK(semaCodes("type Small[T :: Int] <- T {s : s + 1};") == std::vector<std::string>{"S007"});
     CHECK(semaCodes(small + "let a :: Small[f64] <- 5.0;") == std::vector<std::string>{"S148"});
     // a literal it uses has to fit what it's given
@@ -352,4 +352,29 @@ TEST_CASE("Sema: values in strings", "[sema]") {
     CHECK(semaErrors("let (x :: i64) -> output -> (s :: arr[i8u]) { arr[i8u](\"a\") -| }") == 1);
     // a view of something undeclared is one error
     CHECK(semaErrors("let () -> f -> () { match (s) { a :: peek mut -> { } } }") == 1);
+}
+
+// checks what a literal can make: a number, a type with a fromInt or a fromFloat, and a type parameter bound to be one
+TEST_CASE("Sema: literals for any type", "[sema]") {
+    using Codes = std::vector<std::string>;
+    const std::string money = "type Money <- [c :: i64]; let (n :: i128) -> fromInt -> (m :: Money) { [i64(n)] -| } let (a :: Money, b :: Money) -> + -> (r :: Money) { [a.c + b.c] -| } ";
+    CHECK(semaCodes(money + "let m :: Money <- 5; let b <- m + 1; let c :: Maybe[Money] <- 5; let d :: arr[2, Money] <- [1, 2]; let e :: Money <- fromInt(3);").empty());
+    CHECK(semaCodes(money + "let m :: Money <- 1.5;") == Codes{"S025"});
+    CHECK(semaCodes(money + "wit {Money :: IntExpressible}; wit {i8 :: IntExpressible}; wit {f16 :: IntExpressible}; wit {f16 :: FloatExpressible};").empty());
+    CHECK(semaCodes("wit {i64 :: FloatExpressible};") == Codes{"S148"});
+    CHECK(semaCodes("let (n :: i128) -> fromInt -> (r :: i64) { 5 -| }") == Codes{"S137"});
+    CHECK(semaCodes("let a <- fromInt(5);") == Codes{"S130"});
+    // two types can each have one, and a fromInt of another shape is a function like any other
+    CHECK(semaCodes(money + "type P <- [x :: i64]; let (n :: i128) -> fromInt -> (p :: P) { [i64(n)] -| } let p :: P <- 5; let m :: Money <- 5;").empty());
+    CHECK(semaCodes("let (s :: i64) -> fromInt -> (r :: i64) { s -| } let a <- fromInt(5);").empty());
+    // a generic uses a literal only when its type can be one, and what it's given has to hold it
+    CHECK(semaCodes("let [T :: Addable & IntExpressible] (x :: T) -> f -> (r :: T) { x + 300 -| } let a <- f(i8(3)); let b <- f(2.5);").empty());
+    CHECK(semaCodes("let [T :: Addable & IntExpressible] (x :: T) -> f -> (r :: T) { x + 300 -| } let a <- f[i8](3);") == Codes{"S151"});
+    CHECK(semaCodes("let [T :: Addable & IntExpressible] (x :: T) -> f -> (r :: T) { x + 1.5 -| }") == Codes{"S148"});
+    CHECK(semaCodes("let [T] (x :: T) -> f -> (r :: T) { x + 1 -| }") == Codes{"S148"});
+    // Floating is every float, and no integer
+    CHECK(semaCodes("wit {f64 :: Floating}; wit {f16n :: Floating}; let [T :: Floating] (x :: T) -> f -> (r :: T) { x * 2 + 0.5 -| } let (a :: f64n, b :: f32) -> g -> () { let c <- f(a); let d <- f(b); }").empty());
+    CHECK(semaCodes("wit {i64 :: Floating};") == Codes{"S148"});
+    // characters written together are a string, unless the type says they're a pack
+    CHECK(semaCodes("let s :: arr[2, rune] <- ['a', 'é']; let t <- ['a', 'é']; let u :: arr[2, rune] <- t; let p :: [ascii, rune] <- ['a', 'é'];").empty());
 }

@@ -101,17 +101,24 @@ type Default[T] <- [let () -> default -> (r :: T)];
 # One written for a type replaces the one it's given, `let (p :: Point) -> output -> (s :: arr[i8u]) { "({p.x}, {p.y})" -| }`.
 type Printable[T] <- [let (x :: T) -> output -> (s :: arr[i8u])];
 
+# A type a whole number can be written for, so `x + 1` works with `[T :: Addable & IntExpressible]`.
+# Built in: every integer and float. One of your own is made by `let (n :: i128) -> fromInt -> (m :: Money) { ... }`, which `let m :: Money <- 5` then calls.
+type IntExpressible[T] <- [let (n :: i128) -> fromInt -> (r :: T)];
+
+# A type a number with a point can be written for, `1.5`, which every float is and no integer is. One of your own is made by `let (x :: f128) -> fromFloat -> (r :: T)`.
+type FloatExpressible[T] <- [let (x :: f128) -> fromFloat -> (r :: T)];
+
 # The protocols of the built-in numbers, named for the types that follow them, where only a built-in type does. A literal can be any of them, and a call picks the type: the narrowest that holds its arguments and the literals the generic uses, converting an argument to it, or for literals alone, an `i64` or an `f64`.
 # A width in the brackets takes only the type of that width, so only an `i32` is an `Int[32]` and only an `f64` is a `Float[64]`.
 
 # Any integer, signed or unsigned, trapping or wrapping, which has arithmetic, an order, and the operators on bits. It has no negation, since a trapping unsigned integer has none.
-type Integer[T] <- Numeric & Bitwise & Default;
+type Integer[T] <- Numeric & Bitwise & Default & IntExpressible;
 
 # A signed integer, `i8` to `i128`.
 type Int[T] <- Integer & Negatable;
 
 # An unsigned integer, `i8u` to `i128u`, which has no negation, since it would overflow for everything but zero.
-type IntU[T] <- Numeric & Bitwise & Default;
+type IntU[T] <- Numeric & Bitwise & Default & IntExpressible;
 
 # A signed integer that wraps on overflow, `i8w` to `i128w`.
 type IntW[T] <- Integer & Negatable;
@@ -119,11 +126,14 @@ type IntW[T] <- Integer & Negatable;
 # An unsigned integer that wraps on overflow, `i8uw` to `i128uw`.
 type IntUW[T] <- Integer & Negatable;
 
+# Any float, whether it can be NaN or not, as `Integer` is any integer.
+type Floating[T] <- Numeric & Negatable & Default & IntExpressible & FloatExpressible;
+
 # A float that's never NaN, `f8` to `f128`.
-type Float[T] <- Numeric & Negatable & Default;
+type Float[T] <- Numeric & Negatable & Default & IntExpressible & FloatExpressible;
 
 # A float that can be NaN, `f8e4m3n` to `f128n`, which `nan` can be.
-type FloatN[T] <- Numeric & Negatable & Default;
+type FloatN[T] <- Numeric & Negatable & Default & IntExpressible & FloatExpressible;
 
 # A character, `ascii` or `rune`, so any string is an `arr[C]` with `[C :: Char]`.
 type Char[T] <- Ordered & Default;

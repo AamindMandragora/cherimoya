@@ -105,6 +105,7 @@ The pipeline itself, from tokens to the first executable.
 - 6.5 Comptime with an evaluator in the compiler, which runs any pure function while compiling, and `type` as a value, a type whose values exist only when compiling, so a type constructor like `arr` or `Maybe` is a function from `type` to `type` and protocols can take one, `Mappable[F]`, with no universe levels
 - 6.6 Effect types, with a shorthand that passes an error on to the caller
 - 6.7 `Int` and `Float` as protocols replacing the `i64` and `f64` keywords, so `(n :: Int)` is generic over every integer width and a literal nothing decides is an `i64` or an `f64`, a `Logic` protocol for `bool`, `fool`, and `tool`, and `ascii`, `rune`, `fool`, and `tool` moved out of the compiler into the prelude as refined types over integers with their operators defined there, so the compiler's own types are only integers, floats, and `bool`, and a program makes types like them the same way
+- [6.8](commit_6.8.md) Literals for Any Type
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 
 ### 7. Functions

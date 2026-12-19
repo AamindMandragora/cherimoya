@@ -51,8 +51,8 @@ inline void Sema::hoist(std::vector<std::unique_ptr<Stmt>>& stmts) {
         for (Symbol* earlier : scope->localFunctions(fn.name.text)) {
             auto& taken = static_cast<FunctionSemaType*>(earlier->type)->params;
             bool isSame = type && taken.size() == type->params.size() && std::equal(taken.begin(), taken.end(), type->params.begin(), [&](SemaType* a, SemaType* b) { return unview(a) == unview(b); });
-            // one with no inputs is picked by what it yields, so it's the same only when that is too
-            if (isSame && taken.empty()) isSame = unview(static_cast<FunctionSemaType*>(earlier->type)->returns) == unview(type->returns);
+            // one with no inputs, or one that makes a type from a literal, is picked by what it yields, so it's the same only when that is too
+            if (isSame && (taken.empty() || isMakerShaped(fn, type))) isSame = unview(static_cast<FunctionSemaType*>(earlier->type)->returns) == unview(type->returns);
             if (isSame && !isGeneric(fn) && !isGeneric(*earlier->function)) same = earlier;
         }
         if (same) {
@@ -65,6 +65,7 @@ inline void Sema::hoist(std::vector<std::unique_ptr<Stmt>>& stmts) {
         // a type's default, which arr[n, T]() and default() make
         if (fn.name.text == "default" && fn.inputs.empty() && fn.generics.empty() && type && !asView(type->returns) && !isPoisoned(type->returns)) writtenDefaults[type->returns] = symbol;
         if (fn.name.text == "output" && type) declareShow(fn, symbol);
+        if ((fn.name.text == "fromInt" || fn.name.text == "fromFloat") && type) declareMaker(fn, symbol);
         scope->insert(symbol);
         fn.decl = symbol;
         auto together = scope->localFunctions(fn.name.text);

@@ -467,6 +467,12 @@ inline std::vector<size_t> Sema::missingMembers(NamedSemaType* named, const Give
         if (!isFollowed && isOrdering && wanted->params.size() == 2 && unview(wanted->returns) == (isPartial ? static_cast<SemaType*>(partialOrderType()) : orderType) && unview(wanted->params[0]) == unview(wanted->params[1])) {
             isFollowed = unorderedPart(unview(wanted->params[0]), isPartial) == nullptr;
         }
+        // every number is made from a literal, a float from either kind, and any other type by the function written for it
+        bool isFloatMaker = member.name.text == "fromFloat";
+        if (!isFollowed && (isFloatMaker || member.name.text == "fromInt") && wanted->params.size() == 1 && unview(wanted->params[0]) == literalInput(isFloatMaker)) {
+            SemaType* made = wanted->returns;
+            isFollowed = makerOf(made, isFloatMaker) || asFloat(made) || (!isFloatMaker && asInt(made));
+        }
         // show is built in or derived for every type whose parts can be shown, where the protocol asks for the text it makes
         if (!isFollowed && member.name.text == "output" && wanted->params.size() == 1 && unview(wanted->returns) == textType()) isFollowed = unshownPart(unview(wanted->params[0])) == nullptr;
         if (!isFollowed) missing.push_back(i);
@@ -488,6 +494,7 @@ inline bool Sema::requireFollows(SemaType* type, NamedSemaType* named, const Giv
         for (size_t i = 0; i < takes.size(); i++) types += (i == 0 ? "'" : i + 1 == takes.size() ? (takes.size() == 2 ? " and '" : ", and '") : ", '") + takes[i]->toString() + "'";
         std::string fix = isParam ? "please bound it, like '[" + param + " :: " + name + "]'" : "please use one of its types, since only " + types + " follow it";
         if (!isParam && takes.size() == 1) fix = "please use " + types + ", since only it follows it";
+        if (!isParam && name == "Floating") fix = "please use a float, since only the built-in ones follow it";
         if (!isParam && name == "Integer") fix = "please use an integer, since only the built-in ones follow it";
         engine.printError(codes::notFollowing, "cherimoya requires '" + param + "' to follow '" + name + "', " + fix, span, also);
         return false;
@@ -507,6 +514,12 @@ inline bool Sema::requireFollows(SemaType* type, NamedSemaType* named, const Giv
             if (!requireFollows(requiredType, required, requiredGiven, span, notes)) return false;
         }
         return true;
+    }
+    // what a literal makes of a built-in type is the compiler's to say, so it can't be given a function for it
+    if ((named == intExpressible || named == floatExpressible) && !asNamed(type)) {
+        std::string fix = named == floatExpressible ? "a float or a type of your own with a 'fromFloat'" : "a number or a type of your own with a 'fromInt'";
+        engine.printError(codes::notFollowing, "cherimoya requires '" + type->toString() + "' to follow '" + name + "', please use " + fix, span, also);
+        return false;
     }
     // a member as the type would write it, its type parameters' names replaced by what they stand for
     // the prelude's protocols are written in its source, which a note can't point into, so they point at what was asserted

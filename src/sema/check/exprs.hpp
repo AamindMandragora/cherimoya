@@ -177,9 +177,10 @@ inline SemaType* Sema::checkExpr(Expr& e, SemaType* expected) {
         else if (NamedSemaType* some = asNamed(wanted); some && some->form == NamedForm::Some) wanted = some->base;
         else break;
     }
-    e.type = adopted(e, typeOf(e, wanted), wanted);
+    SemaType* made = wanted ? checkMadeLiteral(e, wanted) : nullptr;
+    e.type = made ? made : adopted(e, typeOf(e, wanted), wanted);
     // an owning value made here, by a call, a pack, or a scope's yield, is the statement's to free unless something takes it
-    bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Text || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk || madeVariants.count(&e) || operatorCalls.count(&e);
+    bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Text || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk || madeVariants.count(&e) || operatorCalls.count(&e) || madeBy.count(&e);
     if (isMade && owns(e.type) && !isPoisoned(e.type) && !viewCalls.count(&e)) fresh.push_back(&e);
     return e.type;
 }
@@ -275,6 +276,15 @@ inline SemaType* Sema::typeOf(Expr& e, SemaType* expected) {
                 else if (asMaybe(rhs) && isCompatible(rhs, lhs, binary.lhs.get())) lhs = rhs;
             }
             if (Symbol* definition = findOperator(*binary.op.op, {binary.lhs.get(), binary.rhs.get()})) return callOperator(&e, e, tokSpan(binary.op), *definition, {binary.lhs.get(), binary.rhs.get()});
+            // an operator taking the number itself, Money * i64, is what a literal is for when none takes two of the type
+            Expr* literal = madeBy.count(binary.lhs.get()) ? binary.lhs.get() : madeBy.count(binary.rhs.get()) ? binary.rhs.get() : nullptr;
+            if (literal) {
+                Symbol* maker = madeBy[literal];
+                madeBy.erase(literal);
+                checkExpr(*literal);
+                if (Symbol* definition = findOperator(*binary.op.op, {binary.lhs.get(), binary.rhs.get()})) return callOperator(&e, e, tokSpan(binary.op), *definition, {binary.lhs.get(), binary.rhs.get()});
+                checkExpr(*literal, static_cast<FunctionSemaType*>(maker->type)->returns);
+            }
             // a literal is only a type parameter when a number protocol says what it can be
             if (requireNumber(*binary.lhs, lhs, *binary.rhs, rhs)) return context.semaError;
             return binaryType(*binary.op.op, lhs, binary.lhs->span, rhs, binary.rhs->span);

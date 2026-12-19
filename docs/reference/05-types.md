@@ -54,6 +54,14 @@ A protocol is a set of operations that any number of types can each provide.
 - **Methods:** each signature whose first input is the implementer is a method of every type that follows the protocol, called as `x.m()` or `m(x)` (2.2).
 - **Small protocols:** each protocol is one capability. A call on a known type dispatches statically, so many small protocols cost nothing.
 - **Bundles:** `type Numeric[T] <- Arithmetic & Ordered;` is a protocol with no members of its own, followed by every type that follows each one in it, so `[T :: Numeric]` stands for them all. One can be given types, `type Scales[V, K] <- Addable & Multipliable[K];`.
+- **Literals for any type:** `IntExpressible` is followed by every type a whole number can be written for, and `FloatExpressible` by every type `1.5` can. Every number follows the first, since `2` can be an `f64`, and only floats follow the second. A type of your own follows one by having the function it names:
+
+  ```
+  let (n :: i128) -> fromInt -> (m :: Money) { [i64(n) * 100] -| }
+  let (x :: f128) -> fromFloat -> (m :: Money) { [i64(x * 100.0)] -| }
+  ```
+
+  A literal is then given to it wherever a `Money` is expected, `let m :: Money <- 5` and `m + 1`. `m * 3` with a `*` that takes a `Money` and an `i64` uses that one. A generic writes literals for a type bounded by one, `[T :: Addable & IntExpressible]`, with no other number protocol.
 - **Number protocols** are followed only by built-in types, and are named for them:
 
   | Protocol | Types | Prefix `-` |
@@ -61,6 +69,7 @@ A protocol is a set of operations that any number of types can each provide.
   | `Int`, `IntU`, `IntW`, `IntUW` | `i8` to `i128`, and the same with `u`, `w`, or `uw` | all but `IntU` |
   | `Integer` | all of those | no |
   | `Float`, `FloatN` | the NaN-free floats, and the NaN-carrying ones | yes |
+  | `Floating` | all of those | yes |
   | `Char` | `ascii` and `rune` | no |
 
   A width in the brackets takes only the type of that width, so only an `i32` is an `Int[32]`. A value of a type bounded by one copies, converts with `i64(a)` and `T(x)`, and counts in a range, where a float needs a stride as it always does. The length of a `range[T]` is an unsigned integer as wide as `T`, a type of its own inside the generic, `range[T].len()`, which takes literals and converts, `i64(r.len())`.
