@@ -39,6 +39,38 @@ inline std::vector<Elem> Parser::parseArgList() {
     return args;
 }
 
+// parses a string with values in it, from its first piece, where each value is an expression between two pieces
+inline std::unique_ptr<Expr> Parser::parseText(const Token& open) {
+    std::vector<std::string_view> pieces;
+    std::vector<std::unique_ptr<Expr>> values;
+    // a piece without the quote or brace at each end, where a string that's never closed has none at its last
+    auto contents = [](const Token& piece) {
+        std::string_view text = piece.text.substr(1);
+        bool isClosed = !text.empty() && (text.back() == '"' || text.back() == '{');
+        return isClosed ? text.substr(0, text.size() - 1) : text;
+    };
+    pieces.push_back(contents(open));
+    while (true) {
+        values.push_back(parseNested());
+        // what's left of a value that went wrong is skipped, up to the piece after it
+        bool isPiece = peek().kind == TokenKind::TextMiddle || peek().kind == TokenKind::TextEnd;
+        if (!isPiece && values.back()->kind != ExprKind::Error) expected(codes::textValueEnd, "'}' after the value in a string, as in \"x is {x}\"", peek());
+        for (int depth = 0; !isPiece && peek().kind != TokenKind::Eof;) {
+            bool isNext = peek().kind == TokenKind::TextMiddle || peek().kind == TokenKind::TextEnd;
+            if (isNext && depth == 0) break;
+            depth += depthChange(peek().kind);
+            advance();
+        }
+        if (peek().kind == TokenKind::Eof) break;
+        const Token& piece = advance();
+        pieces.push_back(contents(piece));
+        if (piece.kind == TokenKind::TextEnd) break;
+    }
+    // a string that's never closed is already reported
+    if (pieces.size() == values.size()) pieces.push_back("");
+    return std::make_unique<TextExpr>(std::move(pieces), std::move(values), Span{open.loc, prevEnd()});
+}
+
 // scans to the matching ) and decides from what's inside and what follows whether this is a fold, a grouping, or an error
 inline std::unique_ptr<Expr> Parser::parseParen(const Token& open) {
     size_t openIdx = cursor - 1;

@@ -64,6 +64,7 @@ inline void Sema::hoist(std::vector<std::unique_ptr<Stmt>>& stmts) {
         symbol->function = &fn;
         // a type's default, which arr[n, T]() and default() make
         if (fn.name.text == "default" && fn.inputs.empty() && fn.generics.empty() && type && !asView(type->returns) && !isPoisoned(type->returns)) writtenDefaults[type->returns] = symbol;
+        if (fn.name.text == "output" && type) declareShow(fn, symbol);
         scope->insert(symbol);
         fn.decl = symbol;
         auto together = scope->localFunctions(fn.name.text);

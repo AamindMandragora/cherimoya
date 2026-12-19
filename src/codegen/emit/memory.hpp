@@ -28,6 +28,11 @@ inline llvm::Value* Codegen::heapArray(llvm::Type* type, llvm::Value* data, llvm
     return irbuilder.CreateInsertValue(irbuilder.CreateInsertValue(llvm::PoisonValue::get(type), data, {0}), length, {1});
 }
 
+// gives one piece of memory back, where null is nothing
+inline void Codegen::freeMemory(llvm::Value* memory) {
+    irbuilder.CreateCall(module->getOrInsertFunction("free", llvm::FunctionType::get(irbuilder.getVoidTy(), {irbuilder.getPtrTy()}, false)), {memory});
+}
+
 // frees what a value owns, all the way down: an array on the heap frees each element that owns something, then its memory, a pointer its value, then its memory, and a fixed array each element, where a pointer that's null, which only a top-level binding that hasn't been written yet holds, frees nothing
 inline void Codegen::drop(llvm::Value* value, SemaType* type, bool isFreed) {
     if (!owns(type)) return;

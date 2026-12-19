@@ -1,0 +1,57 @@
+# checks strings with values in them, "x is {x}", and output, for every kind of value
+
+type Point <- [x :: i64, y :: f64];
+type Pair[T] <- [a :: T, b :: T];
+type Shape <- Circle[r :: f64] | Rect[i64, i64] | Empty;
+type V <- [x :: i64];
+let (v :: V) -> output -> (s :: arr[i8u]) { "V({v.x})" -| }
+let [T :: Printable] (p :: Pair[T]) -> output -> (s :: arr[i8u]) { "<{p.a}|{p.b}>" -| }
+let [T :: Printable] (x :: T) -> twice -> (s :: arr[i8u]) { "{x}{x.output()}" -| }
+type Tree <- [value :: i64, kids :: arr[Tree]];
+@test
+let () -> ints -> () {
+    let x <- 42; let m :: i8 <- -128; let b :: i128u <- 340282366920938463463374607431768211455; let z <- 0;
+    assert ("x is {x}, {m} {b} {z}." = "x is 42, -128 340282366920938463463374607431768211455 0.");
+    assert ("{x + 1}" = "43" && output(x) = "42" && x.output() = "42" && (x |> output) = "42" && (x |> .output) = "42");
+}
+@test
+let () -> floats -> () {
+    let h :: f32 <- 0.1; let q :: f128 <- 0.1; let n :: f64n <- nan; let e :: f8e4m3 <- 1.5; let big :: f64 <- 1.0; let t <- big / 3.0;
+    assert ("{0.1} {h} {q} {n} {e} {t} {1.0} {123456.75} {-0.5}" = "0.1 0.1 0.1 nan 1.5 0.3333333333333333 1.0 123456.75 -0.5");
+}
+@test
+let () -> structures -> () {
+    let p :: Point <- [x <- 1, y <- 2.5]; let s :: Shape <- Circle <- [1.5]; let r :: Shape <- Rect <- [1, 2]; let e :: Shape <- Empty; let m :: Maybe[i64] <- 3; let no :: Maybe[i64] <- None;
+    assert ("{p} {s} {r} {e}" = "[x <- 1, y <- 2.5] Circle[r <- 1.5] Rect[1, 2] Empty");
+    assert ("{m} {no} {[1, true]} {[1, 2, 3]} {["a", "b"]} {'c'} {(['\n', 'é'] :: [ascii, rune])}{['\n', 'é']}" = "Some[3] None [1, true] [1, 2, 3] [\"a\", \"b\"] c ['\\n', 'é']\né");
+}
+@test
+let () -> written -> () {
+    let v :: V <- [x <- 7]; let p :: Pair[V] <- [v, v]; let xs <- arr[V]([v, v]);
+    assert ("{v} {p} {xs} {twice(v)}" = "V(7) <V(7)|V(7)> [V(7), V(7)] V(7)V(7)");
+}
+@test
+let () -> trees -> () {
+    let none :: arr[0, Tree] <- []; let leaf :: Tree <- [2, arr[Tree](none)]; let t :: Tree <- [1, arr[Tree]([leaf])];
+    assert ("{t}" = "[value <- 1, kids <- [[value <- 2, kids <- []]]]");
+}
+@test
+let () -> braces -> () { let s <- "in"; assert ("\{{s}\} {"a{s}b"} \u{41}" = "\{in\} ainb A"); }
+@test
+let () -> ranges -> () {
+    let n <- 5; let down <- 0; let x :: f64 <- 2.5; let pair <- [[1, ..., 3], 'a'];
+    assert ("{[0, ..., <n]} {[n, ..., down]} {[0, 2, ..., 9]} {[n, ..., <n]} {[n, 7, ..., 6]}" = "[0, ..., 4] [5, ..., 0] [0, 2, ..., 8] [] [5, ..., 5]");
+    assert ("{['a', ..., 'e']} {[0.0, ..., < x]} {[0.0, 0.5, ..., x]} {pair}" = "['a', ..., 'e'] [0.0, ..., < 2.5] [0.0, 0.5, ..., 2.5] [[1, ..., 3], 'a']");
+}
+@test
+let () -> addresses -> () {
+    let n <- 5;
+    let s <- "{addr n}";
+    assert (s[0] = '0' && s[1] = 'x' && s.len() > 3 && s = "{addr n}");
+}
+@test
+let () -> elements -> () {
+    let s <- ['a', 'b']; let heap <- arr[rune](['\n', 'é']); let bytes :: arr[2, i8u] <- "hi"; let words <- ["ab", "cd"];
+    assert ("{s} {s.outputArr()} {heap.outputArr()} {bytes.outputArr()}" = "ab ['a', 'b'] ['\\n', 'é'] [104, 105]");
+    assert ("{words.outputArr()} {(s |> .outputArr)} {[1, 2].outputArr()}" = "[\"ab\", \"cd\"] ['a', 'b'] [1, 2]");
+}

@@ -54,11 +54,11 @@ Every number, character, and boolean literal is untyped and adapts to the type i
 | Escape | Means |
 |---|---|
 | `\n` `\t` `\r` `\0` | newline, tab, carriage return, the zero character |
-| `\\` `\'` `\"` | the character itself |
+| `\\` `\'` `\"` `\{` `\}` | the character itself |
 | `\xHH` | the code point HH, two hex digits |
 | `\u{H...}` | the code point H..., 1 to 6 hex digits, any Unicode scalar value |
 
-Anything else after a `\` is an error that lists the escapes. A `\u{...}` naming a surrogate or anything past 10FFFF is an error, and so are bytes that aren't UTF-8: a stray continuation byte, a cut-short sequence, an overlong encoding, and an encoded surrogate. An unclosed literal is reported at its opening quote.
+Anything else after a `\` is an error that lists the escapes. A `\u{...}` naming a surrogate or anything past 10FFFF is an error, and so are bytes that aren't UTF-8: a stray continuation byte, a cut-short sequence, an overlong encoding, and an encoded surrogate. An unclosed literal is reported at its opening quote. In a string, a `{` written as itself starts a value (5.8).
 
 **Keywords (the complete list):**
 

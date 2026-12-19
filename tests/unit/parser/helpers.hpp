@@ -28,6 +28,12 @@ inline std::string dumpExpr(const Expr& e) {
             return static_cast<const BoolLiteralExpr&>(e).isIndet ? "indet" : static_cast<const BoolLiteralExpr&>(e).literal ? "true" : "false";
         case ExprKind::StringLiteral:
             return std::string(static_cast<const StringLiteralExpr&>(e).literal);
+        case ExprKind::Text: {
+            auto& text = static_cast<const TextExpr&>(e);
+            std::string s = "(text";
+            for (size_t i = 0; i < text.pieces.size(); i++) s += " '" + std::string(text.pieces[i]) + "'" + (i < text.values.size() ? " " + dumpExpr(*text.values[i]) : "");
+            return s + ")";
+        }
         case ExprKind::CharLiteral:
             return std::string(static_cast<const CharLiteralExpr&>(e).literal);
         case ExprKind::Identifier:

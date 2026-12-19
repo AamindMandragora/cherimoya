@@ -20,6 +20,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [L006](L006.md) | A character literal holds exactly one character |
 | [L007](L007.md) | Every character outside a literal has to start a token |
 | [L008](L008.md) | Touching operators need whitespace when one is a flow token, a pipe, a compound, or an extra operator |
+| [L009](L009.md) | A value in a string goes between one pair of braces, on one line |
 | [P001](P001.md) | An argument list is written 'f(a, b)' |
 | [P002](P002.md) | An empty pack is written '[]', not '()' |
 | [P003](P003.md) | A bare operator in parentheses is only a fold's reducer |
@@ -86,6 +87,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [P064](P064.md) | A yielded construction goes in parentheses |
 | [P065](P065.md) | A variant's payload is matched in brackets |
 | [P066](P066.md) | A type's arguments go in brackets |
+| [P067](P067.md) | A value in a string is one expression |
 | [S001](S001.md) | An index has to be unsigned |
 | [S002](S002.md) | A top-level binding can't be moved |
 | [S003](S003.md) | Only an owner can move what it holds |
@@ -244,6 +246,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S156](S156.md) | Modules don't import each other in a circle |
 | [S157](S157.md) | Imports and exports go at the top of a file |
 | [S158](S158.md) | An import names a type without its fields |
+| [S159](S159.md) | A value in a string has to be Printable |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |

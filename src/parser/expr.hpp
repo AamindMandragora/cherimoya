@@ -22,6 +22,7 @@ enum class ExprKind {
     FloatLiteral,
     BoolLiteral,
     StringLiteral,
+    Text,
     CharLiteral,
     Identifier,
     Wildcard,
@@ -110,6 +111,13 @@ public:
     std::string_view literal;
     StringLiteralExpr(std::string_view l, Span s) : Expr(ExprKind::StringLiteral, s), literal(l) {}
 };
+// a string with values in it, "a {x} b {y} c", as what's written around them, each piece raw and without its quote or brace, and the values, which come one after each piece but the last
+class TextExpr : public Expr {
+public:
+    std::vector<std::string_view> pieces;
+    std::vector<std::unique_ptr<Expr>> values;
+    TextExpr(std::vector<std::string_view> p, std::vector<std::unique_ptr<Expr>> v, Span s) : Expr(ExprKind::Text, s), pieces(std::move(p)), values(std::move(v)) {}
+};
 class CharLiteralExpr : public Expr {
 public:
     std::string_view literal;
@@ -121,9 +129,8 @@ inline uint32_t charLiteralValue(std::string_view literal) {
     return decodeCharacter(literal.substr(1, literal.size() - 2)).value;
 }
 
-// the text a string literal stands for, in UTF-8, with its quotes taken off and its escapes read, where the lexer already made sure every escape is valid
-inline std::string stringLiteralValue(std::string_view literal) {
-    std::string_view contents = literal.substr(1, literal.size() - 2);
+// the text what's written in a string stands for, in UTF-8, with its escapes read, where the lexer already made sure every escape is valid
+inline std::string textOfContents(std::string_view contents) {
     std::string value;
     while (!contents.empty()) {
         Decoded character = decodeCharacter(contents);
@@ -131,6 +138,11 @@ inline std::string stringLiteralValue(std::string_view literal) {
         contents.remove_prefix(character.length);
     }
     return value;
+}
+
+// the text a string literal stands for, without its quotes
+inline std::string stringLiteralValue(std::string_view literal) {
+    return textOfContents(literal.substr(1, literal.size() - 2));
 }
 
 // identifiers hold their name as well, and sema fills in the symbol it resolves to

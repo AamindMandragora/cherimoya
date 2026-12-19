@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <vector>
 #include "codes.hpp"
@@ -17,6 +19,8 @@ class Lexer {
     // where the file being lexed starts in the code, which ends where it does
     SourceLoc begin = 0;
     SourceLoc pos;
+    // how many braces are open inside each value of a string being lexed, innermost last
+    std::vector<size_t> values;
 
     // checks whether the code at the current position matches the string
     bool match(std::string_view s) {
@@ -110,26 +114,100 @@ class Lexer {
         tokens.push_back({kind, code.substr(start, pos - start), start});
     }
 
-    // scans a string or char literal up to its closing quote, skipping over \ escapes, and reports one that's never closed at its opening quote, then checks what it holds
-    void scanQuoted(SourceLoc start, char quote) {
+    // skips what a \ starts in a literal, where a \u{...} takes its braces with it
+    void skipEscape() {
+        bool isUnicode = code.compare(pos, 3, "\\u{") == 0;
+        pos += 2;
+        if (!isUnicode) return;
+        pos++;
+        while (pos < code.size() && std::isalnum(static_cast<unsigned char>(code[pos]))) pos++;
+        if (pos < code.size() && code[pos] == '}') pos++;
+    }
+
+    // finds the quote that closes a string inside a value, looking past its own values, or nothing when its line ends first
+    std::optional<SourceLoc> closeOfString(SourceLoc at) {
+        for (at++; at < code.size() && code[at] != '\n'; at++) {
+            if (code[at] == '"') return at;
+            if (code[at] == '\\') at += code.compare(at, 3, "\\u{") == 0 ? 2 : 1;
+            else if (code[at] == '{') {
+                auto close = closeOfValue(at);
+                if (close) at = *close;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // finds the } that closes the value a string's { starts, looking past brackets, strings, and characters in it, or nothing when its line ends first
+    std::optional<SourceLoc> closeOfValue(SourceLoc at) {
+        size_t depth = 0;
+        for (; at < code.size() && code[at] != '\n' && code[at] != '#'; at++) {
+            if (code[at] == '{') depth++;
+            if (code[at] == '}' && --depth == 0) return at;
+            if (code[at] == '"') {
+                auto close = closeOfString(at);
+                if (!close) return std::nullopt;
+                at = *close;
+            }
+            if (code[at] == '\'') {
+                for (at++; at < code.size() && code[at] != '\'' && code[at] != '\n'; at++) if (code[at] == '\\') at++;
+                if (at >= code.size() || code[at] == '\n') return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // checks whether a { in a string starts a value, which it does unless it's reported: one that never closes, one with nothing in it, or {{, how another language writes a brace
+    bool startsValue() {
+        auto close = closeOfValue(pos);
+        if (!close) {
+            engine.printError(codes::textValue, "cherimoya expected '}' to close the value that '{' starts in a string, got the end of the line instead", {pos, pos + 1}, {}, {{"Write '\\{' for a brace", {insertion(pos, "\\")}}});
+            return false;
+        }
+        bool isDoubled = code[pos + 1] == '{' && code[*close - 1] == '}';
+        if (isDoubled) {
+            engine.printError(codes::textValue, "cherimoya uses '\\{' for a brace in a string instead of '{{' as follows: \\" + std::string(code.substr(pos + 1, *close - pos - 2)) + "\\}", {pos, *close + 1}, {}, {{"Write '\\{' and '\\}'", {{{pos, pos + 1}, "\\"}, {{*close - 1, *close}, "\\"}}}});
+            return false;
+        }
+        bool isEmpty = std::all_of(code.begin() + pos + 1, code.begin() + *close, [](unsigned char c) { return std::isspace(c); });
+        if (isEmpty) {
+            engine.printError(codes::textValue, "cherimoya expected a value between the braces of '{}' in a string, got none instead", {pos, *close + 1}, {}, {{"Write '\\{\\}' for braces", {insertion(pos, "\\"), insertion(*close, "\\")}}});
+            return false;
+        }
+        return true;
+    }
+
+    // scans a string or char literal up to its closing quote, skipping over \ escapes, and reports one that's never closed at its opening quote, then checks what it holds, where a { in a string ends this piece of it, and its value's tokens come next, then the rest of it, from the value's }
+    void scanQuoted(SourceLoc start, char quote, bool isResumed = false) {
         bool isString = quote == '"';
+        bool isValid = true;
+        bool isPiece = false;
         pos++;
         while (pos < code.size() && code[pos] != quote) {
-            if (code[pos] == '\\') pos++;
+            if (code[pos] == '\\') {
+                skipEscape();
+                continue;
+            }
+            if (isString && code[pos] == '{') {
+                isPiece = startsValue();
+                if (isPiece) break;
+                isValid = false;
+                // the value's own braces are part of the same mistake
+                if (auto close = closeOfValue(pos)) pos = *close;
+            }
             pos++;
         }
         if (pos >= code.size()) {
             pos = code.size();
             std::string spelling = isString ? "'\"'" : "'\\''";
             engine.printError(codes::unclosedLiteral, "cherimoya expected " + spelling + " to close the " + (isString ? "string" : "char") + " literal, got the end of the file instead", {start, start + 1});
-            tokens.push_back({TokenKind::Error, code.substr(start, pos - start), start});
+            tokens.push_back({isResumed ? TokenKind::TextEnd : TokenKind::Error, code.substr(start, pos - start), start});
             return;
         }
         pos++;
+        if (isPiece) values.push_back(0);
         // reads every character between the quotes, reporting each one that's malformed, where a char literal has to hold exactly one
         std::string_view contents = code.substr(start + 1, pos - start - 2);
         size_t count = 0;
-        bool isValid = true;
         for (size_t at = 0; at < contents.size(); count++) {
             Decoded decoded = decodeCharacter(contents.substr(at));
             if (!decoded.error.empty()) {
@@ -142,7 +220,9 @@ class Lexer {
             engine.printError(codes::charLiteralLength, "cherimoya expected one character in a character literal, got " + (count == 0 ? std::string("none") : std::to_string(count)) + " instead", {start, pos});
             isValid = false;
         }
-        auto kind = !isValid ? TokenKind::Error : isString ? TokenKind::StringLiteral : TokenKind::CharLiteral;
+        // a piece keeps its kind when something in it is reported, so the string around its values still reads as one
+        auto kind = isPiece ? (isResumed ? TokenKind::TextMiddle : TokenKind::TextStart) : isResumed ? TokenKind::TextEnd
+            : !isValid ? TokenKind::Error : isString ? TokenKind::StringLiteral : TokenKind::CharLiteral;
         tokens.push_back({kind, code.substr(start, pos - start), start});
     }
 
@@ -219,6 +299,7 @@ public:
     std::vector<Token> lex() {
         tokens = std::vector<Token>();
         comments = std::vector<Span>();
+        values = std::vector<size_t>();
         pos = begin;
         while (pos < code.size()) {
             skipWhitespaceAndComments();
@@ -233,7 +314,13 @@ public:
                 scanNumber(start);
             } else if (c == '"' || c == '\'') {
                 scanQuoted(start, c);
+            } else if (c == '}' && !values.empty() && values.back() == 0) {
+                // the } that ends a value goes on with the string around it
+                values.pop_back();
+                scanQuoted(start, '"', true);
             } else {
+                if (!values.empty() && c == '{') values.back()++;
+                if (!values.empty() && c == '}') values.back()--;
                 scanOperatorOrError(start);
             }
         }

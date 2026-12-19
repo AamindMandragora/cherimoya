@@ -25,7 +25,7 @@ inline int hexValue(char c) {
     return ('a' <= lower && lower <= 'f') ? 10 + (lower - 'a') : -1;
 }
 
-// reads the character at the start of a quoted literal's contents: an escape, which is \n \t \r \0 \\ \' \", \xHH for a code point up to FF, or \u{...} for any Unicode scalar value, or a character written as itself in UTF-8
+// reads the character at the start of a quoted literal's contents: an escape, which is \n \t \r \0 \\ \' \" \{ \}, \xHH for a code point up to FF, or \u{...} for any Unicode scalar value, or a character written as itself in UTF-8
 inline Decoded decodeCharacter(std::string_view text) {
     // what the literal holds from one byte to another, quoted, for a diagnostic
     auto got = [&](size_t from, size_t to) {
@@ -56,6 +56,8 @@ inline Decoded decodeCharacter(std::string_view text) {
         case '\\':
         case '\'':
         case '"':
+        case '{':
+        case '}':
             return {static_cast<unsigned char>(text[1]), 2, ""};
         case 'x': {
             size_t end = std::min<size_t>(text.size(), 4);
@@ -82,7 +84,7 @@ inline Decoded decodeCharacter(std::string_view text) {
             // the bad escape takes in the whole character after the \, which can be several bytes
             size_t end = 2;
             while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) end++;
-            return {0, end, "cherimoya expected an escape, which is \\n, \\t, \\r, \\0, \\\\, \\', \\\", \\xHH, or \\u{...}, got " + got(0, end) + " instead", codes::unknownEscape};
+            return {0, end, "cherimoya expected an escape, which is \\n, \\t, \\r, \\0, \\\\, \\', \\\", \\{, \\}, \\xHH, or \\u{...}, got " + got(0, end) + " instead", codes::unknownEscape};
         }
     }
 }

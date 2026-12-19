@@ -221,7 +221,27 @@ An `ascii` is always a whole character: a byte above 7F is part of a longer UTF-
 
 ## 5.8 Strings
 
-A string is an array of characters, of one of three kinds: `arr[ascii]`, ASCII, a byte each, `arr[i8u]`, UTF-8 bytes, which files, terminals, and C use, and `arr[rune]`, a whole character each. A literal is the kind its context wants, and otherwise chars when it's all ASCII and UTF-8 bytes when it isn't, and like any constant fixed array, an immutable one lives in read-only data. A string of chars widens into a string of bytes wherever bytes are wanted, without being written, since it already is one, except into something that could write bytes that aren't ASCII. Every other change of kind makes a new array, so it's written: `arr[rune](s)` decodes, trapping on bytes that aren't valid UTF-8, `arr[i8u](s)` encodes, and `arr[ascii](s)` traps on a character past ASCII. String literals hold the same escapes as character literals and are checked the same way, so `\xHH` is at most `7F` and every literal is valid UTF-8. A string matches a literal pattern of the same bytes, whatever its length (3.6). The stdlib provides `string` (text with string functions) and `cstring` (null-terminated, for C interop).
+A string is an array of characters, of one of three kinds: `arr[ascii]`, ASCII, a byte each, `arr[i8u]`, UTF-8 bytes, which files, terminals, and C use, and `arr[rune]`, a whole character each. A literal is the kind its context wants, and otherwise chars when it's all ASCII and UTF-8 bytes when it isn't, and like any constant fixed array, an immutable one lives in read-only data. Characters written together, `['a', 'é']`, are a string too, of runes when one is past ASCII, unless a tuple is expected, `(['a', 'é'] :: [ascii, rune])`. A string of chars widens into a string of bytes wherever bytes are wanted, without being written, since it already is one, except into something that could write bytes that aren't ASCII. Every other change of kind makes a new array, so it's written: `arr[rune](s)` decodes, trapping on bytes that aren't valid UTF-8, `arr[i8u](s)` encodes, and `arr[ascii](s)` traps on a character past ASCII. String literals hold the same escapes as character literals and are checked the same way, so `\xHH` is at most `7F` and every literal is valid UTF-8. A string matches a literal pattern of the same bytes, whatever its length (3.6). The stdlib provides `string` (text with string functions) and `cstring` (null-terminated, for C interop).
+
+**Values in strings.** `"x is {x}"` holds the text of `x`. Any expression goes in the braces, and it ends on the line it starts on. A brace that's only a character is `\{`. The result is a new `arr[i8u]`, freed like any other value.
+
+**`output`.** `output(x)`, or `x.output()`, is a value's text, which is what goes in the string. `Printable` is its protocol.
+
+| Value | Its text |
+|---|---|
+| integers, `bool`, `tool` | as they're written, `42`, `true` |
+| floats | the fewest digits that read back as the same float, `0.1`, `1.0`; `1.5e300` below 0.00001 and from 16 digits before the point; `nan`, `inf`, `-inf` |
+| strings and characters | themselves, or in quotes with their escapes inside something else |
+| arrays and tuples | `[1, 2, 3]` |
+| records | `[x <- 1, y <- 2.5]` |
+| sums | `Circle[r <- 1.5]`, `Some[3]`, `None` |
+| ranges | the elements they have, so `[0, ..., <5]` is `[0, ..., 4]`, `[0, 2, ..., 9]` is `[0, 2, ..., 8]`, and an empty one is `[]` |
+| addresses | `0x7ffe12345678` |
+| newtypes, refinements, pointers | the value they hold |
+
+`s.outputArr()` shows any array by its elements, so a string is `['a', 'b']`.
+
+An `output` written for a type, `let (p :: Point) -> output -> (s :: arr[i8u]) { "({p.x}, {p.y})" -| }`, replaces the one it has, wherever the type is shown. A function has none until functions are values (6).
 
 > Open: how `string` and `cstring` are defined.
 

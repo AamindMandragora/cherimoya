@@ -7,7 +7,7 @@ inline void Sema::declareLang(Scope& lang) {
     static const std::unordered_set<std::string_view> items{"Order", "Equatable", "PartiallyOrdered", "Ordered",
         "Addable", "Subtractable", "Multipliable", "Divisible", "Remaindable", "BitAndable", "BitOrable", "BitXorable", "LeftShiftable", "RightShiftable",
         "Negatable", "BitInvertible", "Invertible",
-        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default",
+        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable",
         "Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Char"};
     langEngine.muted([&] {
         langSource.loadString(std::string(preludeSource));
@@ -29,6 +29,7 @@ inline void Sema::declareLang(Scope& lang) {
     for (Symbol& symbol : langStore) langSymbols.insert(&symbol);
     orderType = asNamed(lang.lookupType("Order"));
     defaultProtocol = asNamed(lang.lookupType("Default"));
+    showProtocol = asNamed(lang.lookupType("Printable"));
     for (const char* name : {"Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Char"}) {
         NamedSemaType* named = asNamed(lang.lookupType(name));
         numberProtocols[named] = {named, 0};

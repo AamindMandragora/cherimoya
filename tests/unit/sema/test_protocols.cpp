@@ -339,3 +339,17 @@ TEST_CASE("Sema: refinements over type parameters", "[sema]") {
     // a literal it uses has to fit what it's given
     CHECK(firstMessage("type Small[T :: Int] <- T {s : s < 300}; let b :: Small[i8] <- 5;") == "cherimoya requires 300 to fit in 'i8' to make a 'Small[i8]', please use a wider type, since 'Small' uses it");
 }
+
+// checks what a string with values in it can show, and what an output written for a type changes
+TEST_CASE("Sema: values in strings", "[sema]") {
+    using Codes = std::vector<std::string>;
+    CHECK(semaCodes("let (x :: i64, y :: f64, s :: arr[rune]) -> f -> (r :: arr[i8u]) { \"{x} {y} {s} {[x, 2]}\" -| }").empty());
+    CHECK(semaCodes("type P <- [x :: i64]; let (p :: P) -> output -> (s :: arr[i8u]) { \"({p.x})\" -| } let (p :: P) -> f -> (r :: arr[i8u]) { p.output() -| } wit {P :: Printable};").empty());
+    CHECK(semaCodes("let [T :: Printable] (x :: T) -> f -> (r :: arr[i8u]) { \"{x}\" -| }").empty());
+    CHECK(semaCodes("let [T] (x :: T) -> f -> (r :: arr[i8u]) { \"{x}\" -| }") == Codes{"S159"});
+    CHECK(semaCodes("let (x :: i64) -> f -> (r :: arr[i8u]) { \"{[0, ..., x]} {addr x}\" -| }").empty());
+    // one built in can't be written again
+    CHECK(semaErrors("let (x :: i64) -> output -> (s :: arr[i8u]) { arr[i8u](\"a\") -| }") == 1);
+    // a view of something undeclared is one error
+    CHECK(semaErrors("let () -> f -> () { match (s) { a :: peek mut -> { } } }") == 1);
+}

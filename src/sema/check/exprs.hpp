@@ -179,7 +179,7 @@ inline SemaType* Sema::checkExpr(Expr& e, SemaType* expected) {
     }
     e.type = adopted(e, typeOf(e, wanted), wanted);
     // an owning value made here, by a call, a pack, or a scope's yield, is the statement's to free unless something takes it
-    bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk || madeVariants.count(&e) || operatorCalls.count(&e);
+    bool isMade = e.kind == ExprKind::Call || e.kind == ExprKind::Text || e.kind == ExprKind::Pipe || e.kind == ExprKind::Pack || e.kind == ExprKind::Construct || e.kind == ExprKind::Block || e.kind == ExprKind::Match || e.kind == ExprKind::Repeat || e.kind == ExprKind::Chunk || madeVariants.count(&e) || operatorCalls.count(&e);
     if (isMade && owns(e.type) && !isPoisoned(e.type) && !viewCalls.count(&e)) fresh.push_back(&e);
     return e.type;
 }
@@ -231,6 +231,8 @@ inline SemaType* Sema::typeOf(Expr& e, SemaType* expected) {
             return charLiteral(static_cast<CharLiteralExpr&>(e), expected);
         case ExprKind::StringLiteral:
             return stringLiteral(static_cast<StringLiteralExpr&>(e), expected);
+        case ExprKind::Text:
+            return checkText(static_cast<TextExpr&>(e));
         case ExprKind::Ann:
             return checkAnnotation(static_cast<AnnExpr&>(e));
         case ExprKind::Identifier: {
@@ -345,8 +347,12 @@ inline SemaType* Sema::typeOf(Expr& e, SemaType* expected) {
             // x |> .cmp(y) is cmp(x, y), like x.cmp(y), and so is x |> .partialCmp(y)
             std::string_view field = isMethod ? static_cast<MemberExpr&>(*callee).field : std::string_view();
             bool isCmp = field == "cmp" || field == "partialCmp";
-            SemaType* given = isMethod && !isCmp ? checkProtocolMethod(e, arg, static_cast<MemberExpr&>(*callee), {args.begin() + 1, args.end()}, e.span, pipe.inputs, expected) : nullptr;
+            bool isShow = isMethod && isShowCall(field, args, 1);
+            SemaType* shown = isMethod && args.size() == 1 ? checkShowArr(e, arg, field) : nullptr;
+            SemaType* given = isMethod && !isCmp && !isShow && !shown ? checkProtocolMethod(e, arg, static_cast<MemberExpr&>(*callee), {args.begin() + 1, args.end()}, e.span, pipe.inputs, expected) : nullptr;
             auto type = isCmp ? checkCmp(e, *callee, args, e.span, field == "partialCmp")
+                : isShow ? checkShow(e, arg)
+                : shown ? shown
                 : given ? given
                 : isMethod ? checkMethod(arg, static_cast<MemberExpr&>(*callee), {args.begin() + 1, args.end()}, e.span)
                 : checkCall(e, *callee, args, e.span, pipe.inputs, close, true, expected);

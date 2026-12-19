@@ -26,7 +26,7 @@ inline const Token& Parser::advance() {
 
 // checks whether a token closes something or ends a statement, which is where the code around a mistake picks back up, so recovery leaves it for that code to find
 inline bool Parser::isBoundary(TokenKind kind) {
-    return kind == TokenKind::Semi || kind == TokenKind::RParen || kind == TokenKind::RBracket || kind == TokenKind::RBrace || kind == TokenKind::Eof;
+    return kind == TokenKind::Semi || kind == TokenKind::RParen || kind == TokenKind::RBracket || kind == TokenKind::RBrace || kind == TokenKind::TextMiddle || kind == TokenKind::TextEnd || kind == TokenKind::Eof;
 }
 
 // consumes the token if it's what we expected, and otherwise reports it, where what names the token and where it belongs
@@ -90,8 +90,8 @@ inline SourceLoc Parser::prevEnd() {
 
 // how a token changes the bracket depth: an opening bracket goes one deeper and a closing one comes back out
 inline int Parser::depthChange(TokenKind kind) {
-    if (kind == TokenKind::LParen || kind == TokenKind::LBracket || kind == TokenKind::LBrace) return 1;
-    if (kind == TokenKind::RParen || kind == TokenKind::RBracket || kind == TokenKind::RBrace) return -1;
+    if (kind == TokenKind::LParen || kind == TokenKind::LBracket || kind == TokenKind::LBrace || kind == TokenKind::TextStart) return 1;
+    if (kind == TokenKind::RParen || kind == TokenKind::RBracket || kind == TokenKind::RBrace || kind == TokenKind::TextEnd) return -1;
     return 0;
 }
 

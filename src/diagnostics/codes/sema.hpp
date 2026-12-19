@@ -422,4 +422,6 @@ inline constexpr Code moduleCycle{"S156", "8"};
 inline constexpr Code moduleTop{"S157", "8"};
 // fields written after a type in an import
 inline constexpr Code importFields{"S158", "8"};
+// a value in a string, or given to show, has to be of a type that can be shown
+inline constexpr Code notShown{"S159", "5.8"};
 }

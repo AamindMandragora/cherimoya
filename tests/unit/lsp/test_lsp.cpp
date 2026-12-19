@@ -564,8 +564,8 @@ TEST_CASE("LSP: the prelude", "[lsp]") {
     CHECK(maybe->variants[1].name.text == "Some");
     // it's only declarations, and cheri reports nothing in it
     std::vector<std::string> codes;
-    for (auto& d : prelude.engine.all()) codes.push_back(std::string(d.code.id));
-    CHECK(codes.empty());
+    for (auto& d : prelude.engine.all()) codes.push_back(std::string(d.code.id) + " " + d.message);
+    CHECK(codes == std::vector<std::string>{});
     // a binding of a prelude name is its own, so it hovers as itself
     const std::string shadowed = "let None <- 5; let x <- None + 1;";
     Document own("file:///s.moya", shadowed);
@@ -627,4 +627,17 @@ TEST_CASE("LSP: a change reaches importers", "[lsp]") {
     CHECK(found(1) == 0);
     CHECK(found(2) == 0);
     CHECK(found(3) == 1);
+}
+
+// checks that asking about a module that didn't load answers instead of stopping the server
+TEST_CASE("LSP: failed imports", "[lsp]") {
+    const std::string text = "import [Vec, make] <- gone;\nimport [isNan] <- std.float;\nlet a <- make(1);\nlet (x :: f64n) -> g -> (b :: bool) { isNan(x) -| }";
+    Document document("file:///p/t.moya", text);
+    for (size_t i = 0; i <= text.size(); i++) {
+        hover(document, i);
+        definition(document, i);
+        completion(document, i);
+        signatureHelp(document, i);
+    }
+    CHECK(diagnostics(document).size() == 1);
 }

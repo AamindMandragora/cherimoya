@@ -136,4 +136,6 @@ inline constexpr Code constructionYield{"P064", "2.4"};
 inline constexpr Code patternCall{"P065", "3.6"};
 // a type's arguments in angle brackets, 'Option<i64>', the way C++, Rust, and Java write them
 inline constexpr Code angleArguments{"P066", "5.4"};
+// a value in a string ends at the next }
+inline constexpr Code textValueEnd{"P067", "5.8"};
 }

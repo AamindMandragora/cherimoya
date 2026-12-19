@@ -341,6 +341,8 @@ inline llvm::Value* Codegen::emitValue(Expr& e) {
             std::string bytes = stringLiteralValue(literal.literal);
             return llvm::ConstantDataArray::get(context, llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
         }
+        case ExprKind::Text:
+            return emitText(static_cast<TextExpr&>(e));
         // an annotation only told sema the value's type, so it's the value itself
         case ExprKind::Ann:
             return emitExpr(*static_cast<AnnExpr&>(e).expr);
@@ -451,6 +453,7 @@ inline llvm::Value* Codegen::emitValue(Expr& e) {
         case ExprKind::Call: {
             auto& call = static_cast<CallExpr&>(e);
             if (SemaType* type = sema.defaultCallOf(&e)) return emitDefault(type, e);
+            if (Expr* shown = sema.shownBy(&e)) return emitShow(*shown, sema.isShowingElements(&e), e.span);
             // cmp(a, b) is the cmp written for the type, or its order as an Order
             if (const Sema::OrderCall* order = sema.orderCallOf(&e)) {
                 if (Symbol* definition = sema.operatorOf(&e)) return callOperator(e, definition, order->operands);
@@ -478,6 +481,7 @@ inline llvm::Value* Codegen::emitValue(Expr& e) {
         // x |> f and f <| x are both f(x), and x |> f(b <- 2) is f(x, b <- 2)
         case ExprKind::Pipe: {
             auto& pipe = static_cast<PipeExpr&>(e);
+            if (Expr* shown = sema.shownBy(&e)) return emitShow(*shown, sema.isShowingElements(&e), e.span);
             if (const Sema::OrderCall* order = sema.orderCallOf(&e)) {
                 if (Symbol* definition = sema.operatorOf(&e)) return callOperator(e, definition, order->operands);
                 return emitOrderCall(*order);

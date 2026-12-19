@@ -235,8 +235,8 @@ inline void Sema::bindArm(BinderPattern& binder, SemaType* subject, const PartPl
     if (declared && !isPoisoned(declared) && !isPoisoned(subject) && !isCompatible(declared, subject)) mismatch(declared, subject, binder.type->span);
     auto levels = mutabilityOf(written, subject);
     bool isView = modeOf(written) == TokenKind::KwPeek;
-    if (isView && !at.paths && !isPoisoned(subject)) {
-        engine.printError(codes::viewOfPlace, "cherimoya requires a view to be of a place, please bind the value first and view the binding", binder.span);
+    if (isView && !at.paths) {
+        if (!isPoisoned(subject)) engine.printError(codes::viewOfPlace, "cherimoya requires a view to be of a place, please bind the value first and view the binding", binder.span);
         isView = false;
     }
     if (!isView && !levels.empty() && levels[0] && owns(subject) && !isPoisoned(subject)) {

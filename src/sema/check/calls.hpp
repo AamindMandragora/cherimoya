@@ -376,9 +376,15 @@ inline SemaType* Sema::checkCall(Expr& call, Expr& callee, const std::vector<Arg
             all.insert(all.end(), args.begin(), args.end());
             return checkCmp(call, callee, all, span, member.field == "partialCmp");
         }
+        if (isShowCall(member.field, args, 0)) return checkShow(call, *member.object);
+        if (SemaType* shown = args.empty() ? checkShowArr(call, *member.object, member.field) : nullptr) return shown;
         if (SemaType* type = checkProtocolMethod(call, *member.object, member, args, span, inputs, expected)) return type;
         return checkMethod(*member.object, member, args, span);
     }
+    // a binding by the name is what's called, and isn't a function
+    Symbol* bound = callee.kind == ExprKind::Identifier ? scope->lookup(static_cast<IdentifierExpr&>(callee).name) : nullptr;
+    bool isBound = bound && bound->kind != SymbolKind::Function;
+    if (callee.kind == ExprKind::Identifier && !isBound && isShowCall(static_cast<IdentifierExpr&>(callee).name, args, 1)) return checkShow(call, *args[0].value);
     // default() is whichever type's default is expected, unless a function by the name says otherwise
     if (callee.kind == ExprKind::Identifier && static_cast<IdentifierExpr&>(callee).name == "default" && args.empty() && !isPipe) {
         Symbol* own = scope->lookup("default");

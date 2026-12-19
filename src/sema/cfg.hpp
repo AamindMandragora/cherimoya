@@ -187,6 +187,9 @@ class Ownership {
             case ExprKind::Chain:
                 for (auto& operand : static_cast<ChainExpr&>(e).operands) expr(*operand);
                 return;
+            case ExprKind::Text:
+                for (auto& value : static_cast<TextExpr&>(e).values) expr(*value);
+                return;
             case ExprKind::Ann:
                 expr(*static_cast<AnnExpr&>(e).expr);
                 return;

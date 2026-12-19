@@ -95,6 +95,12 @@ type Sized[T] <- [let (xs :: T) -> len -> (n :: i64u)];
 # An enum, a sum, a refinement, and what holds a pointer have none unless one is written, `let () -> default -> (r :: T) { ... }`, since no value of theirs is the obvious one.
 type Default[T] <- [let () -> default -> (r :: T)];
 
+# A type with a text of its own, `x.output()` or `output(x)`, which is what `"x is {x}"` puts in a string.
+# Built in: a number or a character as it's written, `42`, `1.5`, `a`, a string as it is, and anything else by what it's made of, the way it's written, `[x <- 1, y <- 2]`, `[1, 2, 3]`, and `Some[3]`, where a string or a character inside it keeps its quotes. A range is the elements it has, so `[0, ..., <5]` is `[0, ..., 4]`, and an address is `0x7ffe12345678`.
+# `s.outputArr()` is the same for an array, except that a string is shown by its characters, `['a', 'b']`.
+# One written for a type replaces the one it's given, `let (p :: Point) -> output -> (s :: arr[i8u]) { "({p.x}, {p.y})" -| }`.
+type Printable[T] <- [let (x :: T) -> output -> (s :: arr[i8u])];
+
 # The protocols of the built-in numbers, named for the types that follow them, where only a built-in type does. A literal can be any of them, and a call picks the type: the narrowest that holds its arguments and the literals the generic uses, converting an argument to it, or for literals alone, an `i64` or an `f64`.
 # A width in the brackets takes only the type of that width, so only an `i32` is an `Int[32]` and only an `f64` is a `Float[64]`.
 

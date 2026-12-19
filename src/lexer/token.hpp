@@ -14,6 +14,8 @@ enum class TokenKind {
     Identifier, TypeName,
     // literals, whose text is kept raw: 42 and 0xFF, 3.14 and 0x1.8, "hello", and '\t'
     IntLiteral, FloatLiteral, StringLiteral, CharLiteral,
+    // the pieces of a string with values in it, around the tokens of each value: "a {, } b {, and } c"
+    TextStart, TextMiddle, TextEnd,
     // declaration keywords
     KwLet, KwType, KwExport, KwImport,
     // scope keywords

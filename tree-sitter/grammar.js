@@ -560,11 +560,14 @@ module.exports = grammar({
       /[0-9][0-9_]*\.[0-9][0-9_]*/,
     )),
 
-    // a string holds any characters, newlines too, and escapes
-    string: ($) => seq('"', repeat(choice($._stringContent, $.escapeSequence)), token.immediate('"')),
+    // a string holds any characters, newlines too, escapes, and values in braces
+    string: ($) => seq('"', repeat(choice($._stringContent, $.escapeSequence, $.interpolation)), token.immediate('"')),
+
+    // a value in a string, "x is {x}"
+    interpolation: ($) => seq(token.immediate('{'), $._expression, '}'),
 
     // a run of characters in a string, which outranks a comment so a # inside a string stays in it
-    _stringContent: (_) => token.immediate(prec(1, /[^"\\]+/)),
+    _stringContent: (_) => token.immediate(prec(1, /[^"\\{]+/)),
 
     // a char literal holds exactly one character, written as itself or as an escape
     character: ($) => seq("'", choice($._characterContent, $.escapeSequence), token.immediate("'")),
@@ -572,9 +575,9 @@ module.exports = grammar({
     // the one character in a char literal
     _characterContent: (_) => token.immediate(prec(1, /[^'\\]/)),
 
-    // \n \t \r \0 \\ \' \", \xHH for a code point up to FF, or \u{...} with 1 to 6 hex digits naming a Unicode scalar value, which is every code point up to 10FFFF but the surrogates, D800 to DFFF
+    // \n \t \r \0 \\ \' \" \{ \}, \xHH for a code point up to FF, or \u{...} with 1 to 6 hex digits naming a Unicode scalar value, which is every code point up to 10FFFF but the surrogates, D800 to DFFF
     escapeSequence: (_) => token.immediate(seq('\\', choice(
-      /[ntr0\\'"]/,
+      /[ntr0\\'"{}]/,
       /x[0-9a-fA-F]{2}/,
       /u\{([0-9a-fA-F]{1,3}|0{0,2}([0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2})|0?[1-9a-fA-F][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\}/,
     ))),

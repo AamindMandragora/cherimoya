@@ -77,7 +77,8 @@ The pipeline itself, from tokens to the first executable.
 
 - [3.1](commit_3.1.md) Characters and Annotations
 - [3.2](commit_3.2.md) Strings
-- Planned: formatting and printing, joining
+- [3.3](commit_3.3.md) Values in Strings
+- Planned: printing, joining
 
 ### 4. Arrays and Pointers
 

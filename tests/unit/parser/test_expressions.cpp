@@ -298,3 +298,10 @@ TEST_CASE("Parser: scopes inside expressions", "[parser][expr]") {
     CHECK(parseDump("(+, 0)[match (i % 2) { 0 -> { x * 2 -| } _ -> { x -| } } : [i, x] <- enumerate(xs)]")
         == "(fold (op +) 0 (compr (match (% i 2) (0 -> (block (-| (* x 2)))) (_ -> (block (-| x)))) (in (pack i x) (call enumerate xs))))");
 }
+
+// tests that a string with values in it holds what's written around them, and each value
+TEST_CASE("Parser: values in strings", "[parser]") {
+    CHECK(parseKind("\"a {x}\"") == ExprKind::Text);
+    CHECK(parseDump("\"a {x + 1} b {y}\"") == "(text 'a ' (+ x 1) ' b ' y '')");
+    CHECK(parseDump("\"{\"{s}\"}\"") == "(text '' (text '' s '') '')");
+}

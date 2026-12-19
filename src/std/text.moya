@@ -1,0 +1,264 @@
+# the text of the built-in types, which a string with values in it, "x is {x}", and output are made from, and which every program using either is built with
+
+export [digits, wideDigits, address, floating, encoded, quoted, quotedRunes, quotedCharacter];
+
+# an integer's decimal digits, from how far it is from zero, after a - when it's negative
+let [T :: IntU] (size :: T, isNegative :: bool) -> decimal -> (s :: arr[i8u]) {
+    let sign :: i64u <- match (isNegative) { true -> { 1 -| } false -> { 0 -| } };
+    let count :: mut i64u <- sign + 1;
+    let rest :: mut <- size / 10;
+    repeat (rest > 0) {
+        count +<- 1;
+        rest /<- 10;
+    }
+    let made <- arr[count, mut i8u](45);
+    let left :: mut <- size;
+    let at :: mut <- count;
+    repeat (at > sign) {
+        at -<- 1;
+        made[at] <- 48 + i8u(left % 10);
+        left /<- 10;
+    }
+    made -|
+}
+let (size :: i64u, isNegative :: bool) -> digits -> (s :: arr[i8u]) { decimal(size, isNegative) -| }
+let (size :: i128u, isNegative :: bool) -> wideDigits -> (s :: arr[i8u]) { decimal(size, isNegative) -| }
+
+# an address in hexadecimal, 0x7ffe12345678
+let (x :: i64u) -> address -> (s :: arr[i8u]) {
+    let count :: mut i64u <- 3;
+    let rest :: mut <- x / 16;
+    repeat (rest > 0) {
+        count +<- 1;
+        rest /<- 16;
+    }
+    let made <- arr[count, mut i8u](48);
+    made[1] <- 120;
+    let left :: mut <- x;
+    let at :: mut <- count;
+    repeat (at > 2) {
+        at -<- 1;
+        let digit <- i8u(left % 16);
+        made[at] <- match (digit < 10) { true -> { 48 + digit -| } false -> { 87 + digit -| } };
+        left /<- 16;
+    }
+    made -|
+}
+
+## whole numbers of any size, as 32 bits in each element, the lowest first
+
+# multiplies a number by a small one
+let (xs :: arr[mut i32u], by :: i64u) -> scale -> () {
+    let carry :: mut i64u <- 0;
+    repeat (i) <- [0, ..., <xs.len()] {
+        carry +<- i64u(xs[i]) * by;
+        xs[i] <- i32u(carry & 4294967295);
+        carry >><- 32;
+    }
+}
+
+# multiplies a number by a power of two
+let (xs :: arr[mut i32u], bits :: i64u) -> shift -> () {
+    let words <- bits / 32;
+    let rest <- bits % 32;
+    let at :: mut <- xs.len();
+    repeat (at > 0) {
+        at -<- 1;
+        let high :: i64u <- match (at >= words) { true -> { i64u(xs[at - words]) -| } false -> { 0 -| } };
+        let low :: i64u <- match (at >= words + 1) { true -> { i64u(xs[at - words - 1]) -| } false -> { 0 -| } };
+        xs[at] <- i32u((high << rest | low << rest >> 32) & 4294967295);
+    }
+}
+
+# how a + b compares with c
+let (a :: arr[i32u], b :: arr[i32u], c :: arr[i32u]) -> compareSum -> (o :: Order) {
+    let carry :: mut i64 <- 0;
+    let isSame :: mut <- true;
+    repeat (i) <- [0, ..., <a.len()] {
+        carry +<- i64(a[i]) + i64(b[i]) - i64(c[i]);
+        match (carry & 4294967295 != 0) { true -> { isSame <- false; } false -> { } }
+        carry >><- 32;
+    }
+    match {
+        (carry < 0) -> { Less -| compareSum }
+        (carry > 0 || !isSame) -> { More -| compareSum }
+        _ -> { Same -| compareSum }
+    }
+}
+
+# takes b away from a, which is at least as large
+let (a :: arr[mut i32u], b :: arr[i32u]) -> subtract -> () {
+    let borrow :: mut i64 <- 0;
+    repeat (i) <- [0, ..., <a.len()] {
+        borrow +<- i64(a[i]) - i64(b[i]);
+        a[i] <- i32u(borrow & 4294967295);
+        borrow >><- 32;
+    }
+}
+
+# a number from 128 bits, with room for what it's scaled to
+let (x :: i128u, room :: i64u) -> whole -> (xs :: arr[mut i32u]) {
+    let xs <- arr[room, mut i32u](0);
+    let left :: mut <- x;
+    repeat (i) <- [i64u(0), ..., <4] {
+        xs[i] <- i32u(left & 4294967295);
+        left >><- 32;
+    }
+    xs -|
+}
+
+# A float's text: the fewest digits that read back as the same float, the closest of them when more than one has that many, by Steele and White's algorithm as Burger and Dybvig write it.
+# The float is multiple * 2 ^ exponent, isPower when the float below it is half as far as the one above, and kind is 0, or 1 for zero, 2 for infinity, and 3 for NaN.
+# It's written out, 1234.5, from 0.00001 up to 16 digits before the point, and with a power of ten past that, 1.5e300.
+let (multiple :: i128u, exponent :: i64, isPower :: bool, isNegative :: bool, kind :: i64u) -> floating -> (s :: arr[i8u]) {
+    let out <- arr[64, mut i8u](0);
+    let n :: mut i64u <- 0;
+    match (isNegative && kind < 3) { true -> { out[0] <- 45; n <- 1; } false -> { } }
+    match (kind) {
+        0 -> { }
+        1 -> { joined(out, n, "0.0") -| floating }
+        2 -> { joined(out, n, "inf") -| floating }
+        _ -> { joined(out, n, "nan") -| floating }
+    }
+    let up :: i64u <- match (exponent > 0) { true -> { i64u(exponent) -| } false -> { 0 -| } };
+    let down :: i64u <- match (exponent < 0) { true -> { i64u(-exponent) -| } false -> { 0 -| } };
+    let room <- (up + down + 160) / 32 + 2;
+    # the float is top / bottom, and what's closer to it than to any other float is within above and below of it, over bottom too
+    let top :: arr[mut i32u] <- whole(multiple, room);
+    let bottom :: arr[mut i32u] <- whole(1, room);
+    let above :: arr[mut i32u] <- whole(1, room);
+    let below :: arr[mut i32u] <- whole(1, room);
+    let nothing <- whole(0, room);
+    let extra :: i64u <- match (isPower) { true -> { 1 -| } false -> { 0 -| } };
+    shift(top, up + 1 + extra);
+    shift(bottom, down + 1 + extra);
+    shift(above, up + extra);
+    shift(below, up);
+    # a float whose multiple is even takes back what's exactly between it and the next
+    let isEven <- multiple % 2 = 0;
+    # the power of ten the digits start at, close to begin with, then exactly, so the first one isn't 0
+    let length :: mut i64 <- 0;
+    let left :: mut <- multiple;
+    repeat (left > 0) { length +<- 1; left /<- 2; }
+    let point :: mut <- (exponent + length) * 30103 / 100000;
+    repeat (_) <- [0, ..., <point] { scale(bottom, 10); }
+    repeat (_) <- [point, ..., <0] { scale(top, 10); scale(above, 10); scale(below, 10); }
+    let isHigh :: mut <- reaches(top, above, bottom, isEven);
+    repeat (isHigh) {
+        scale(bottom, 10);
+        point +<- 1;
+        isHigh <- reaches(top, above, bottom, isEven);
+    }
+    let isLow :: mut <- true;
+    repeat (isLow) {
+        scale(top, 10);
+        scale(above, 10);
+        scale(below, 10);
+        isLow <- !reaches(top, above, bottom, isEven);
+        match (isLow) { true -> { point -<- 1; } false -> { } }
+    }
+    # each digit is how many times bottom goes into what's left, until what's left is close enough to 0, or to one more
+    let digit <- arr[40, mut i8u](0);
+    let count :: mut i64u <- 0;
+    let isMore :: mut <- true;
+    repeat (isMore) {
+        let d :: mut i8u <- 0;
+        let isOver :: mut <- compareSum(top, nothing, bottom) != Less;
+        repeat (isOver) {
+            subtract(top, bottom);
+            d +<- 1;
+            isOver <- compareSum(top, nothing, bottom) != Less;
+        }
+        let under <- compareSum(top, nothing, below);
+        let isDown <- under = Less || (under = Same && isEven);
+        let isUp <- reaches(top, above, bottom, isEven);
+        isMore <- !isDown && !isUp;
+        # halfway between two digits goes to the even one
+        let half <- compareSum(top, top, bottom);
+        let isNearer <- half = More || (half = Same && d % 2 = 1);
+        match (isUp && (!isDown || isNearer)) { true -> { d +<- 1; } false -> { } }
+        digit[count] <- 48 + d;
+        count +<- 1;
+        match (isMore) { true -> { scale(top, 10); scale(above, 10); scale(below, 10); } false -> { } }
+    }
+    # puts a byte at the end of the text
+    let at :: mut i64u <- 0;
+    let first <- point - 1;
+    match {
+        (first >= -5 && first < 16) -> {
+            match (point <= 0) { true -> { out[n] <- 48; out[n + 1] <- 46; n +<- 2; } false -> { } }
+            repeat (_) <- [point, ..., <0] { out[n] <- 48; n +<- 1; }
+            repeat (at < count || i64(at) <= point) {
+                match (point > 0 && i64(at) = point) { true -> { out[n] <- 46; n +<- 1; } false -> { } }
+                out[n] <- match (at < count) { true -> { digit[at] -| } false -> { 48 -| } };
+                n +<- 1;
+                at +<- 1;
+            }
+            joined(out, n, "") -| floating
+        }
+        _ -> {
+            repeat (at < count) {
+                match (at = 1) { true -> { out[n] <- 46; n +<- 1; } false -> { } }
+                out[n] <- digit[at];
+                n +<- 1;
+                at +<- 1;
+            }
+            out[n] <- 101;
+            n +<- 1;
+            let power <- match (first < 0) { true -> { decimal(i64u(-first), true) -| } false -> { decimal(i64u(first), false) -| } };
+            joined(out, n, power) -| floating
+        }
+    }
+}
+
+# whether a + b is past c, or at it when that's enough
+let (a :: arr[i32u], b :: arr[i32u], c :: arr[i32u], isEnough :: bool) -> reaches -> (r :: bool) {
+    let order <- compareSum(a, b, c);
+    order = More || (order = Same && isEnough) -|
+}
+
+# the first n bytes of one text, then all of another
+let (a :: arr[i8u], n :: i64u, b :: arr[i8u]) -> joined -> (s :: arr[i8u]) {
+    let made <- arr[n + b.len(), mut i8u](0);
+    repeat (i) <- [0, ..., <n] { made[i] <- a[i]; }
+    repeat (i) <- [0, ..., <b.len()] { made[n + i] <- b[i]; }
+    made -|
+}
+
+## strings, as they are, and the way they're written, in quotes with what can't be written as itself escaped
+
+let (s :: arr[rune]) -> encoded -> (r :: arr[i8u]) { arr[i8u](s) -| }
+let (s :: arr[i8u]) -> quoted -> (r :: arr[i8u]) { escaped(s, 34) -| }
+let (s :: arr[rune]) -> quotedRunes -> (r :: arr[i8u]) { escaped(arr[i8u](s), 34) -| }
+let (c :: rune) -> quotedCharacter -> (r :: arr[i8u]) {
+    let held :: arr[1, rune] <- [c];
+    escaped(arr[i8u](held), 39) -|
+}
+
+# a byte's letter after a \, or 0 for one that's written as itself
+let (b :: i8u, quote :: i8u) -> escapeOf -> (e :: i8u) {
+    match (b) {
+        10 -> { 110 -| escapeOf }
+        9 -> { 116 -| escapeOf }
+        13 -> { 114 -| escapeOf }
+        0 -> { 48 -| escapeOf }
+        _ -> { }
+    }
+    match (b = quote || b = 92) { true -> { b -| } false -> { 0 -| } } -|
+}
+
+let (s :: arr[i8u], quote :: i8u) -> escaped -> (r :: arr[i8u]) {
+    let count :: mut <- s.len() + 2;
+    repeat (b) <- s {
+        match (escapeOf(b, quote) != 0) { true -> { count +<- 1; } false -> { } }
+    }
+    let made <- arr[count, mut i8u](quote);
+    let at :: mut i64u <- 1;
+    repeat (b) <- s {
+        let e <- escapeOf(b, quote);
+        match (e != 0) { true -> { made[at] <- 92; at +<- 1; } false -> { } }
+        made[at] <- match (e != 0) { true -> { e -| } false -> { b -| } };
+        at +<- 1;
+    }
+    made -|
+}

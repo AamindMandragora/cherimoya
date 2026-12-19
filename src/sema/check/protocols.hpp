@@ -467,6 +467,8 @@ inline std::vector<size_t> Sema::missingMembers(NamedSemaType* named, const Give
         if (!isFollowed && isOrdering && wanted->params.size() == 2 && unview(wanted->returns) == (isPartial ? static_cast<SemaType*>(partialOrderType()) : orderType) && unview(wanted->params[0]) == unview(wanted->params[1])) {
             isFollowed = unorderedPart(unview(wanted->params[0]), isPartial) == nullptr;
         }
+        // show is built in or derived for every type whose parts can be shown, where the protocol asks for the text it makes
+        if (!isFollowed && member.name.text == "output" && wanted->params.size() == 1 && unview(wanted->returns) == textType()) isFollowed = unshownPart(unview(wanted->params[0])) == nullptr;
         if (!isFollowed) missing.push_back(i);
     }
     return missing;

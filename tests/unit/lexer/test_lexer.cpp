@@ -409,3 +409,22 @@ TEST_CASE("Lexer: a complete function lexes to the expected sequence", "[lexer]"
     CHECK(std::count(ks.begin(), ks.end(), K::ExtraOp) == 1);
     CHECK(std::count(ks.begin(), ks.end(), K::RArrow) == 2);
 }
+
+// tests that a string with values in it is cut around them, with their own tokens between
+TEST_CASE("Lexer: values in strings", "[lexer]") {
+    CHECK(kindsOf(lexStr("\"a {x + 1} b {y} c\"")) == (std::vector<K>{
+        K::TextStart, K::Identifier, K::Plus, K::IntLiteral, K::TextMiddle, K::Identifier, K::TextEnd}));
+    // a value holds strings and braces of its own
+    CHECK(kindsOf(lexStr("\"{\"a{s}b\"}\"")) == (std::vector<K>{
+        K::TextStart, K::TextStart, K::Identifier, K::TextEnd, K::TextEnd}));
+    CHECK(kindsOf(lexStr("\"{f({ x -| })}\"")) == (std::vector<K>{
+        K::TextStart, K::Identifier, K::LParen, K::LBrace, K::Identifier, K::Yield, K::RBrace, K::RParen, K::TextEnd}));
+    // an escaped brace, or a } on its own, is a character
+    CHECK(kindsOf(lexStr("\"\\{x\\} }\"")) == (std::vector<K>{K::StringLiteral}));
+    for (const char* wrong : {"\"{}\"", "\"{{x}}\"", "\"a { b\""}) {
+        bool err = false;
+        size_t count = 0;
+        lexStr(wrong, &err, &count);
+        CHECK(count == 1);
+    }
+}

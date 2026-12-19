@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include "parser.hpp"
+#include "prelude.hpp"
 #include "stdlib.hpp"
 
 // what an import names: the module's file, by its number, or nothing where there's none at the path it was looked for, or where importing it would go in a circle
@@ -134,7 +135,7 @@ private:
         return ec || from.empty() || *from.begin() == ".." ? path.generic_string() : from.generic_string();
     }
 
-    // the names of the modules a file imports, read before its text has its place among the others
+    // the names of the modules a file imports, read before its text has its place among the others, where one that shows something, in a string or by name, needs std.text too
     static std::vector<std::string> importedBy(const std::string& text) {
         SourceManager manager;
         manager.loadString(text);
@@ -143,6 +144,9 @@ private:
         auto program = Parser(tokens, engine).parseProgram();
         std::vector<std::string> names;
         for (const ImportDecl* import : importsIn(program)) names.push_back(nameOf(*import));
+        bool isShowing = std::any_of(tokens.begin(), tokens.end(), [](const Token& token) { return token.kind == TokenKind::TextStart || token.text == "output" || token.text == "outputArr" || token.text == "Printable"; });
+        // the prelude only declares what showing is
+        if (isShowing && text != preludeSource) names.push_back("std.text");
         return names;
     }
 

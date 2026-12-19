@@ -55,6 +55,14 @@ class Codegen {
     std::vector<std::vector<Temporary>> temporaries;
     // the function ordering each type that's ordered by what it's made of, which compares its parts in order
     std::unordered_map<SemaType*, llvm::Function*> orderFunctions;
+    // the function showing each type by what it's made of, and std.text's functions, by their names
+    std::unordered_map<SemaType*, llvm::Function*> showFunctions;
+    std::unordered_map<std::string, Symbol*> textFunctions;
+    // a text being made: where its buffer is, and the line it's made on, for a trap
+    struct Making {
+        llvm::Value* buffer;
+        llvm::Value* line;
+    };
 
     // a range's flags: whether it counts down, whether it's empty, whether its floats are more than its index can count, whether it's an interval of floats with no stride, and whether an interval leaves out its start or its end
     enum RangeFlag : uint8_t { CountsDown = 1, IsEmpty = 2, IsSaturated = 4, IsUnstrided = 8, StartOpen = 16, EndOpen = 32 };
@@ -106,6 +114,22 @@ class Codegen {
 
     // memory: slots, globals, the heap, and freeing and copying what's owned, in emit/memory.hpp
     void storeWhole(llvm::Value* value, llvm::Value* address);
+    // strings with values in them, and show, in emit/text.hpp
+    llvm::StructType* bufferType();
+    llvm::Function* appendFunction();
+    void append(const Making& text, llvm::Value* bytes, llvm::Value* count);
+    void append(const Making& text, const std::string& written);
+    void appendMade(const Making& text, Symbol* function, const std::vector<llvm::Value*>& values);
+    Symbol* textFunction(const std::string& name);
+    void appendString(const Making& text, llvm::Value* bytes, llvm::Value* count, bool isRunes, bool isNested);
+    void appendFloat(const Making& text, llvm::Value* value, FloatFormat format);
+    void appendShown(const Making& text, llvm::Value* value, SemaType* type, bool isNested);
+    llvm::Function* showFunction(SemaType* type);
+    llvm::Value* makeText(Span span, const std::function<void(const Making&)>& fill);
+    llvm::Value* emitText(TextExpr& e);
+    llvm::Value* emitShow(Expr& value, bool isByElement, Span span);
+
+    void freeMemory(llvm::Value* memory);
     llvm::Value* allocate(llvm::Value* count, llvm::Type* element, bool isZeroed, Span span);
     llvm::Value* heapArray(llvm::Type* type, llvm::Value* data, llvm::Value* length);
     void drop(llvm::Value* value, SemaType* type, bool isFreed = true);

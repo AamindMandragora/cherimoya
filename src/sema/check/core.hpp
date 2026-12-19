@@ -248,6 +248,7 @@ private:
     std::unordered_map<std::string, std::vector<Symbol*>> genericOperators;
     std::vector<Symbol*> genericEqualities;
     std::vector<Symbol*> genericCmps;
+    std::vector<Symbol*> genericShows;
     std::vector<Symbol*> genericPartialCmps;
     std::set<std::pair<std::string, std::vector<SemaType*>>> deriving;
     Symbol* broken = nullptr;
@@ -266,6 +267,13 @@ private:
     // every cmp a program writes, by the type it orders, every partialCmp, by the type it orders partly, every == it writes, by the type it tells apart, and every call of cmp or partialCmp
     std::unordered_map<const SemaType*, Symbol*> cmps;
     std::unordered_map<const SemaType*, Symbol*> partialCmps;
+    // the show written for each type, every function that is one, the calls of show, with the value each shows, and the protocol
+    std::unordered_map<const SemaType*, Symbol*> shows;
+    std::unordered_set<const Symbol*> showing;
+    std::unordered_map<const Expr*, Expr*> showCalls;
+    // the calls of outputArr, which show a string by its characters
+    std::unordered_set<const Expr*> elementCalls;
+    NamedSemaType* showProtocol = nullptr;
     std::unordered_map<const SemaType*, Symbol*> equalities;
     // the default written for each type, let () -> default -> (r :: T), and the type each call of default() makes
     std::unordered_map<const SemaType*, Symbol*> writtenDefaults;
@@ -612,6 +620,19 @@ private:
     Symbol* findDerived(const OpInfo& op, const std::vector<Expr*>& operands);
 
     void findComparisons(SemaType* type);
+
+    // strings with values in them, and the show that makes each value's text, in check/text.hpp
+    SemaType* textType();
+    bool isBuiltinShown(SemaType* type);
+    void declareShow(FnDecl& fn, Symbol* symbol);
+    void findShows(SemaType* type);
+    SemaType* unshownPart(SemaType* type);
+    bool requireShown(SemaType* type, Span span);
+    SemaType* checkText(TextExpr& text);
+    bool isShowCall(std::string_view name, const std::vector<Argument>& args, size_t count);
+    SemaType* checkShow(const Expr& call, Expr& value);
+    SemaType* checkShowArr(const Expr& call, Expr& value, std::string_view name);
+
     bool isBuiltinOperator(const OpInfo& op, const std::vector<SemaType*>& params);
     Symbol* findOperator(const OpInfo& op, const std::vector<Expr*>& operands);
     SemaType* callOperator(const void* at, Expr& call, Span spelled, Symbol& definition, const std::vector<Expr*>& operands);
@@ -945,6 +966,22 @@ public:
     const std::vector<Test>& allTests() const { return tests; }
 
     // the cmp a program wrote for a type, looking through its refinements, or null where its order is built in or derived
+    // the show written for a type, or null when it's built in or made from its parts
+    Symbol* showOf(SemaType* type) const {
+        auto found = shows.find(type);
+        return found == shows.end() ? nullptr : found->second;
+    }
+    // what kind of string a type holds, by its elements, or null when it isn't one
+    SemaType* elementOfString(SemaType* type) const { return const_cast<Sema*>(this)->stringElement(type); }
+    // the function a statement declares, or null
+    FnDecl* functionIn(Stmt* stmt) const { return const_cast<Sema*>(this)->fnOf(stmt); }
+    // whether a call shows an array element by element, a string too
+    bool isShowingElements(const Expr* call) const { return elementCalls.count(call) > 0; }
+    // the value a call of show shows, or null for any other call
+    Expr* shownBy(const Expr* call) const {
+        auto found = showCalls.find(call);
+        return found == showCalls.end() ? nullptr : found->second;
+    }
     Symbol* cmpOf(SemaType* type) const { return orderingIn(cmps, type); }
     // the partialCmp written for a type, which orders it only partly, unless a cmp is written for it too
     Symbol* partialCmpOf(SemaType* type) const { return cmpOf(type) ? nullptr : orderingIn(partialCmps, type); }

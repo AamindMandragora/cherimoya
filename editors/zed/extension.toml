@@ -14,5 +14,5 @@ languages = ["Cherimoya"]
 # the grammar is read from this repository at a commit, which has to be bumped whenever the grammar changes, since Zed builds it from git
 [grammars.cherimoya]
 repository = "https://github.com/AamindMandragora/cherimoya"
-rev = "eac1127652880e1e9292c511d40c1ca8305599ed"
+rev = "37bb9c60b6d64436cb4885f7f4e5dfed630fdbd8"
 path = "tree-sitter"

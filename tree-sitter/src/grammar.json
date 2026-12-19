@@ -10670,6 +10670,10 @@
               {
                 "type": "SYMBOL",
                 "name": "escapeSequence"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "interpolation"
               }
             ]
           }
@@ -10683,6 +10687,26 @@
         }
       ]
     },
+    "interpolation": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "IMMEDIATE_TOKEN",
+          "content": {
+            "type": "STRING",
+            "value": "{"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_expression"
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
     "_stringContent": {
       "type": "IMMEDIATE_TOKEN",
       "content": {
@@ -10690,7 +10714,7 @@
         "value": 1,
         "content": {
           "type": "PATTERN",
-          "value": "[^\"\\\\]+"
+          "value": "[^\"\\\\{]+"
         }
       }
     },
@@ -10748,7 +10772,7 @@
             "members": [
               {
                 "type": "PATTERN",
-                "value": "[ntr0\\\\'\"]"
+                "value": "[ntr0\\\\'\"{}]"
               },
               {
                 "type": "PATTERN",

@@ -70,6 +70,7 @@ class Parser {
     std::unique_ptr<Expr> parseNested();
     Elem parseArg();
     std::vector<Elem> parseArgList();
+    std::unique_ptr<Expr> parseText(const Token& open);
     std::unique_ptr<Expr> parseParen(const Token& open);
     std::unique_ptr<Expr> parseFold(const Token& open, size_t close);
     RawElem parseElem();

@@ -157,6 +157,9 @@ inline void Codegen::collectExpr(Expr& e, const std::string& prefix) {
             collectExpr(*extra.rhs, prefix);
             break;
         }
+        case ExprKind::Text:
+            for (auto& value : static_cast<TextExpr&>(e).values) collectExpr(*value, prefix);
+            break;
         case ExprKind::Chain:
             for (auto& operand : static_cast<ChainExpr&>(e).operands) collectExpr(*operand, prefix);
             break;
@@ -276,7 +279,14 @@ inline std::unique_ptr<llvm::Module> Codegen::generate(const std::vector<Unit>& 
     writeFileNames();
     auto& program = *units.back().program;
     // functions can be declared anywhere at the top, including inside top-level blocks, so the whole program is searched
-    for (auto& unit : units) collectStmts(*unit.program, prefixOf(unit.file));
+    for (auto& unit : units) {
+        collectStmts(*unit.program, prefixOf(unit.file));
+        if (manager.allFiles()[unit.file].module != "std.text") continue;
+        for (auto& stmt : *unit.program) {
+            FnDecl* fn = sema.functionIn(stmt.get());
+            if (fn && fn->generics.empty()) textFunctions[std::string(fn->name.text)] = fn->decl;
+        }
+    }
     // everything at the top that isn't a function runs once, in order, each module's after the ones it imports, in cheri.module.init, which the runtime calls before start
     llvm::Function* init = llvm::Function::Create(llvm::FunctionType::get(irbuilder.getVoidTy(), false), llvm::Function::ExternalLinkage, symbolPrefix + ".init", *module);
     irbuilder.SetInsertPoint(llvm::BasicBlock::Create(context, "definition", init));

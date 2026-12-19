@@ -20,4 +20,6 @@ inline constexpr Code charLiteralLength{"L006", "5.7"};
 inline constexpr Code unknownCharacter{"L007", "1"};
 // touching operators need whitespace when either is a flow token, a pipe, a compound, or an extra operator
 inline constexpr Code operatorSpacing{"L008", "1"};
+// a { in a string starts a value, which has to be there and end on the same line
+inline constexpr Code textValue{"L009", "5.8"};
 }

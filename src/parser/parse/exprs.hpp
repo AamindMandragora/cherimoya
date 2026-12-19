@@ -40,6 +40,9 @@ inline std::unique_ptr<Expr> Parser::parseExpr(int rbp, const OpInfo* parent, So
         case TokenKind::StringLiteral:
             left = std::make_unique<StringLiteralExpr>(tok.text, tokSpan(tok));
             break;
+        case TokenKind::TextStart:
+            left = parseText(tok);
+            break;
         case TokenKind::CharLiteral:
             left = std::make_unique<CharLiteralExpr>(tok.text, tokSpan(tok));
             break;

@@ -78,3 +78,4 @@ TEST_CASE("Sema: generics across modules", "[sema]") {
     CHECK(moduleCodes("import [pile, height] <- pile; let () -> f -> (n :: i64) { height(pile(arr[i64]([1]))) -| }",
         {{"/src/pile.moya", "export [Pile, pile, height]; type Pile[T] <- [xs :: arr[T], n :: i64]; let [T] (xs :: unscoped arr[T]) -> pile -> (p :: Pile[T]) { [xs <- xs, n <- 4] -| } let [T] (p :: Pile[T]) -> height -> (n :: i64) { p.n -| }"}}).empty());
 }
+

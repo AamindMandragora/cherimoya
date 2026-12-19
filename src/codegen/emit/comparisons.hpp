@@ -61,6 +61,8 @@ inline llvm::Value* Codegen::compareAny(TokenKind op, llvm::Value* lhs, SemaType
         if (asArray(lhsType)->size == asArray(rhsType)->size) return compare(op, lhs, rhs, lhsType);
         return irbuilder.getInt1(isNegated);
     }
+    // a char and a byte are both a byte
+    if (!asHeapArray(lhsType) && !asHeapArray(rhsType)) return compare(op, lhs, rhs, lhsType);
     HandleSemaType* heap = asHeapArray(lhsType) ? asHeapArray(lhsType) : asHeapArray(rhsType);
     bool isLeftHeap = asHeapArray(lhsType) != nullptr;
     llvm::Value* fixed = isLeftHeap ? rhs : lhs;

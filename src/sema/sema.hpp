@@ -5,6 +5,7 @@
 #include "check/basics.hpp"
 #include "check/modules.hpp"
 #include "check/lang.hpp"
+#include "check/text.hpp"
 #include "check/habits.hpp"
 #include "check/types.hpp"
 #include "check/definitions.hpp"

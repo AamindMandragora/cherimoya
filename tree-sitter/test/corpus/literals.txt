@@ -270,3 +270,25 @@ repeat if (x) { }
       name: (identifier)
       condition: (identifier)
       body: (block))))
+
+================================================================================
+Values in strings
+================================================================================
+
+"a {x + 1} \{ {"b{y}"} }";
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (expressionStatement
+    (string
+      (interpolation
+        (binaryExpression
+          left: (identifier)
+          right: (integer)))
+      (escapeSequence)
+      (interpolation
+        (string
+          (interpolation
+            (identifier)))))))
+

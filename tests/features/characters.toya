@@ -90,3 +90,11 @@ let () -> charTrap -> () {
 let () -> runeTrap -> () {
     _ <- toRune(0xD800);
 }
+
+# a byte compares with a character that is one
+@test
+let () -> bytes -> () {
+    let s <- arr[i8u]("0x");
+    assert (s[0] = '0' && '0' = s[0] && s[1] != '0');
+    match (s[1]) { 'x' -> { } _ -> { assert (false); } }
+}

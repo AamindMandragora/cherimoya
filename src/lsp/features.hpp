@@ -172,7 +172,10 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     if (symbol.kind == SymbolKind::Type) {
         // a generic's type parameter is only its name, since it could be any type
         if (asParam(symbol.type)) return name;
-        const TypeDecl* decl = asNamed(symbol.type)->decl;
+        // one whose import failed has no definition to show
+        NamedSemaType* named = symbol.type ? asNamed(symbol.type) : nullptr;
+        if (!named || !named->decl) return name;
+        const TypeDecl* decl = named->decl;
         return joined(document, decl->rhs ? Span{decl->span.start, decl->rhs->span.end} : decl->span);
     }
     auto& fn = *symbol.function;
@@ -351,7 +354,7 @@ inline Array semanticTokens(const Document& document) {
             pieces.push_back({span, TokenType::Type, 0});
         } else if (token.kind == TokenKind::IntLiteral || token.kind == TokenKind::FloatLiteral) {
             pieces.push_back({span, TokenType::Number, 0});
-        } else if (token.kind == TokenKind::CharLiteral || token.kind == TokenKind::StringLiteral) {
+        } else if (token.kind == TokenKind::CharLiteral || token.kind == TokenKind::StringLiteral || token.kind == TokenKind::TextStart || token.kind == TokenKind::TextMiddle || token.kind == TokenKind::TextEnd) {
             pieces.push_back({span, TokenType::String, 0});
         } else if (token.op != nullptr) {
             pieces.push_back({span, TokenType::Operator, 0});
@@ -710,7 +713,9 @@ inline Value signatureHelp(const Document& document, size_t offset) {
         std::string text = inputText(document, function, i);
         size_t at = label.find(text, from);
         Object parameter{{"label", Array{static_cast<int64_t>(at), static_cast<int64_t>(at + text.size())}}};
-        Value doc = docValue(document, *function.function->inputs[i].decl);
+        // a function that was never checked, like one of a module that failed, has no symbols for its inputs
+        const Symbol* input = function.function->inputs[i].decl;
+        Value doc = input ? docValue(document, *input) : Value(nullptr);
         if (doc.kind() != Value::Null) parameter["documentation"] = std::move(doc);
         parameters.push_back(std::move(parameter));
         from = at + text.size();

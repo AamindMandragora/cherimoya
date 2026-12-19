@@ -72,6 +72,10 @@ inline SemaType* Sema::checkPack(PackExpr& pack, SemaType* expected) {
     }
     // a pack bound where it's destructured has each element of the type its name says
     auto hinted = packHints.find(&pack);
+    // characters written together are one string, so one past ASCII makes them all runes
+    auto isWide = [](const Elem& e) { return e.value->kind == ExprKind::CharLiteral && charLiteralValue(static_cast<CharLiteralExpr&>(*e.value).literal) > 0x7F; };
+    bool isString = std::all_of(pack.elems.begin(), pack.elems.end(), [](const Elem& e) { return e.value->kind == ExprKind::CharLiteral; });
+    if (!element && hinted == packHints.end() && isString && std::any_of(pack.elems.begin(), pack.elems.end(), isWide)) element = context.semaRune;
     std::vector<SemaType*> elements;
     bool isNever = false;
     // an array whose element holds a generic's parameters, as [T, T] is, learns them from its first element
