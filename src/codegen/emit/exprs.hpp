@@ -307,7 +307,8 @@ inline llvm::Value* Codegen::emitMade(Expr& e, Symbol* maker) {
     SemaType* made = std::exchange(literal.type, unview(static_cast<FunctionSemaType*>(maker->type)->params[0]));
     llvm::Value* given = emitValue(literal);
     literal.type = made;
-    if (isNegated) given = literal.kind == ExprKind::IntLiteral ? irbuilder.CreateNeg(given) : irbuilder.CreateFNeg(given);
+    // negated as what the function takes, since a whole number given to a fromFloat is a float
+    if (isNegated) given = given->getType()->isFloatingPointTy() ? irbuilder.CreateFNeg(given) : irbuilder.CreateNeg(given);
     return callDefinition(maker, {given});
 }
 

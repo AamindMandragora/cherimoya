@@ -359,7 +359,10 @@ TEST_CASE("Sema: literals for any type", "[sema]") {
     using Codes = std::vector<std::string>;
     const std::string money = "type Money <- [c :: i64]; let (n :: i128) -> fromInt -> (m :: Money) { [i64(n)] -| } let (a :: Money, b :: Money) -> + -> (r :: Money) { [a.c + b.c] -| } ";
     CHECK(semaCodes(money + "let m :: Money <- 5; let b <- m + 1; let c :: Maybe[Money] <- 5; let d :: arr[2, Money] <- [1, 2]; let e :: Money <- fromInt(3);").empty());
-    CHECK(semaCodes(money + "let m :: Money <- 1.5;") == Codes{"S025"});
+    // a type made from whole numbers only is missing a fromFloat, one made from floats is made from whole numbers too, and one with neither is the wrong type
+    CHECK(semaCodes(money + "let m :: Money <- 1.5;") == Codes{"S148"});
+    CHECK(semaCodes("type Price <- [x :: f64]; let (n :: f128) -> fromFloat -> (p :: Price) { [f64(n)] -| } let p :: Price <- 2; let q :: Price <- 2.5; let r :: Price <- fromInt(3); wit {Price :: IntExpressible};").empty());
+    CHECK(semaCodes("type P <- [x :: i64]; let p :: P <- 1.5;") == Codes{"S025"});
     CHECK(semaCodes(money + "wit {Money :: IntExpressible}; wit {i8 :: IntExpressible}; wit {f16 :: IntExpressible}; wit {f16 :: FloatExpressible};").empty());
     CHECK(semaCodes("wit {i64 :: FloatExpressible};") == Codes{"S148"});
     CHECK(semaCodes("let (n :: i128) -> fromInt -> (r :: i64) { 5 -| }") == Codes{"S137"});

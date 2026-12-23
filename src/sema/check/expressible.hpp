@@ -25,10 +25,16 @@ inline void Sema::declareMaker(FnDecl& fn, Symbol* symbol) {
     makers[{type->returns, fn.name.text == "fromFloat"}] = symbol;
 }
 
-// the function that makes a type from a literal of a kind, or null where nothing written does
+// the function that makes a type from a literal of a kind, or null where nothing written does, where a whole number is made by fromFloat when there's no fromInt, the same as a built-in float
 inline Symbol* Sema::makerOf(SemaType* type, bool isFloat) {
     auto found = makers.find({type, isFloat});
+    if (found == makers.end() && !isFloat) return makerOf(type, true);
     return found == makers.end() ? nullptr : found->second;
+}
+
+// the type a function that makes a type from a literal takes, an i128 or an f128
+inline SemaType* Sema::makerInput(Symbol* maker) {
+    return unview(static_cast<FunctionSemaType*>(maker->type)->params[0]);
 }
 
 // whether a type parameter is bounded by the protocol that lets it be a literal of a kind, itself or through a bundle
@@ -57,6 +63,14 @@ inline std::vector<SemaType*> Sema::literalTypes(Symbol* param) {
     return types;
 }
 
+// reports a type that can't be made from a literal of a kind, since nothing written makes it
+inline void Sema::requireMaker(SemaType* type, bool isFloat, Span span) {
+    Given following;
+    NamedSemaType* protocol = isFloat ? floatExpressible : intExpressible;
+    following.types[protocols[protocol].params[0]->type] = type;
+    requireFollows(type, protocol, following, span);
+}
+
 // checks a literal where a type with a fromInt or a fromFloat is expected, which makes one from it, or gives null for any other
 inline SemaType* Sema::checkMadeLiteral(Expr& e, SemaType* expected) {
     const Expr* literal = literalOf(e);
@@ -64,8 +78,13 @@ inline SemaType* Sema::checkMadeLiteral(Expr& e, SemaType* expected) {
     bool isFloat = literal->kind == ExprKind::FloatLiteral;
     if (isFloat && static_cast<const FloatLiteralExpr&>(*literal).isNan) return nullptr;
     Symbol* maker = makerOf(expected, isFloat);
+    // a type made from whole numbers only is missing a fromFloat, not given the wrong type
+    if (!maker && isFloat && makerOf(expected, false)) {
+        requireMaker(expected, isFloat, e.span);
+        return context.semaError;
+    }
     if (!maker) return nullptr;
-    if (isPoisoned(typeOf(e, literalInput(isFloat)))) return context.semaError;
+    if (isPoisoned(typeOf(e, makerInput(maker)))) return context.semaError;
     madeBy[&e] = maker;
     callsFunction(maker);
     return expected;
@@ -93,6 +112,8 @@ inline SemaType* Sema::checkMaker(Expr& call, Expr& callee, const std::vector<Ar
         return context.semaError;
     }
     if (Symbol* maker = makerOf(type, isFloat)) {
+        // a whole number given to a fromFloat is converted to what it takes
+        if (makerInput(maker) != wanted) widened[args[0].value] = makerInput(maker);
         uses.push_back({callee.span, maker, false});
         madeBy[&call] = maker;
         callsFunction(maker);
@@ -105,9 +126,6 @@ inline SemaType* Sema::checkMaker(Expr& call, Expr& callee, const std::vector<Ar
         typeConversions.insert(&call);
         return convertTo(callee, args, span);
     }
-    Given following;
-    NamedSemaType* protocol = isFloat ? floatExpressible : intExpressible;
-    following.types[protocols[protocol].params[0]->type] = type;
-    requireFollows(type, protocol, following, span);
+    requireMaker(type, isFloat, span);
     return context.semaError;
 }

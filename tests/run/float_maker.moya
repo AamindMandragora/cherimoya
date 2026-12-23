@@ -1,0 +1,16 @@
+# exit: 0
+# prints: 200 -100 400 500 300
+import [printl] <- std.io;
+type Price <- [c :: i64];
+let (x :: f128) -> fromFloat -> (p :: Price) { [i64(x * 100.0)] -| }
+let (a :: Price, b :: Price) -> + -> (r :: Price) { [a.c + b.c] -| }
+let [T :: Addable & IntExpressible] (x :: T) -> next -> (r :: T) { x + 3 -| }
+let () -> start -> (code :: i64) {
+    let a :: Price <- 2;
+    let b :: Price <- -1;
+    let c :: Price <- fromInt(4);
+    let d <- next(a);
+    let e <- a + 1;
+    printl("{a.c} {b.c} {c.c} {d.c} {e.c}");
+    0 -|
+}

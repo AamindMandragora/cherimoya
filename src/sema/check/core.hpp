@@ -682,7 +682,9 @@ private:
     bool isMakerShaped(const FnDecl& fn, FunctionSemaType* type);
     void declareMaker(FnDecl& fn, Symbol* symbol);
     Symbol* makerOf(SemaType* type, bool isFloat);
+    SemaType* makerInput(Symbol* maker);
     bool isExpressible(SemaType* type, bool isFloat);
+    void requireMaker(SemaType* type, bool isFloat, Span span);
     std::vector<SemaType*> literalTypes(Symbol* param);
     SemaType* checkMadeLiteral(Expr& e, SemaType* expected);
     SemaType* checkMaker(Expr& call, Expr& callee, const std::vector<Argument>& args, SemaType* expected, Span span);

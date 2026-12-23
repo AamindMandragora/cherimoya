@@ -61,7 +61,7 @@ A protocol is a set of operations that any number of types can each provide.
   let (x :: f128) -> fromFloat -> (m :: Money) { [i64(x * 100.0)] -| }
   ```
 
-  A literal is then given to it wherever a `Money` is expected, `let m :: Money <- 5` and `m + 1`. `m * 3` with a `*` that takes a `Money` and an `i64` uses that one. A generic writes literals for a type bounded by one, `[T :: Addable & IntExpressible]`, with no other number protocol.
+  A literal is then given to it wherever a `Money` is expected, `let m :: Money <- 5` and `m + 1`. `m * 3` with a `*` that takes a `Money` and an `i64` uses that one. A generic writes literals for a type bounded by one, `[T :: Addable & IntExpressible]`, with no other number protocol. A type with only a `fromFloat` is made from whole numbers by it too, the same as a built-in float, so it follows both. A `Money` with only a `fromInt` given `1.5` is `cherimoya requires 'Money' to follow 'FloatExpressible', please define 'fromFloat' for it` (S148), the same as `fromFloat(1.5)`.
 - **`String`** is followed by the three kinds of string (5.8), on the heap or of a fixed length, and by nothing else. `let [S :: String] (s :: S) -> shout -> (t :: arr[i8u]) { "{s}!" -| }` takes any of them.
 - **Number protocols** are followed only by built-in types, and are named for them:
 
