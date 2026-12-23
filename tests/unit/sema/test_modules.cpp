@@ -107,6 +107,13 @@ TEST_CASE("Sema: std.io", "[sema]") {
     CHECK(moduleCodes("import [printl] <- std.io; let (n :: i64) -> loud -> alloc () { printl(n); }") == Codes{"S163"});
     CHECK(moduleCodes("import [printl] <- std.io; let (n :: i64) -> loud -> io & alloc () { printl(n); } let (n :: i64) -> deep -> io & alloc () { loud(n); }").empty());
     CHECK(moduleCodes("import [print] <- std.io; type P <- [x :: i64]; let (p :: P) -> output -> (s :: arr[i8u]) { print(1); arr[i8u](\"p\") -| } let (p :: P) -> f -> alloc (s :: arr[i8u]) { \"{p}\" -| }") == Codes{"S163"});
+    // each missing effect is said to come from where it does, once per source
+    std::string order = "import [printl] <- std.io; type Order <- [item :: arr[i8u]]; let (o :: Order) -> drop -> () { printl(\"done\"); } let (n :: i64) -> make -> alloc (o :: Order) { [arr[i8u](\"x\")] -| } ";
+    std::string message;
+    CHECK(moduleCodes(order + "let (n :: i64) -> both -> pure (r :: i64) { let o <- make(n); let t <- \"{n}\"; n -| }", {}, &message) == Codes{"S163"});
+    CHECK(message == "cherimoya requires 'both' to say it uses io & alloc, please write 'io & alloc' after its name's '->', since it uses alloc itself, and freeing an 'Order' calls its 'drop', which uses io");
+    CHECK(moduleCodes("import [printl] <- std.io; let (n :: i64) -> shout -> alloc (r :: i64) { printl(n); n -| }", {}, &message) == Codes{"S163"});
+    CHECK(message == "cherimoya requires 'shout' to say it uses io, please write 'io & alloc' after its name's '->', since it calls 'printl', which uses io");
     CHECK(moduleCodes("let (n :: i64) -> f -> io & fast () { }") == Codes{"S164"});
     CHECK(moduleCodes("let (n :: i64) -> f -> pure & io () { }") == Codes{"S164"});
     // a default that's another input can't go to one that takes it over

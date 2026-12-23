@@ -712,6 +712,7 @@ private:
     void callsWritten(SemaType* type, bool isShown);
     std::optional<unsigned> writtenEffects(const FnDecl& fn);
     void inferEffects();
+    std::string calledText(const FnDecl* callee);
     static std::string effectText(unsigned effect);
 
     // reading values in a format, in check/scan.hpp

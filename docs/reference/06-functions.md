@@ -58,6 +58,6 @@ Bindings at the top of a file are globals. Everything at the top that isn't a fu
 
 - **An effect is what a function does to the world:** `io` when it reads or writes outside the program, and `alloc` when it makes memory on the heap, which a string with values in it does. Errors are never effects; they're a `Maybe[T, E]` (5).
 - **They're worked out** from what a function does and everything it calls, its own drops and `output`s included, and the editor shows them on hover.
-- **Written, they're checked:** `let (n :: i64) -> loud -> io & alloc () { printl(n); }` has to include every effect it uses (S163), and `pure` says it has none. Anything else is an error (S164).
+- **Written, they're checked:** `let (n :: i64) -> loud -> io & alloc () { printl(n); }` has to include every effect it uses (S163), and `pure` says it has none. The error says where each missing one comes from, once per source, like `since it uses alloc itself, and freeing an 'Order' calls its 'drop', which uses io`. Anything else is an error (S164).
 
 > Planned: handlers, where an effect is a protocol and a hidden input, `greet(io <- captured)`, with a copy for each handler, once functions are values (7.1), and `div`, `trap`, and `rand`.

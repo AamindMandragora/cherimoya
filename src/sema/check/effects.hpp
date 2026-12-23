@@ -73,22 +73,39 @@ inline void Sema::inferEffects() {
         if (!written) continue;
         unsigned missing = (effects.count(fn) ? effects.at(fn) : 0) & ~*written;
         if (!missing) continue;
-        // what it calls that has the effect, or itself, so the message says where it comes from
-        std::string from;
-        if (!(directEffects.count(fn) && (directEffects.at(fn) & missing))) {
-            for (const FnDecl* callee : callees[fn]) {
-                if (effects.count(callee) && (effects.at(callee) & missing)) {
-                    from = std::string(callee->name.text);
-                    break;
-                }
+        // where each missing effect comes from, itself or the first function it calls that has it, said once per source, like ", since it uses alloc itself, and freeing an 'Order' calls its 'drop', which uses io"
+        std::string because;
+        unsigned left = missing;
+        if (auto those = directEffects.count(fn) ? directEffects.at(fn) & left : 0) {
+            because += ", since it uses " + effectText(those) + " itself";
+            left ^= those;
+        }
+        for (auto callee : callees[fn]) {
+            if (left == 0) break;
+            if (!effects.count(callee)) continue;
+            if (auto those = effects.at(callee) & left) {
+                because += because.empty() ? ", since " : ", and ";
+                because += calledText(callee) + ", which uses " + effectText(those);
+                left ^= those;
             }
         }
         unsigned all = effects.at(fn);
         std::string needed = effectText(missing);
-        std::string because = from.empty() ? ", since it does that itself" : ", since it calls '" + from + "', which does";
         Span span{fn->effects.front().loc, fn->effects.back().loc + fn->effects.back().text.size()};
         engine.printError(codes::effectMissing, "cherimoya requires '" + std::string(fn->name.text) + "' to say it uses " + needed + ", please write '" + effectText(all | *written) + "' after its name's '->'" + because, span, {}, {{"Write '" + effectText(all | *written) + "'", {{span, effectText(all | *written)}}}});
     }
+}
+
+// what calling a function looks like to the function that calls it, where a type's drop or output is called by freeing or showing one of it
+inline std::string Sema::calledText(const FnDecl* callee) {
+    // a or an, by how the type's name starts
+    auto article = [](const std::string& name) { return std::string(name.find_first_of("AEIOUaeiou") == 0 ? "an '" : "a '") + name + "'"; };
+    auto* type = callee->decl ? static_cast<FunctionSemaType*>(callee->decl->type) : nullptr;
+    SemaType* of = type && type->params.size() == 1 ? unview(type->params[0]) : nullptr;
+    NamedSemaType* named = of ? asNamed(of) : nullptr;
+    if (named && named->dropper == callee->decl) return "freeing " + article(of->toString()) + " calls its 'drop'";
+    if (auto shown = of ? shows.find(of) : shows.end(); shown != shows.end() && shown->second == callee->decl) return "showing " + article(of->toString()) + " calls its 'output'";
+    return "it calls '" + std::string(callee->name.text) + "'";
 }
 
 // effects as they're written, io & alloc, or pure for none
