@@ -210,7 +210,7 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S120](S120.md) | `...` after named values is a record pattern's |
 | [S121](S121.md) | A construction in an argument goes in parentheses |
 | [S122](S122.md) | A field's value is given with `<-` |
-| [S123](S123.md) | `Maybe` takes one or two types |
+| [S123](S123.md) | `Maybe` takes at most two types |
 | [S124](S124.md) | A variant two sums share needs its sum's name |
 | [S125](S125.md) | `None` needs to know which `Maybe` it is |
 | [S126](S126.md) | A variant that holds something is made and matched with it |

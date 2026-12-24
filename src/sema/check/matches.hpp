@@ -212,6 +212,13 @@ inline void Sema::checkVariantPattern(VariantPattern& p, SemaType* subject, cons
         engine.printError(codes::variantPayload, "cherimoya requires '" + name + "' to match what it holds, please write '" + fixed + "'", p.span, {}, {{"Write '" + fixed + "'", {{p.span, fixed}}}});
         return;
     }
+    // a variant that holds nothing because its type parameter was given [] is still fit by what ignores it, Some[_] or Full[_, _], as a generic writes it, and is matched as if alone
+    auto& given = *p.payload;
+    bool isIgnored = !given.elems.empty() && !given.hasRest && std::all_of(given.elems.begin(), given.elems.end(), [](const PackPatternElem& elem) { return !elem.name && elem.pattern->kind == PatternKind::Wildcard; });
+    if (variant.isEmptied && isIgnored) {
+        p.payload.reset();
+        return;
+    }
     if (variant.elements.empty()) {
         engine.printError(codes::variantEmpty, "cherimoya requires a variant that holds nothing to be matched alone, please write '" + written + "'", p.span, {}, {{"Write '" + written + "'", {{p.span, written}}}});
         return skip();

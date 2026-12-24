@@ -120,13 +120,15 @@ public:
         return make<ParamSemaType>(std::string(name));
     }
 
-    // interns Maybe[T, E], Some[T] | None[E], where None holds nothing when E is void, which is what Maybe[T] is
+    // interns Maybe[T, E], Some[T] | None[E], where None holds nothing when E is void, which is what Maybe[T] is, and Some holds nothing when T is
     SumSemaType* maybeType(SemaType* some, SemaType* none) {
         auto it = maybeTypes.find({some, none});
         if (it != maybeTypes.end()) return it->second;
         std::vector<SemaType*> reason;
         if (none != semaVoid) reason.push_back(none);
-        auto made = make<SumSemaType>(std::vector<SumVariant>{{"None", reason, {}}, {"Some", {some}, {}}});
+        std::vector<SemaType*> value;
+        if (some != semaVoid) value.push_back(some);
+        auto made = make<SumSemaType>(std::vector<SumVariant>{{"None", reason, {}, nullptr, none == semaVoid}, {"Some", value, {}, nullptr, some == semaVoid}});
         made->some = some;
         made->none = none;
         maybeTypes.emplace(std::make_pair(some, none), made);

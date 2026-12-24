@@ -1,0 +1,26 @@
+# exit: 0
+# prints: Some None[Odd] None true false
+# a Maybe whose Some holds nothing says whether something worked, or why it didn't
+
+import [print] <- std.io;
+
+type Why <- Odd | Negative;
+
+let (n :: i64) -> checkEven -> (r :: Maybe[[], Why]) {
+    match {
+        (n < 0) -> { (None <- [Negative]) -| checkEven }
+        (n % 2 = 1) -> { (None <- [Odd]) -| checkEven }
+        _ -> { }
+    }
+    Some -|
+}
+
+let [T] (m :: Maybe[T, Why]) -> isOk -> (r :: bool) {
+    match (m) { Some[_] -> { true -| } None[_] -> { false -| } } -|
+}
+
+let () -> start -> (code :: i64) {
+    let found :: Maybe <- None;
+    print("{checkEven(4)} {checkEven(3)} {found} {isOk(checkEven(2))} {isOk(checkEven(-2))}\n");
+    0 -|
+}

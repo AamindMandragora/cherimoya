@@ -133,13 +133,13 @@ TEST_CASE("LSP: hover, definition, and references", "[lsp]") {
     const std::string maybes = "let m :: Maybe[i64] <- None; let k :: Maybe[i64] <- (Some <- [1]);";
     Document maybe("file:///m.moya", maybes);
     auto onMaybe = [&](size_t offset) { return stringOf(*hover(maybe, offset).getAsObject()->get("contents"), "value"); };
-    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\ntype Maybe[T, E <- void] <- None[E] | Some[T]\n```\nA value that may be missing", 0) == 0);
+    CHECK(onMaybe(offsetOf(maybes, "Maybe")).rfind("```cherimoya\ntype Maybe[T <- [], E <- []] <- None[E] | Some[T]\n```\nA value that may be missing", 0) == 0);
     CHECK(onMaybe(offsetOf(maybes, "None")).rfind("```cherimoya\nMaybe[T, E].None[E]\n```\nThe variant of a `Maybe` with no value", 0) == 0);
     CHECK(onMaybe(offsetOf(maybes, "Some")).rfind("```cherimoya\nMaybe[T, E].Some[T]\n```\nThe variant of a `Maybe` that holds a value", 0) == 0);
     auto opened = definition(maybe, offsetOf(maybes, "None"));
     REQUIRE(opened.getAsObject());
     CHECK(stringOf(opened, "uri") == "file://" + preludePath());
-    CHECK(*opened.getAsObject()->getObject("range")->getObject("start")->getInteger("line") == 9);
+    CHECK(*opened.getAsObject()->getObject("range")->getObject("start")->getInteger("line") == 10);
     // so do Order and its variants, which a program uses without declaring them
     const std::string orders = "let o :: Order <- Less;";
     Document order("file:///o.moya", orders);
@@ -544,7 +544,7 @@ TEST_CASE("LSP: a session", "[lsp]") {
 }
 
 TEST_CASE("LSP: the prelude", "[lsp]") {
-    // the prelude declares Maybe the way the compiler builds it in: its T, then an E that's void when it isn't written, and Some[T] | None[E]
+    // the prelude declares Maybe the way the compiler builds it in: a T and an E that are each nothing, [], when they aren't written, and Some[T] | None[E]
     const Document& prelude = preludeDocument();
     const TypeDecl* maybe = nullptr;
     for (auto& stmt : prelude.program) {
@@ -556,9 +556,11 @@ TEST_CASE("LSP: the prelude", "[lsp]") {
     REQUIRE(maybe->generics.size() == 2);
     CHECK(maybe->generics[0].name.text == "T");
     CHECK(maybe->generics[1].name.text == "E");
-    REQUIRE(maybe->generics[1].fallback);
-    REQUIRE(maybe->generics[1].fallback->type);
-    CHECK(maybe->generics[1].fallback->type->span.length() == 4);
+    for (auto& generic : maybe->generics) {
+        REQUIRE(generic.fallback);
+        REQUIRE(generic.fallback->type);
+        CHECK(generic.fallback->type->span.length() == 2);
+    }
     REQUIRE(maybe->variants.size() == 2);
     CHECK(maybe->variants[0].name.text == "None");
     CHECK(maybe->variants[1].name.text == "Some");

@@ -24,7 +24,7 @@ TEST_CASE("Sema: tests", "[sema]") {
 // checks the passes over a list of statements: functions are visible before they're defined, function bodies see every name around them, and lets elsewhere are only visible after
 TEST_CASE("Sema: functions and the three passes over a statement list", "[sema]") {
     CHECK(symbolType("let (a :: i64, b :: i64) -> f -> (r :: bool) { a < b -| }", "f") == "(i64, i64) : bool");
-    CHECK(symbolType("let () -> f -> () { }", "f") == "() : void");
+    CHECK(symbolType("let () -> f -> () { }", "f") == "() : []");
     CHECK(symbolType("let (a :: i64) -> f -> (r :: i64) { let y <- a; y -| }", "y") == "i64");
     CHECK(semaErrors("let () -> f -> () { h(); } let () -> h -> () { }") == 0);
     CHECK(semaErrors("let () -> f -> () { let y <- LIMIT; } let LIMIT <- 4;") == 0);

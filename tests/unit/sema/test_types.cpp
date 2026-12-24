@@ -168,9 +168,20 @@ TEST_CASE("Sema: construction and record patterns", "[sema]") {
 // checks sums, Maybe, choosing a variant, variant patterns and their coverage, enum ranges, loop values, and the habits other languages bring
 TEST_CASE("Sema: sums and Maybe", "[sema]") {
     const std::string sums = "type Dir <- N | E | S | W; type Pole <- N | S; type Shape <- Circle[r :: f64] | Rect[w :: f64, h :: f64] | Dot; ";
-    // Maybe takes one or two types, and Some one
+    // Maybe takes at most two types, and Some one
     CHECK(semaCodes("let (n :: i64) -> f -> (r :: Maybe[i64, bool, i8]) { n -| }") == std::vector<std::string>{"S123"});
     CHECK(semaCodes("let (n :: i64) -> f -> (r :: Some[i64, bool]) { n -| }") == std::vector<std::string>{"S123"});
+    // either side of a Maybe can hold nothing, [], which is what it holds when it isn't written, so a bare Some is whether it worked, and Maybe alone is Some | None
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: Maybe[[], bool]) { match (n > 0) { true -> { (None <- [true]) -| f } false -> { } } Some -| }") == 0);
+    CHECK(semaErrors("let (n :: i64) -> f -> (r :: Maybe) { match (n > 0) { true -> { None -| f } false -> { } } Some -| }") == 0);
+    CHECK(firstMessage("let m :: Maybe[[], bool] <- 5;") == "cherimoya expected a value of type 'Maybe[[], bool]', got 'i64' instead");
+    CHECK(semaCodes("let (m :: Maybe[[], bool]) -> f -> (r :: i64) { match (m) { Some[v] -> { 1 -| } None[_] -> { 0 -| } } -| }") == std::vector<std::string>{"S127"});
+    // '_' ignores nothing too, so a generic's Some[_] fits a Maybe whose T is []
+    CHECK(semaErrors("let [T] (m :: Maybe[T, bool]) -> isOk -> (r :: bool) { match (m) { Some[_] -> { true -| } None[_] -> { false -| } } -| } let m :: Maybe[[], bool] <- Some; let b <- isOk(m);") == 0);
+    // and so does any variant whose type parameters are given only [], which is then made alone
+    const std::string boxes = "type Box[T] <- Full[T] | Empty; let [T] (b :: Box[T]) -> has -> (r :: bool) { match (b) { Full[_] -> { true -| } Empty -> { false -| } } -| } ";
+    CHECK(semaErrors(boxes + "let e :: Box[[]] <- Full; let b <- has(e); let n <- match (e) { Full -> { 1 -| } Empty -> { 0 -| } };") == 0);
+    CHECK(semaCodes(boxes + "let e :: Box[[]] <- Full; let n <- match (e) { Full[v] -> { 1 -| } Empty -> { 0 -| } };") == std::vector<std::string>{"S127"});
     // the expected type picks a variant two sums share, and nothing expected needs the sum's name
     CHECK(semaErrors(sums + "let d :: Dir <- N; let p :: Pole <- N; let q <- Dir.N;") == 0);
     CHECK(semaCodes(sums + "let d <- N;") == std::vector<std::string>{"S124"});

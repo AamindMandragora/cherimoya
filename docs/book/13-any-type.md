@@ -10,7 +10,7 @@ Outline, not yet written.
 - A count known when the program compiles, `[N :: i64u]`, which sizes a fixed array, `arr[N, T]`, and reads as a value, so `count([1, 2, 3])` is 3
 - A type of your own that holds any type, `type Pair[A, B] <- [first :: A, second :: B];`, and a list that holds itself through a pointer, `type List[T] <- Cons[T, ptr[List[T]]] | Nil;`
 - Copies: each type a generic is used with gets its own, `id[i64]` and `List[bool]`, which is what a debugger shows
-- `Maybe` itself, which the prelude declares this way, `type Maybe[T, E <- void] <- Some[T] | None[E];`, with a few things only the compiler gives it
+- `Maybe` itself, which the prelude declares this way, `type Maybe[T <- [], E <- []] <- Some[T] | None[E];`, with a few things only the compiler gives it
 
 ## Example
 

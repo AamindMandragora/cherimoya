@@ -151,8 +151,9 @@ public:
             return "ascii";
         case PrimitiveKind::Rune:
             return "rune";
+        // nothing is written as the empty pack
         case PrimitiveKind::Void:
-            return "void";
+            return "[]";
         case PrimitiveKind::Never:
             return "never";
         }
@@ -279,6 +280,8 @@ struct SumVariant {
     std::vector<std::string> names;
     // the symbol its name is declared as, which a bare variant or a construction refers to
     Symbol* symbol = nullptr;
+    // whether it holds nothing because a type parameter it held was given [], so '_' still fits it, as it does where the parameter holds something
+    bool isEmptied = false;
 };
 
 // a sum is one of its variants, tagged with which, Circle[f64] | Rect[f64, f64], where an enum is a sum whose variants hold nothing, and Maybe[T, E] is the built-in one, Some[T] | None[E], with None holding nothing when E is void, which Maybe[T] is

@@ -259,11 +259,6 @@ inline void Sema::resolveDefaults(const std::vector<GenericParam>& generics, con
     for (size_t i = 0; i < generics.size() && i < params.size(); i++) {
         if (!generics[i].fallback) continue;
         auto& written = *generics[i].fallback;
-        // only the prelude's Maybe, which is built in, has nothing as a default
-        if (isPrelude && written.type && textOf(written.type->span) == "void") {
-            paramDefaults[params[i]] = TypeArg{context.semaVoid, 0, nullptr};
-            continue;
-        }
         auto fallback = resolveTypeArg(written, *params[i], std::string(params[i]->name) + " <- ");
         if (!fallback) continue;
         // itself and what comes after it aren't known yet when it's used
@@ -401,6 +396,12 @@ inline SemaType* Sema::substitute(SemaType* type, const Given& given) {
             std::vector<SumVariant> variants = sum.variants;
             for (auto& variant : variants) {
                 for (SemaType*& element : variant.elements) element = substitute(element, given);
+                // a variant given only nothing holds nothing, Full in Box[[]], as Some does in Maybe[[], E]
+                bool isNothing = !variant.elements.empty() && std::all_of(variant.elements.begin(), variant.elements.end(), [&](SemaType* element) { return element == context.semaVoid; });
+                if (!isNothing) continue;
+                variant.elements.clear();
+                variant.names.clear();
+                variant.isEmptied = true;
             }
             return context.sumType(std::move(variants));
         }

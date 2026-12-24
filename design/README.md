@@ -110,6 +110,7 @@ The pipeline itself, from tokens to the first executable.
 - [6.9](commit_6.9.md) Reading Values from Text, and String
 - [6.10](commit_6.10.md) Whole Numbers through fromFloat, and a Missing fromFloat Named
 - [6.11](commit_6.11.md) Where Each Missing Effect Comes From
+- [6.12](commit_6.12.md) Nothing, `[]`, in Maybe and Generic Sums
 - Planned: generic instantiations interned by head, arguments, and type-level witnesses, so witness identity stays pointer equality
 
 ### 7. Functions

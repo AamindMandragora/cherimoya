@@ -313,9 +313,9 @@ inline SemaType* Sema::resolveType(const Type& t) {
 // resolves the built-in sum, Maybe[T] or Maybe[T, E], where Maybe[T] is Maybe[T, void], or Some[T], a T known to be there
 inline SemaType* Sema::resolveMaybe(const NamedType& named) {
     bool isSome = named.path[0].text == "Some";
-    std::string shape = isSome ? "'Some[T]'" : "'Maybe[T]' or 'Maybe[T, E]'";
-    if (named.args.empty() || named.args.size() > (isSome ? 1u : 2u)) {
-        engine.printError(codes::maybeTypeArgs, "cherimoya expected " + std::string(isSome ? "1 type" : "1 or 2 types") + " in " + shape + ", got " + std::to_string(named.args.size()) + " instead", named.span);
+    std::string shape = isSome ? "'Some[T]'" : "'Maybe', 'Maybe[T]', or 'Maybe[T, E]'";
+    if ((isSome && named.args.empty()) || named.args.size() > (isSome ? 1u : 2u)) {
+        engine.printError(codes::maybeTypeArgs, "cherimoya expected " + std::string(isSome ? "1 type" : "at most 2 types") + " in " + shape + ", got " + std::to_string(named.args.size()) + " instead", named.span);
         return context.semaError;
     }
     std::vector<SemaType*> types;
@@ -329,7 +329,8 @@ inline SemaType* Sema::resolveMaybe(const NamedType& named) {
         types.push_back(type);
     }
     if (isSome) return context.someType(types[0]);
-    return context.maybeType(types[0], types.size() > 1 ? types[1] : context.semaVoid);
+    // what isn't said holds nothing, so Maybe alone is Some | None
+    return context.maybeType(types.empty() ? context.semaVoid : types[0], types.size() > 1 ? types[1] : context.semaVoid);
 }
 
 // resolves a range type, range[T], whose elements are integers, characters, floats, or fools

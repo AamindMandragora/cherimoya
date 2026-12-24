@@ -17,7 +17,7 @@ Every type definition has the form `type Name[generics] <- RHS;`:
 A single alternative is never a sum, so `type Wrapper <- Foo[i64];` is a newtype of `Foo[i64]`. Type aliases and unsafe unions don't exist.
 
 - **Variants** are named in their sum's scope, so two sums can share a variant's name (2.4), and have to be distinct within one. A payload's values are all named or all unnamed (S114), with distinct names (S111).
-- **`Maybe[T]` and `Maybe[T, E]`** are built in, `Some[T] | None` and `Some[T] | None[E]`, and `Maybe` takes one or two types: `cherimoya expected 1 or 2 types in 'Maybe[T]' or 'Maybe[T, E]', got 3 instead` (S123). `Some[T]` is its own type, a `T` known to be there (2.4), which tells `Maybe[Maybe[T]]`'s layers apart. Another language's `Option[T]`, `Optional[T]`, `Nullable[T]`, OCaml's `option` and `result`, `Result[T, E]`, and `null` are `Maybe[T]`, `Maybe[T, E]`, and `None` (S129), with a fix, and a bare `Option` or `Result` names the types it takes, `Maybe[T]` or `Maybe[T, E]`. User generic sums wait for generics (N040).
+- **`Maybe[T]` and `Maybe[T, E]`** are built in, `Some[T] | None` and `Some[T] | None[E]`. Either side can hold nothing, `[]`, which is what it holds when it isn't written, so `Maybe[[], E]` is whether something worked or why it didn't, `Some | None[E]`, made with a bare `Some` and matched with `Some ->`, and `Maybe` alone is `Some | None`. `Maybe` takes at most two types: `cherimoya expected at most 2 types in 'Maybe', 'Maybe[T]', or 'Maybe[T, E]', got 3 instead` (S123). A variant of any generic sum whose type parameters are all given `[]` holds nothing the same way, so `Box[[]]`'s `Full` is made and matched alone. A variant that holds nothing is matched alone (S127), but `_` ignores whatever's there, so `Some[_]` and `Full[_]` still fit one emptied this way, which is what lets a generic over `Maybe[T, E]` or `Box[T]` take a `T` that's `[]`, while a variant that never held anything, like `Dot`, is still S127 with `Dot[_]`. `Some[T]` is its own type, a `T` known to be there (2.4), which tells `Maybe[Maybe[T]]`'s layers apart. Another language's `Option[T]`, `Optional[T]`, `Nullable[T]`, OCaml's `option` and `result`, `Result[T, E]`, and `null` are `Maybe[T]`, `Maybe[T, E]`, and `None` (S129), with a fix, and a bare `Option` or `Result` names the types it takes, `Maybe[T]` or `Maybe[T, E]`.
 - **Layout:** a sum is its tag, which variant it holds, as narrow as numbers them all, then room for its largest payload, aligned for its most aligned one. An enum is its tag alone, and a `Maybe[ptr[T]]` is the pointer, with `None` as null.
 - **Holding itself** works the same way for a sum, through a handle: `type Expr <- Num[i64] | Add[ptr[Expr], ptr[Expr]];`. Freeing and copying a sum go through the variant it holds.
 
@@ -158,10 +158,10 @@ type Vec[N :: i64u] <- arr[N, f64];
 `src/prelude/prelude.moya` holds what every program can use without importing it, written in cherimoya. Today that's `Maybe`:
 
 ```
-type Maybe[T, E <- void] <- Some[T] | None[E];
+type Maybe[T <- [], E <- []] <- Some[T] | None[E];
 ```
 
-The compiler gives `Maybe` what no other sum has: a `T` flows into a `Maybe[T]` as its `Some`, a match narrows a `Maybe` to `Some[T]`, a `Maybe[ptr[T]]` is the pointer with `None` as null, and `Maybe[T]` is `Maybe[T, void]`, whose `None` holds nothing. The editor shows `Maybe`, `Some`, and `None` as the prelude declares them, with what it says about them, and opens the prelude on going to their definition.
+The compiler gives `Maybe` what no other sum has: a `T` flows into a `Maybe[T]` as its `Some`, a match narrows a `Maybe` to `Some[T]`, a `Maybe[ptr[T]]` is the pointer with `None` as null, and `Maybe[T]` is `Maybe[T, []]`, whose `None` holds nothing. The editor shows `Maybe`, `Some`, and `None` as the prelude declares them, with what it says about them, and opens the prelude on going to their definition.
 
 ## 5.5 Integers
 
