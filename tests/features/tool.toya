@@ -1,7 +1,7 @@
 # checks tool
 
 # traps when it runs, so a test can tell whether a side was evaluated
-let () -> never -> (t :: tool) { assert (false); indet -| }
+let () -> nope -> (t :: tool) { assert (false); indet -| }
 # says what a tool is, by matching every value
 let (t :: tool) -> name -> (r :: i64) {
     match (t) {
@@ -49,7 +49,7 @@ let () -> xorTable -> () {
 let () -> shortCircuits -> () {
     let f :: tool <- false;
     let t :: tool <- true;
-    assert ((f && never()) = false && (t || never()) = true);
+    assert ((f && nope()) = false && (t || nope()) = true);
 }
 
 # false < indet < true

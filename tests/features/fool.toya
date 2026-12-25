@@ -85,9 +85,9 @@ let () -> compare -> () {
 # the right sides would trap, so they can't run
 @test
 let () -> shortCircuit -> () {
-    let never :: fool <- 0;
+    let nope :: fool <- 0;
     let always :: fool <- 1;
-    assert ((never && bad(0)) = 0);
+    assert ((nope && bad(0)) = 0);
     assert ((always || bad(0)) = 1);
 }
 

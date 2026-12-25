@@ -115,7 +115,7 @@ const BINARY_LEVELS = [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 // every keyword, in the order src/lexer/keywords.hpp lists them
 const KEYWORDS = [
-  'let', 'type', 'export', 'import',
+  'let', 'type', 'export', 'import', 'never',
   'match', 'repeat', 'chunk',
   'unscoped', 'scoped', 'peek', 'mut', 'ptr', 'arr', 'addr',
   'take', 'swap', 'replace',
@@ -374,7 +374,7 @@ module.exports = grammar({
       field('name', $._functionName),
       '->',
       optional(field('effects', $.effects)),
-      field('outputs', $.parameterList),
+      choice(field('outputs', $.parameterList), field('never', 'never')),
       optional(seq('wit', '{', field('obligations', $._expression), '}')),
     ),
 

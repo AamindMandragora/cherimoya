@@ -37,6 +37,7 @@ inline void Codegen::declare(FnDecl& fn, std::string prefix) {
         name += "]";
     }
     llvm::Function* f = llvm::Function::Create(type, llvm::Function::ExternalLinkage, name, *module);
+    if (fn.isNever) f->setDoesNotReturn();
     declared[fn.decl] = f;
     functions.push_back(&fn);
     for (size_t i = 0; i < fn.inputs.size(); i++) {

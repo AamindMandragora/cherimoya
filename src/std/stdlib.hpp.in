@@ -5,3 +5,6 @@
 // the standard library's modules, each its name and its text, which CMake fills in from src/std
 inline const std::pair<const char*, const char*> stdModules[] = {
 @CHERI_STDLIB@};
+
+// where the standard library's modules are in cheri's source, so one opened there is checked as the module it is
+inline const char* stdSource = "@CMAKE_CURRENT_SOURCE_DIR@/src/std";

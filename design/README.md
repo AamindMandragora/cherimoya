@@ -126,6 +126,7 @@ The pipeline itself, from tokens to the first executable.
 
 - [9.1](commit_9.1.md) Modules
 - [9.2](commit_9.2.md) Printing, Files, and Scanning
+- [9.3](commit_9.3.md) std.posix, and functions that never finish
 - Planned: the rest of stdcheri, then the launch: a WASM playground, benchmarks and a community
 
 ### 10. Concurrency

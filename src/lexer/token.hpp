@@ -16,8 +16,8 @@ enum class TokenKind {
     IntLiteral, FloatLiteral, StringLiteral, CharLiteral,
     // the pieces of a string with values in it, around the tokens of each value: "a {, } b {, and } c"
     TextStart, TextMiddle, TextEnd,
-    // declaration keywords
-    KwLet, KwType, KwExport, KwImport,
+    // declaration keywords, and never, which a function that never finishes yields
+    KwLet, KwType, KwExport, KwImport, KwNever,
     // scope keywords
     KwMatch, KwRepeat, KwChunk,
     // modes, qualifiers, handles, and addresses

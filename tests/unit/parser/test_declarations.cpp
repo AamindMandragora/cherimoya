@@ -17,6 +17,9 @@ TEST_CASE("Parser: functions", "[parser][decl]") {
     CHECK(stmtDump("let (a :: Vec2) -> - -> (r :: Vec2) { [-a.x, -a.y] -| }") == "(fn-decl - (a:Vec2) -> (r:Vec2) (block (-| (pack (pre:- (. a x)) (pre:- (. a y))))))");
     CHECK(stmtDump("let (a :: Vec2, b :: Vec2) -> <+> -> (r :: Vec2) { a + b -| }") == "(fn-decl <+> (a:Vec2 b:Vec2) -> (r:Vec2) (block (-| (+ a b))))");
     CHECK(stmtDump("let (a :: T, b :: T) -> == -> (r :: bool) { }") == "(fn-decl == (a:T b:T) -> (r:bool) (block))");
+    // never in place of the outputs, after any effects, and a reserved word
+    CHECK(stmtDump("let (code :: i64) -> exit -> io never { }") == "(fn-decl exit (code:i64) -> never (block))");
+    CHECK(stmtDump("let (code :: i64) -> exit -> never;") == "(fn-decl exit (code:i64) -> never no-body)");
     CHECK(stmtDump("let (g :: peek mut Graph) -> grow -> () wit {node_count(g) >= node_count(old g)} { }")
         == "(fn-decl grow (g:(peek (mut@value Graph))) -> () (wit (chain (call node_count g) >= (call node_count (old g)))) (block))");
     CHECK(stmtDump("let (fd :: i32, buf :: peek arr[ascii], n :: i64u) -> write -> (r :: i64);") == "(fn-decl write (fd:i32 buf:(peek (arr ascii)) n:i64u) -> (r:i64) no-body)");

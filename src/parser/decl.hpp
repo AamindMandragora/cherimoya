@@ -49,6 +49,8 @@ public:
     std::unique_ptr<BlockExpr> body;
     // the effects written after its name, -> io & alloc (outputs), or none when they're worked out
     std::vector<Token> effects;
+    // whether it yields never in place of its outputs, -> exit -> never, so it never finishes
+    bool isNever = false;
     Symbol* decl = nullptr;
     // the tokens it was parsed from and where its own start after the let, so a generic can be parsed again for each of its copies
     const std::vector<Token>* tokens = nullptr;

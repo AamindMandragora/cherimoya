@@ -2,19 +2,18 @@
 
 export [print, printl, fprint, fprintl, scan, scanl, fscan, fscanl, File, open, Mode, IoError, ScanError, stdin, stdout, stderr];
 
-# A file the program has open. One that `open` gives is closed once nothing owns it, and `stdin`, `stdout`, and `stderr` never are.
-type File <- [number :: i64, isClosing :: bool, held :: arr[mut i8u], start :: i64u, end :: i64u];
-let (f :: File) -> drop -> () {
-    match (f.isClosing) { true -> { _ <- syscall("close", f.number); } false -> { } }
-}
+import [Fd] <- std.posix;
 
-# a file by its number, which holds what's read from it but not yet used
-let (number :: i64, isClosing :: bool) -> fileOf -> (f :: File) { [number <- number, isClosing <- isClosing, held <- room(0), start <- 0, end <- 0] -| }
+# A file the program has open. One that `open` gives is closed once nothing owns it, by its Fd, and `stdin`, `stdout`, and `stderr` never are.
+type File <- [fd :: Fd, held :: arr[mut i8u], start :: i64u, end :: i64u];
+
+# a file by what it has open, which holds what's read from it but not yet used
+let (fd :: scoped Fd) -> fileOf -> (f :: File) { [fd <- fd, held <- room(0), start <- 0, end <- 0] -| }
 let (n :: i64u) -> room -> (xs :: arr[mut i8u]) { arr[n, mut i8u](0) -| }
 
-let stdin :: mut File <- fileOf(0, false);
-let stdout :: File <- fileOf(1, false);
-let stderr :: File <- fileOf(2, false);
+let stdin :: mut File <- fileOf([number <- 0, isClosing <- false]);
+let stdout :: File <- fileOf([number <- 1, isClosing <- false]);
+let stderr :: File <- fileOf([number <- 2, isClosing <- false]);
 
 # What a file is opened for: reading it, writing it from the start, which makes it if it isn't there, or adding to its end.
 type Mode <- Read | Write | Append;
@@ -45,7 +44,7 @@ let (path :: arr[i8u], mode :: Mode) -> open -> (f :: Maybe[File, IoError]) {
     let answer <- syscall("openat", -100, named, flags + 524288, 420);
     match (answer >= 0) {
         true -> {
-            fileOf(answer, true) -| open
+            fileOf([number <- answer]) -| open
         }
         false -> { }
     }
@@ -60,10 +59,10 @@ let [T :: Printable] (x :: T, end :: arr[i8u] <- arr[i8u]("")) -> print -> () { 
 let [T :: Printable] (x :: T) -> printl -> () { send(1, "{x}\n"); }
 
 # Writes a value's text to a file, then `end`: `fprint(log, x)`.
-let [T :: Printable] (f :: File, x :: T, end :: arr[i8u] <- arr[i8u]("")) -> fprint -> () { send(f.number, "{x}{end}"); }
+let [T :: Printable] (f :: File, x :: T, end :: arr[i8u] <- arr[i8u]("")) -> fprint -> () { send(f.fd.number, "{x}{end}"); }
 
 # Writes a value's text to a file on a line of its own.
-let [T :: Printable] (f :: File, x :: T) -> fprintl -> () { send(f.number, "{x}\n"); }
+let [T :: Printable] (f :: File, x :: T) -> fprintl -> () { send(f.fd.number, "{x}\n"); }
 
 # gives all of some bytes to a file, by its number, where the system can take only some at a time, or be interrupted, which it answers with -4, before it takes any
 let (file :: i64, bytes :: arr[i8u]) -> send -> () {
@@ -92,7 +91,7 @@ let (f :: peek mut File) -> nextByte -> (b :: i64) {
     match (f.start < f.end) { true -> { i64(f.held[f.start]) -| nextByte } false -> { } }
     match (f.held.len() = 0) { true -> { f.held <- room(65536); } false -> { } }
     repeat (true) {
-        let answer <- syscall("read", f.number, f.held);
+        let answer <- syscall("read", f.fd.number, f.held);
         match {
             (answer > 0) -> {
                 f.start <- 0;

@@ -385,7 +385,7 @@ inline std::string dumpDecl(const Decl& d) {
             auto& f = static_cast<const FnDecl&>(d);
             std::string s = "(fn-decl " + std::string(f.name.text);
             if (!f.generics.empty()) s += " " + dumpGenerics(f.generics);
-            s += " " + dumpParams(f.inputs) + " -> " + dumpParams(f.outputs);
+            s += " " + dumpParams(f.inputs) + " -> " + (f.isNever ? std::string("never") : dumpParams(f.outputs));
             if (f.obligations) s += " (wit " + dumpExpr(*f.obligations) + ")";
             s += f.body ? " " + dumpExpr(*f.body) : " no-body";
             return s + ")";

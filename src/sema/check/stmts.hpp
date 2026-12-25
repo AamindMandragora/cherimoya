@@ -145,6 +145,10 @@ inline void Sema::checkYield(YieldStmt& y) {
     // a function's yields have to match its output
     if (target->kind == TargetKind::Function) {
         SemaType* expected = unview(target->expected);
+        if (expected == context.semaNever && value != context.semaNever) {
+            engine.printError(codes::neverFinishes, "cherimoya requires '" + std::string(*target->label) + "' to never finish, please remove this yield, since it yields 'never'", span, {{"'" + std::string(*target->label) + "' is declared to yield 'never' here", target->span}});
+            return;
+        }
         if (!isCompatible(expected, value, y.value.get())) {
             engine.printError(codes::yieldType, "cherimoya expected a yield of type '" + expected->toString() + "' to '" + std::string(*target->label) + "', got '" + value->toString() + "' instead",
                 span, {{"'" + std::string(*target->label) + "' is declared to yield '" + expected->toString() + "' here", target->span}});

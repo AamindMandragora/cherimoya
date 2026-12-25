@@ -152,7 +152,14 @@ inline llvm::Value* Codegen::emitArguments(Symbol* function, std::vector<Expr*> 
 // calls a function, where a void function's call has no value
 inline llvm::Value* Codegen::emitCall(llvm::Function* f, std::vector<llvm::Value*> args) {
     llvm::Value* result = irbuilder.CreateCall(f, args);
+    if (f->doesNotReturn()) neverAfter();
     return f->getReturnType()->isVoidTy() ? nullptr : result;
+}
+
+// ends the block after what never comes back, and goes on in one nothing reaches, so the rest of the expression it's in still has somewhere to go
+inline void Codegen::neverAfter() {
+    irbuilder.CreateUnreachable();
+    irbuilder.SetInsertPoint(llvm::BasicBlock::Create(context, "never", irbuilder.GetInsertBlock()->getParent()));
 }
 
 // calls an operator's or a cmp's definition on values already worked out, where a view input gets a slot holding what it views and no guards

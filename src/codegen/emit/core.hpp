@@ -129,6 +129,7 @@ class Codegen {
     llvm::Value* emitText(TextExpr& e);
     llvm::Value* emitShow(Expr& value, bool isByElement, Span span);
     llvm::Value* emitSyscall(const Sema::SystemCall& asked, CallExpr& call);
+    llvm::Value* addressList(llvm::Value* strings, llvm::Type* string);
     llvm::Value* callPart(Symbol* function, std::vector<llvm::Value*> args);
     llvm::Value* emitScan(const Sema::ScanCall& scan, Expr& e);
 
@@ -278,6 +279,7 @@ class Codegen {
     llvm::Value* emitView(Expr& e, Symbol* function);
     llvm::Value* emitArguments(Symbol* function, std::vector<Expr*> written, const std::vector<Expr*>& inputs, Expr& call);
     llvm::Value* emitCall(llvm::Function* f, std::vector<llvm::Value*> args);
+    void neverAfter();
     bool isZeroDefault(SemaType* type);
     llvm::Value* emitDefault(SemaType* type, Expr& at);
 

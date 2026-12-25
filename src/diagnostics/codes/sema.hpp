@@ -434,4 +434,6 @@ inline constexpr Code scanFormat{"S162", "8"};
 inline constexpr Code effectMissing{"S163", "6.6"};
 // what's written as an effect has to be one
 inline constexpr Code effectUnknown{"S164", "6.6"};
+// a function that yields never can't finish, by its end or by a yield
+inline constexpr Code neverFinishes{"S165", "6.1"};
 }

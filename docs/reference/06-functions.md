@@ -9,6 +9,7 @@ let [generics] (inputs) -> name -> (outputs) wit {obligations} { body }
 - **Inputs** are `(name :: Type {refinement} <- default, ...)`, or `()` for none. Every input has a type.
 - **Outputs** are named, `(name :: Type {refinement}, ...)`, or `()` for void. The names exist for contracts and documentation, and values are produced by yields. One output gives the function that output's type. A function's type is written `(i64, i64) : bool`.
 - **Multiple outputs** are yielded as a pack, `[q, r] -|`, so the function yields a tuple of their types, `[i64, i64]` (which is `arr[2, i64]`), which a call's caller takes apart: `let [q, r] <- divmod(17, 5);`. A `peek` output among several isn't supported yet (N007).
+- **`never` in place of the outputs,** `let (code :: i64) -> exit -> never`, says the function never comes back, so a call to it fits wherever a value is wanted and what comes after it never runs (W001). Its body can't reach its end or yield, so every path ends in something else that doesn't finish, a call to another such function or a `repeat` with no header (S165). `never` is a reserved word.
 - **Qualifiers on output types** decide placement for what flows into them: `(e :: Maybe[unscoped ptr[Expr]])`.
 - **The name slot** holds an identifier or any overloadable operator (5.3).
 - **The optional `wit { }`** holds function-level obligations, and later termination measures.

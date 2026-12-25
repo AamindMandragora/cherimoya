@@ -91,8 +91,15 @@ inline std::unique_ptr<FnDecl> Parser::parseFnDecl(const Token& start, bool memb
         if (peek().kind != TokenKind::Amp) break;
         advance();
     }
-    expect(codes::signatureShape, TokenKind::LParen, "'(' before the outputs in 'let (inputs) -> name -> (outputs) { body }'");
-    auto outputs = parseParamList();
+    // a function that never finishes yields never in place of its outputs
+    bool isNever = peek().kind == TokenKind::KwNever;
+    std::vector<Param> outputs;
+    if (isNever) {
+        advance();
+    } else {
+        expect(codes::signatureShape, TokenKind::LParen, "'(' before the outputs in 'let (inputs) -> name -> (outputs) { body }'");
+        outputs = parseParamList();
+    }
     std::unique_ptr<Expr> obligations = nullptr;
     if (peek().kind == TokenKind::KwWit) {
         advance();
@@ -115,6 +122,7 @@ inline std::unique_ptr<FnDecl> Parser::parseFnDecl(const Token& start, bool memb
     fn->tokens = &tokens;
     fn->first = first;
     fn->effects = std::move(effects);
+    fn->isNever = isNever;
     return fn;
 }
 

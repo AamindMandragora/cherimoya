@@ -504,7 +504,7 @@ public:
                 auto& f = static_cast<const FnDecl&>(d);
                 std::string s = "let ";
                 if (!f.generics.empty()) s += generics(f.generics, depth) + " ";
-                s += params(f.inputs, depth) + " -> " + std::string(f.name.text) + " -> " + params(f.outputs, depth);
+                s += params(f.inputs, depth) + " -> " + std::string(f.name.text) + " -> " + (f.isNever ? std::string("never") : params(f.outputs, depth));
                 if (f.obligations) s += " wit {" + expr(*f.obligations, depth, false) + "}";
                 if (f.body) return s + " " + block(*f.body, depth);
                 return member ? s : s + ";";

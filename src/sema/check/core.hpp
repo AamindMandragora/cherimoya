@@ -107,12 +107,13 @@ public:
         std::vector<Symbol*> parts;
     };
 
-    // a request a standard module can make of the system: its name, its inputs, and its number on x86-64 and ARM64 Linux
+    // a request a standard module can make of the system: its name, its inputs, its number on x86-64 and ARM64 Linux, and whether it never comes back
     struct SystemCall {
         const char* name;
         const char* inputs;
         int x86;
         int arm64;
+        bool isNever = false;
     };
 
 private:
@@ -703,6 +704,7 @@ private:
 
     // asking the system for something, in check/system.hpp
     static const SystemCall* systemCall(std::string_view name);
+    SemaType* systemInputType(char input);
     SemaType* checkSyscall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span);
     std::string_view standardModuleOf(std::string_view name) const;
 

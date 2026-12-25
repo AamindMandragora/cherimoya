@@ -13,6 +13,7 @@ inline const std::unordered_map<std::string_view, TokenKind>& keywordTable() {
         {"type",      TokenKind::KwType},
         {"export",    TokenKind::KwExport},
         {"import",    TokenKind::KwImport},
+        {"never",     TokenKind::KwNever},
         // scope keywords
         {"match",     TokenKind::KwMatch},
         {"repeat",    TokenKind::KwRepeat},

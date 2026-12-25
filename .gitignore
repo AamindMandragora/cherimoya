@@ -6,3 +6,4 @@ editors/vscode/*.vsix
 .cache/
 .vscode/
 .clangd
+design/planned/

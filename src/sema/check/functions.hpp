@@ -258,7 +258,10 @@ inline void Sema::checkBody(FnDecl& fn) {
             Ownership(engine, facts, drops, replaces).check(fn, fn.name.text);
             output = unview(output);
             fn.body->type = output;
-            if (completes && output != context.semaVoid && !isPoisoned(output)) {
+            if (completes && output == context.semaNever) {
+                engine.printError(codes::neverFinishes, "cherimoya requires every path through '" + std::string(fn.name.text) + "' to never finish, please end it with a call that doesn't, like 'exit(1)', since it yields 'never'",
+                    Span{fn.body->span.end - 1, fn.body->span.end}, {{"'" + std::string(fn.name.text) + "' is declared to yield 'never' here", name}});
+            } else if (completes && output != context.semaVoid && !isPoisoned(output)) {
                 engine.printError(codes::everyPathYields, "cherimoya requires every path through '" + std::string(fn.name.text) + "' to yield '" + output->toString() + "', please end it with a yield",
                     Span{fn.body->span.end - 1, fn.body->span.end}, {{"'" + std::string(fn.name.text) + "' is declared to yield '" + output->toString() + "' here", name}});
             }

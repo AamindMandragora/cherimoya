@@ -3958,6 +3958,16 @@
           }
         ]
       },
+      "never": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "never",
+            "named": false
+          }
+        ]
+      },
       "obligations": {
         "multiple": false,
         "required": false,
@@ -4098,7 +4108,7 @@
       },
       "outputs": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "parameterList",
@@ -11809,6 +11819,10 @@
   {
     "type": "nan",
     "named": true
+  },
+  {
+    "type": "never",
+    "named": false
   },
   {
     "type": "old",

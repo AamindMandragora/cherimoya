@@ -255,12 +255,25 @@
           ]
         },
         {
-          "type": "FIELD",
-          "name": "outputs",
-          "content": {
-            "type": "SYMBOL",
-            "name": "parameterList"
-          }
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "outputs",
+              "content": {
+                "type": "SYMBOL",
+                "name": "parameterList"
+              }
+            },
+            {
+              "type": "FIELD",
+              "name": "never",
+              "content": {
+                "type": "STRING",
+                "value": "never"
+              }
+            }
+          ]
         },
         {
           "type": "CHOICE",
@@ -15427,6 +15440,10 @@
       {
         "type": "STRING",
         "value": "import"
+      },
+      {
+        "type": "STRING",
+        "value": "never"
       },
       {
         "type": "STRING",

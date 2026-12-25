@@ -36,14 +36,6 @@ inline Value rangeOf(const Document& document, Span span) {
     return Object{{"start", positionAt(document, span.start)}, {"end", positionAt(document, span.end)}};
 }
 
-// where cheri keeps a copy of a file it has built in, the prelude or a module of stdcheri, for the editor to open
-inline std::string builtinPath(const std::string& file) {
-    const char* cache = std::getenv("XDG_CACHE_HOME");
-    const char* home = std::getenv("HOME");
-    std::filesystem::path dir = cache && *cache ? std::filesystem::path(cache) : std::filesystem::path(home ? home : ".") / ".cache";
-    return (dir / "cheri" / file).string();
-}
-
 // writes the copy of a built-in file the editor opens, if it isn't there yet or is out of date, and says whether it's there
 inline bool writeBuiltin(const std::string& file, std::string_view source) {
     std::string path = builtinPath(file);
@@ -197,7 +189,7 @@ inline std::string render(const Document& document, const Symbol& symbol) {
     for (size_t i = 0; i < fn.generics.size(); i++) generics += (i ? ", " : "[") + std::string(fn.generics[i].name.text) + (i + 1 == fn.generics.size() ? "] " : "");
     // its effects, worked out or written, which a pure function has none of
     std::string effects = document.sema.effectsOf(&fn);
-    return "let " + generics + "(" + inputs + ") -> " + name + " -> " + (effects == "pure" ? "" : effects + " ") + "(" + outputs + ")";
+    return "let " + generics + "(" + inputs + ") -> " + name + " -> " + (effects == "pure" ? "" : effects + " ") + (fn.isNever ? "never" : "(" + outputs + ")");
 }
 
 // what a user wrote to document a symbol: every ## above its declaration at its level, then the # comments right above it, then a comment at the end of the line it's declared on, each without its marks and the space after them

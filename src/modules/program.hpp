@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -11,6 +12,14 @@
 #include "parser.hpp"
 #include "prelude.hpp"
 #include "stdlib.hpp"
+
+// where cheri keeps a copy of a file it has built in, the prelude or a module of stdcheri, for the editor to open
+inline std::string builtinPath(const std::string& file) {
+    const char* cache = std::getenv("XDG_CACHE_HOME");
+    const char* home = std::getenv("HOME");
+    std::filesystem::path dir = cache && *cache ? std::filesystem::path(cache) : std::filesystem::path(home ? home : ".") / ".cache";
+    return (dir / "cheri" / file).string();
+}
 
 // what an import names: the module's file, by its number, or nothing where there's none at the path it was looked for, or where importing it would go in a circle
 struct Import {
@@ -128,6 +137,17 @@ private:
         return (ec ? path : whole).string();
     }
 
+    // the standard module a file being built is, when it's one of cheri's own, in its source or the copy the editor opens, which can call what only the standard library can, or "" for any other
+    static std::string standardNameOf(const std::string& path) {
+        if (path.empty()) return "";
+        std::filesystem::path file = keyOf(path);
+        std::string name = "std." + file.stem().string();
+        bool isKnown = std::any_of(std::begin(stdModules), std::end(stdModules), [&](auto& module) { return name == module.first; });
+        std::string folder = file.parent_path().string();
+        bool isCheris = folder == keyOf(stdSource) || folder == keyOf(builtinPath("std"));
+        return isKnown && isCheris ? name : "";
+    }
+
     // a path the way it's shown, from where cheri runs when it's under there
     static std::string shown(const std::filesystem::path& path) {
         std::error_code ec;
@@ -211,7 +231,7 @@ public:
             if (at == at.parent_path()) break;
         }
         if (!path.empty()) numbers[keyOf(path)] = 0;
-        found.push_back({{"", path, 0, 0}, text, {}});
+        found.push_back({{standardNameOf(path), path, 0, 0}, text, {}});
         for (size_t i = 0; i < found.size(); i++) {
             std::vector<std::pair<std::string, Import>> imports;
             for (auto& name : importedBy(found[i].text)) imports.push_back({name, find(name)});

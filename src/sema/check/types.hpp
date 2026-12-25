@@ -426,8 +426,9 @@ inline std::vector<Fix> Sema::mutability(const Symbol& symbol, bool isElements) 
     return {};
 }
 
-// turns a function's outputs into the type it yields: () is void, and one output is that output's type
+// turns a function's outputs into the type it yields: () is void, never is never, and one output is that output's type
 inline SemaType* Sema::outputType(const FnDecl& fn) {
+    if (fn.isNever) return context.semaNever;
     if (fn.outputs.empty()) return context.semaVoid;
     // several outputs are yielded as a pack, [q, r] -|, so the function yields a tuple of their types
     if (fn.outputs.size() > 1) {

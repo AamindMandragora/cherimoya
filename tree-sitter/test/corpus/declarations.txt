@@ -882,3 +882,23 @@ let (n :: i64) -> loud -> io & alloc () { }
     outputs: (parameterList)
     body: (block)))
 
+
+================================================================================
+A function that never finishes
+================================================================================
+
+let (code :: i64) -> exit -> io never { }
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (functionDeclaration
+    parameters: (parameterList
+      (parameter
+        name: (identifier)
+        type: (namedType
+          name: (builtinType))))
+    name: (identifier)
+    effects: (effects
+      (identifier))
+    body: (block)))

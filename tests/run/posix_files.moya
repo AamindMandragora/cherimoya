@@ -1,0 +1,35 @@
+# exit: 0
+# prints: wrote 11, at 6, read 5: posix
+# prints: closed
+# prints: true true exists not empty
+# prints: in .../box
+# prints: gone not found
+import [print] <- std.io;
+import [Errno, Fd, Whence, open, read, write, close, seek, unlink, mkdir, rmdir, rename, chdir, getcwd] <- std.posix;
+
+let () -> start -> (code :: i64) {
+    # files: write, seek back, read
+    let fd <- match (open("posix_notes.txt", [read <- true, write <- true, create <- true, truncate <- true])) { Some[f] -> { f -| } None[e] -> { print("open failed\n"); 1 -| start } };
+    let wrote <- match (write(fd, "hello posix")) { Some[n] -> { n -| } None[_] -> { i64u(0) -| } };
+    let at <- match (seek(fd, 6, Start)) { Some[n] -> { n -| } None[_] -> { i64u(0) -| } };
+    let got <- arr[16, mut i8u](0);
+    let n <- match (read(fd, got)) { Some[k] -> { k -| } None[_] -> { i64u(0) -| } };
+    print("wrote {wrote}, at {at}, read {n}: {got[0, ..., <n]}\n");
+    let closed :: arr[i8u] <- match (close(fd)) { Some -> { arr[i8u]("closed") -| } None[_] -> { arr[i8u]("not closed") -| } };
+    print("{closed}\n");
+    # folders
+    let made <- match (mkdir("posix_box")) { Some -> { true -| } None[_] -> { false -| } };
+    let moved <- match (rename("posix_notes.txt", "posix_box/kept.txt")) { Some -> { true -| } None[_] -> { false -| } };
+    let again :: arr[i8u] <- match (mkdir("posix_box")) { Some -> { arr[i8u]("made") -| } None[Exists] -> { arr[i8u]("exists") -| } None[_] -> { arr[i8u]("other") -| } };
+    let full :: arr[i8u] <- match (rmdir("posix_box")) { Some -> { arr[i8u]("removed") -| } None[NotEmpty] -> { arr[i8u]("not empty") -| } None[_] -> { arr[i8u]("other") -| } };
+    print("{made} {moved} {again} {full}\n");
+    _ <- match (chdir("posix_box")) { Some -> { 0 -| } None[_] -> { 0 -| } };
+    let here <- match (getcwd()) { Some[p] -> { p -| } None[_] -> { arr[i8u]("?") -| } };
+    print("in .../{here[here.len() - 3, ...]}\n");
+    _ <- match (unlink("kept.txt")) { Some -> { 0 -| } None[_] -> { 0 -| } };
+    _ <- match (chdir("..")) { Some -> { 0 -| } None[_] -> { 0 -| } };
+    let gone :: arr[i8u] <- match (rmdir("posix_box")) { Some -> { arr[i8u]("gone") -| } None[_] -> { arr[i8u]("still there") -| } };
+    let missing :: arr[i8u] <- match (unlink("nothing.txt")) { Some -> { arr[i8u]("?") -| } None[NotFound] -> { arr[i8u]("not found") -| } None[_] -> { arr[i8u]("other") -| } };
+    print("{gone} {missing}\n");
+    0 -|
+}

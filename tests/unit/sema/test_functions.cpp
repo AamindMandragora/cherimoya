@@ -100,6 +100,14 @@ TEST_CASE("Sema: function results", "[sema]") {
     // control never gets past an operand or argument that yields, so the operator or call is never too
     CHECK(semaErrors("let () -> f -> (r :: i64) { let b <- { 1 -| f } + 1; }") == 0);
     CHECK(semaErrors("let (n :: i64) -> h -> (r :: i64) { n -| } let () -> g -> (r :: i64) { _ <- h({ 2 -| g }); }") == 0);
+    // a function that yields never can't finish, and a call to one fits anywhere and ends its path
+    using Codes = std::vector<std::string>;
+    const std::string fail = "let (why :: arr[i8u]) -> fail -> never { repeat { } } ";
+    CHECK(semaCodes(fail + "let (n :: i64) -> f -> (r :: i64) { let x <- match (n > 0) { true -> { n -| } false -> { fail(\"no\") -| } }; x -| } let () -> g -> (r :: i64) { fail(\"no\"); }").empty());
+    CHECK(semaCodes("let () -> f -> never { }") == Codes{"S165"});
+    CHECK(semaCodes("let (n :: i64) -> f -> never { n -| }") == Codes{"S165"});
+    CHECK(semaCodes(fail + "let () -> f -> never { fail(\"no\"); }").empty());
+    CHECK(semaCodes("let never <- 1;") != Codes{});
 }
 
 // checks that a program that will run has a top-level start shaped the way the runtime calls it

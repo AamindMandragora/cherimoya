@@ -1,0 +1,353 @@
+# files, folders, and processes, by the names POSIX gives them, which ask Linux for them directly on x86-64 and ARM64
+
+export [Errno, Signal, Fd[number, isClosing], Open[read, write, append, create, truncate, exclusive, isInherited], Whence, Fork, Status, stdin, stdout, stderr, open, read, write, close, seek, dup2, pipe, unlink, mkdir, rmdir, rename, chdir, getcwd, fork, exec, wait, exit, kill, getpid, getppid, sleep];
+
+## what went wrong
+
+# Why the system couldn't do something, which C calls errno, with C's name for each.
+type Errno <-
+    # EPERM: the program isn't allowed to.
+    NotPermitted
+    # ENOENT: nothing is there by that name.
+    | NotFound
+    # ESRCH: no process has that id.
+    | NoProcess
+    # EINTR: a signal came first, so it can be asked again.
+    | Interrupted
+    # EIO: the device couldn't read or write.
+    | InputOutput
+    # EBADF: the Fd isn't open, or isn't open for this.
+    | BadFd
+    # ECHILD: there's no child to wait for.
+    | NoChild
+    # EAGAIN: nothing is ready yet, so it can be asked again later.
+    | TryAgain
+    # ENOMEM: there's no memory left for it.
+    | NoMemory
+    # EACCES: the program doesn't have permission.
+    | Denied
+    # EEXIST: something is already there by that name.
+    | Exists
+    # ENOTDIR: a part of the path isn't a folder.
+    | NotFolder
+    # EISDIR: it's a folder.
+    | IsFolder
+    # EINVAL: an input made no sense.
+    | Invalid
+    # EMFILE: the program has as many files open as it can.
+    | TooManyOpen
+    # ENOSPC: there's no room left.
+    | Full
+    # ESPIPE: a pipe can't be seeked.
+    | NotSeekable
+    # EROFS: the file system can only be read.
+    | ReadOnly
+    # EPIPE: nothing is reading the other end of the pipe.
+    | BrokenPipe
+    # ENAMETOOLONG: the path is too long.
+    | NameTooLong
+    # ENOTEMPTY: the folder has something in it.
+    | NotEmpty
+    # Anything else, by the number the system gave.
+    | Other[code :: i64];
+
+# the Errno for what a system call answered, which is the error's number below 0
+let (answer :: i64) -> errnoOf -> (e :: Errno) {
+    match (answer) {
+        -1 -> { NotPermitted -| }
+        -2 -> { NotFound -| }
+        -3 -> { NoProcess -| }
+        -4 -> { Interrupted -| }
+        -5 -> { InputOutput -| }
+        -9 -> { BadFd -| }
+        -10 -> { NoChild -| }
+        -11 -> { TryAgain -| }
+        -12 -> { NoMemory -| }
+        -13 -> { Denied -| }
+        -17 -> { Exists -| }
+        -20 -> { NotFolder -| }
+        -21 -> { IsFolder -| }
+        -22 -> { Invalid -| }
+        -24 -> { TooManyOpen -| }
+        -28 -> { Full -| }
+        -29 -> { NotSeekable -| }
+        -30 -> { ReadOnly -| }
+        -32 -> { BrokenPipe -| }
+        -36 -> { NameTooLong -| }
+        -39 -> { NotEmpty -| }
+        _ -> { (Other <- [code <- -answer]) -| }
+    } -|
+}
+
+# what a system call that gives nothing back answered: Some, or why not
+let (answer :: i64) -> done -> (r :: Maybe[[], Errno]) {
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| done } false -> { } }
+    Some -|
+}
+
+# what a system call that gives a count or an offset answered
+let (answer :: i64) -> counted -> (r :: Maybe[i64u, Errno]) {
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| counted } false -> { } }
+    i64u(answer) -|
+}
+
+## what the system calls take
+
+# O_RDONLY, O_WRONLY, and O_RDWR: what open opens a file for
+let openReads <- 0o0;
+let openWrites <- 0o1;
+let openReadsAndWrites <- 0o2;
+# O_CREAT, O_EXCL, O_TRUNC, and O_APPEND
+let openCreate <- 0o100;
+let openExclusive <- 0o200;
+let openTruncate <- 0o1000;
+let openAppend <- 0o2000;
+# O_CLOEXEC: closed when exec runs another program, which pipe2 takes too
+let openCloseOnExec <- 0o2000000;
+# AT_FDCWD: a path the *at calls find from the current folder
+let atHere <- -100;
+# AT_REMOVEDIR: unlinkat removes a folder, not a file
+let atRemoveFolder <- 0x200;
+# SIGCHLD: the signal clone has the child send its parent when it ends
+let cloneSignal <- 17;
+
+## files
+
+# A file, pipe, or anything else the program has open, by its number. One that `open` or `pipe` gives is closed once nothing owns it, or by `close`, and `stdin`, `stdout`, and `stderr` never are.
+type Fd <- [number :: i64, isClosing :: bool <- true];
+let (fd :: Fd) -> drop -> () {
+    match (fd.isClosing) { true -> { _ <- syscall("close", fd.number); } false -> { } }
+}
+
+let stdin :: Fd <- [number <- 0, isClosing <- false];
+let stdout :: Fd <- [number <- 1, isClosing <- false];
+let stderr :: Fd <- [number <- 2, isClosing <- false];
+
+# What to open a file for, where `[]` reads it: `write` writes it, `read` and `write` together do both, `append` writes at its end, `create` makes it when it isn't there, `truncate` empties it, `exclusive` with `create` fails when it is there, and `isInherited` keeps it open in a program `exec` starts.
+type Open <- [read :: bool <- false, write :: bool <- false, append :: bool <- false, create :: bool <- false, truncate :: bool <- false, exclusive :: bool <- false, isInherited :: bool <- false];
+
+# a bit of the flags when it's asked for, and nothing when it isn't
+let (isOn :: bool, bit :: i64) -> flag -> (r :: i64) { match (isOn) { true -> { bit -| } false -> { 0 -| } } -| }
+
+# a path as the system reads it, up to a 0, so it has one at its end and none inside
+let (path :: arr[i8u]) -> named -> (r :: Maybe[arr[i8u], Errno]) {
+    let bytes <- arr[path.len() + 1, mut i8u](0);
+    repeat (i) <- [i64u(0), ..., <path.len()] {
+        match (path[i] = 0) { true -> { (None <- [Invalid]) -| named } false -> { } }
+        bytes[i] <- path[i];
+    }
+    bytes -|
+}
+
+# Opens a file by its path, made with `mode`'s permissions when `create` makes it, which are `rw-r--r--` unless it says: `open("notes.txt", [write <- true, create <- true, truncate <- true])`.
+let (path :: arr[i8u], flags :: Open, mode :: i64 <- 0o644) -> open -> (fd :: Maybe[Fd, Errno]) {
+    let bytes <- match (named(path)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| open } };
+    let access <- match (flags.write) {
+        true -> { match (flags.read) { true -> { openReadsAndWrites -| } false -> { openWrites -| } } -| }
+        false -> { openReads -| }
+    };
+    let bits <- access + flag(flags.create, openCreate) + flag(flags.exclusive, openExclusive) + flag(flags.truncate, openTruncate) + flag(flags.append, openAppend) + flag(!flags.isInherited, openCloseOnExec);
+    let answer <- syscall("openat", atHere, bytes, bits, mode);
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| open } false -> { } }
+    let made :: Fd <- [number <- answer];
+    made -|
+}
+
+# Reads what's there into `bytes`, as much as fits, and gives how many it read, which is 0 at the end of a file.
+let (fd :: Fd, bytes :: arr[mut i8u]) -> read -> (n :: Maybe[i64u, Errno]) { counted(syscall("read", fd.number, bytes)) -| }
+
+# Writes `bytes`, and gives how many it wrote, which can be fewer than all of them.
+let (fd :: Fd, bytes :: arr[i8u]) -> write -> (n :: Maybe[i64u, Errno]) { counted(syscall("write", fd.number, bytes)) -| }
+
+# Closes a file now, and says whether it could, where it's closed either way.
+let (fd :: scoped mut Fd) -> close -> (r :: Maybe[[], Errno]) {
+    # its drop then has nothing left to close
+    fd.isClosing <- false;
+    done(syscall("close", fd.number)) -|
+}
+
+# Where `seek` counts from: the start of the file, where it's reading or writing now, or its end.
+type Whence <- Start | Current | End;
+
+# Moves where a file is read and written to `offset` from `from`, and gives where that is from its start: `seek(fd, -10, End)`.
+let (fd :: Fd, offset :: i64, from :: Whence) -> seek -> (at :: Maybe[i64u, Errno]) {
+    let whence :: i64 <- match (from) { Start -> { 0 -| } Current -> { 1 -| } End -> { 2 -| } };
+    counted(syscall("lseek", fd.number, offset, whence)) -|
+}
+
+# Makes `onto` another number for what `from` has open, closing what `onto` had first: `dup2(pipe.write, stdout)`.
+let (from :: Fd, onto :: Fd) -> dup2 -> (r :: Maybe[[], Errno]) {
+    # dup3 refuses the same number twice, which dup2 takes as already done
+    match (from.number = onto.number) { true -> { Some -| dup2 } false -> { } }
+    done(syscall("dup3", from.number, onto.number, 0)) -|
+}
+
+# Makes a pipe, where what's written to its `write` end is read from its `read` end.
+let () -> pipe -> (ends :: Maybe[[read :: Fd, write :: Fd], Errno]) {
+    let numbers <- arr[2, mut i32](0);
+    let answer <- syscall("pipe2", numbers, openCloseOnExec);
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| pipe } false -> { } }
+    let reading :: Fd <- [number <- i64(numbers[0])];
+    let writing :: Fd <- [number <- i64(numbers[1])];
+    [read <- reading, write <- writing] -|
+}
+
+## folders
+
+# Removes a file by its path.
+let (path :: arr[i8u]) -> unlink -> (r :: Maybe[[], Errno]) {
+    let bytes <- match (named(path)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| unlink } };
+    done(syscall("unlinkat", atHere, bytes, 0)) -|
+}
+
+# Makes a folder, with `mode`'s permissions, which are `rwxr-xr-x` unless it says.
+let (path :: arr[i8u], mode :: i64 <- 0o755) -> mkdir -> (r :: Maybe[[], Errno]) {
+    let bytes <- match (named(path)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| mkdir } };
+    done(syscall("mkdirat", atHere, bytes, mode)) -|
+}
+
+# Removes a folder, which has to be empty.
+let (path :: arr[i8u]) -> rmdir -> (r :: Maybe[[], Errno]) {
+    let bytes <- match (named(path)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| rmdir } };
+    done(syscall("unlinkat", atHere, bytes, atRemoveFolder)) -|
+}
+
+# Moves a file or folder from one path to another, replacing what's there.
+let (from :: arr[i8u], to :: arr[i8u]) -> rename -> (r :: Maybe[[], Errno]) {
+    let source <- match (named(from)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| rename } };
+    let target <- match (named(to)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| rename } };
+    done(syscall("renameat2", atHere, source, atHere, target, 0)) -|
+}
+
+# Makes a folder the one paths are found from.
+let (path :: arr[i8u]) -> chdir -> (r :: Maybe[[], Errno]) {
+    let bytes <- match (named(path)) { Some[b] -> { b -| } None[e] -> { (None <- [e]) -| chdir } };
+    done(syscall("chdir", bytes)) -|
+}
+
+# The path of the folder paths are found from.
+let () -> getcwd -> (path :: Maybe[arr[i8u], Errno]) {
+    let room <- arr[4096, mut i8u](0);
+    let answer <- syscall("getcwd", room);
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| getcwd } false -> { } }
+    # what it gives counts the 0 at the end
+    let length <- i64u(answer) - 1;
+    let path <- arr[length, mut i8u](0);
+    repeat (i) <- [i64u(0), ..., <length] { path[i] <- room[i]; }
+    path -|
+}
+
+## processes
+
+# Which side of a `fork` the program is on: the child it made, or the parent, which knows the child's id.
+type Fork <- Child | Parent[pid :: i64];
+
+# How a process that was waited for ended: on its own with a code, or by a signal.
+type Status <- Exited[code :: i64] | Signaled[signal :: Signal];
+
+# A signal one process sends another, with C's name for each, or any other by its number.
+type Signal <-
+    # SIGHUP: its terminal went away.
+    Hangup
+    # SIGINT: ctrl+c.
+    | Interrupt
+    # SIGQUIT: ctrl+\.
+    | Quit
+    # SIGILL: it ran an instruction that doesn't exist.
+    | Illegal
+    # SIGABRT: it gave up, like a failed assert.
+    | Abort
+    # SIGFPE: it divided an integer by 0.
+    | Arithmetic
+    # SIGKILL: it's stopped now, which it can't refuse.
+    | Kill
+    # SIGSEGV: it read or wrote memory it doesn't have.
+    | Segfault
+    # SIGPIPE: it wrote to a pipe nothing reads.
+    | Pipe
+    # SIGALRM: a timer it set went off.
+    | Alarm
+    # SIGTERM: asked to stop, which it can handle.
+    | Terminate
+    # SIGCHLD: a child of its ended.
+    | ChildEnded
+    # SIGCONT: it goes on after being stopped.
+    | Continue
+    # SIGSTOP: it's paused, which it can't refuse.
+    | Stop
+    # Anything else, by its number.
+    | OtherSignal[number :: i64];
+
+# a signal's number, which Linux gives the same on x86-64 and ARM64
+let (signal :: Signal) -> signalNumber -> (n :: i64) {
+    match (signal) {
+        Hangup -> { 1 -| } Interrupt -> { 2 -| } Quit -> { 3 -| } Illegal -> { 4 -| } Abort -> { 6 -| } Arithmetic -> { 8 -| } Kill -> { 9 -| }
+        Segfault -> { 11 -| } Pipe -> { 13 -| } Alarm -> { 14 -| } Terminate -> { 15 -| } ChildEnded -> { 17 -| } Continue -> { 18 -| } Stop -> { 19 -| }
+        OtherSignal[n] -> { n -| }
+    } -|
+}
+
+# the signal a number is
+let (n :: i64) -> signalOf -> (signal :: Signal) {
+    match (n) {
+        1 -> { Hangup -| } 2 -> { Interrupt -| } 3 -> { Quit -| } 4 -> { Illegal -| } 6 -> { Abort -| } 8 -> { Arithmetic -| } 9 -> { Kill -| }
+        11 -> { Segfault -| } 13 -> { Pipe -| } 14 -> { Alarm -| } 15 -> { Terminate -| } 17 -> { ChildEnded -| } 18 -> { Continue -| } 19 -> { Stop -| }
+        _ -> { (OtherSignal <- [number <- n]) -| }
+    } -|
+}
+
+# how a process ended, from the status wait gives
+let (status :: i64) -> statusOf -> (s :: Status) {
+    let signal <- status & 127;
+    match (signal) {
+        0 -> { (Exited <- [code <- (status >> 8) & 255] ) -| }
+        _ -> { (Signaled <- [signal <- signalOf(signal)]) -| }
+    } -|
+}
+
+# Makes a copy of this process, which goes on from here in both, told apart by which side each is on.
+let () -> fork -> (side :: Maybe[Fork, Errno]) {
+    # a clone that tells the parent when the child ends, which is what fork is, and the only way ARM64 has
+    let answer <- syscall("clone", cloneSignal, 0, 0, 0, 0);
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| fork } false -> { } }
+    match (answer = 0) { true -> { Child -| fork } false -> { } }
+    (Parent <- [pid <- answer]) -|
+}
+
+# Runs another program in place of this one, given its arguments, where the first is its name, with this one's environment, and gives why when it can't, since otherwise it never comes back: `exec("/bin/echo", ["echo", "hi"])`.
+let (path :: arr[i8u], args :: arr[arr[i8u]]) -> exec -> (e :: Errno) {
+    let bytes <- match (named(path)) { Some[b] -> { b -| } None[e] -> { e -| exec } };
+    let list <- arr[args.len(), mut arr[i8u]](arr[i8u](""));
+    repeat (i) <- [i64u(0), ..., <args.len()] {
+        list[i] <- match (named(path <- args[i])) { Some[b] -> { b -| } None[e] -> { e -| exec } };
+    }
+    errnoOf(syscall("execve", bytes, list)) -|
+}
+
+# Waits for a child to end, any child unless `pid` says which, and gives which one it was and how it ended.
+let (pid :: i64 <- -1) -> wait -> (ended :: Maybe[[pid :: i64, status :: Status], Errno]) {
+    let status <- arr[1, mut i32](0);
+    let answer <- syscall("wait4", pid, status, 0, 0);
+    match (answer < 0) { true -> { (None <- [errnoOf(answer)]) -| wait } false -> { } }
+    [pid <- answer, status <- statusOf(i64(status[0]))] -|
+}
+
+# Ends this process now with a code, without anything after it running.
+let (code :: i64) -> exit -> io never {
+    _ <- syscall("exit_group", code);
+}
+
+# Sends a process a signal: `kill(pid, Terminate)`.
+let (pid :: i64, signal :: Signal) -> kill -> (r :: Maybe[[], Errno]) { done(syscall("kill", pid, signalNumber(signal))) -| }
+
+# This process's id.
+let () -> getpid -> (pid :: i64) { syscall("getpid") -| }
+
+# The id of the process that made this one.
+let () -> getppid -> (pid :: i64) { syscall("getppid") -| }
+
+# Waits for some nanoseconds, or until a signal comes, which is Interrupted.
+let (nanos :: i64u) -> sleep -> (r :: Maybe[[], Errno]) {
+    let time :: arr[2, i64] <- [i64(nanos / 1000000000), i64(nanos % 1000000000)];
+    done(syscall("nanosleep", time, 0)) -|
+}
