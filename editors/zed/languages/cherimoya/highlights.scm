@@ -61,7 +61,7 @@
 (pipeExpression operator: _ @operator)
 (assignmentStatement operator: _ @operator)
 (operatorReference) @operator
-["::" "->" "<-"] @operator
+["::" "->" "<-" "<-|"] @operator
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 (loopHeader) @punctuation.bracket
 ["," ";" "."] @punctuation.delimiter
