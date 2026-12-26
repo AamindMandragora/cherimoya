@@ -1,0 +1,62 @@
+# moves the Zed extension's grammar to the commit that changed it, since Zed builds the grammar from git at the rev in editors/zed/extension.toml, which can't name the commit it's written in, so the move is a commit of its own, titled after the one it follows with its last number bumped, 6.13 becoming 6.13.2 and 6.13.2 becoming 6.13.3
+name: Zed grammar
+
+on:
+  push:
+    branches: [master]
+    paths: ['tree-sitter/**']
+
+permissions:
+  contents: write
+
+# two pushes close together move the pin one after the other, the later one last
+concurrency:
+  group: zed-grammar
+  cancel-in-progress: false
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      # the commit to pin is the newest one that changed the grammar, which the push ended with or came before
+      - name: Move the pin
+        id: pin
+        run: |
+          rev="$(git log -1 --format=%H -- tree-sitter)"
+          current="$(sed -n 's/^rev = "\(.*\)"$/\1/p' editors/zed/extension.toml)"
+          if [ "$rev" = "$current" ]; then
+            echo "the pin is already at $rev"
+            exit 0
+          fi
+          sed -i "s/^rev = \".*\"$/rev = \"$rev\"/" editors/zed/extension.toml
+          # the title of the commit it follows, N.M or N.M.K, with its last number bumped, or a plain one when it has none
+          title="$(git log -1 --format=%s "$rev")"
+          number="$(printf '%s' "$title" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\):.*/\1/p')"
+          if [ -z "$number" ]; then
+            message="Zed's grammar at ${rev:0:7}"
+          else
+            if [ "$(printf '%s' "$number" | tr -cd . | wc -c)" -eq 1 ]; then
+              feature="$number"
+              next="$number.2"
+            else
+              feature="${number%.*}"
+              next="$feature.$(( ${number##*.} + 1 ))"
+            fi
+            message="$next: Zed's grammar at $feature"
+          fi
+          echo "message=$message" >> "$GITHUB_OUTPUT"
+
+      - name: Commit it
+        if: steps.pin.outputs.message != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add editors/zed/extension.toml
+          git commit -m "${{ steps.pin.outputs.message }}"
+          git pull --rebase origin master
+          git push origin HEAD:master
