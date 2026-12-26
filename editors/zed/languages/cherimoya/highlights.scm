@@ -25,6 +25,7 @@
 
 ; types: the built-in spellings, every name in a type's position, and what a declaration names
 (builtinType) @type.builtin
+"never" @type.builtin
 (namedType name: (identifier) @type)
 (namedType module: (identifier) @type)
 (typeDeclaration name: (identifier) @type)
