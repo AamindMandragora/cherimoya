@@ -155,7 +155,7 @@ private:
         return ec || from.empty() || *from.begin() == ".." ? path.generic_string() : from.generic_string();
     }
 
-    // the names of the modules a file imports, read before its text has its place among the others, where one that shows something, in a string or by name, needs std.text too
+    // the names of the modules a file imports, read before its text has its place among the others, where one that shows something, in a string or by name, or by a <-| in start, which writes its reason, needs std.text too
     static std::vector<std::string> importedBy(const std::string& text) {
         SourceManager manager;
         manager.loadString(text);
@@ -164,7 +164,7 @@ private:
         auto program = Parser(tokens, engine).parseProgram();
         std::vector<std::string> names;
         for (const ImportDecl* import : importsIn(program)) names.push_back(nameOf(*import));
-        bool isShowing = std::any_of(tokens.begin(), tokens.end(), [](const Token& token) { return token.kind == TokenKind::TextStart || token.text == "output" || token.text == "outputArr" || token.text == "Printable" || token.text == "input" || token.text == "Scannable"; });
+        bool isShowing = std::any_of(tokens.begin(), tokens.end(), [](const Token& token) { return token.kind == TokenKind::TextStart || token.kind == TokenKind::PassOn || token.kind == TokenKind::CompoundPassOn || token.text == "output" || token.text == "outputArr" || token.text == "Printable" || token.text == "input" || token.text == "Scannable"; });
         // the prelude only declares what showing is
         if (isShowing && text != preludeSource) names.push_back("std.text");
         return names;

@@ -136,8 +136,21 @@
           ]
         },
         {
-          "type": "STRING",
-          "value": "<-"
+          "type": "FIELD",
+          "name": "arrow",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<-|"
+              }
+            ]
+          }
         },
         {
           "type": "FIELD",
@@ -1094,7 +1107,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "+<-"
+              },
+              {
+                "type": "STRING",
+                "value": "+<-|"
               },
               {
                 "type": "STRING",
@@ -1102,7 +1123,15 @@
               },
               {
                 "type": "STRING",
+                "value": "-<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "*<-"
+              },
+              {
+                "type": "STRING",
+                "value": "*<-|"
               },
               {
                 "type": "STRING",
@@ -1110,7 +1139,15 @@
               },
               {
                 "type": "STRING",
+                "value": "/<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "%<-"
+              },
+              {
+                "type": "STRING",
+                "value": "%<-|"
               },
               {
                 "type": "STRING",
@@ -1118,7 +1155,15 @@
               },
               {
                 "type": "STRING",
+                "value": "&<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|<-|"
               },
               {
                 "type": "STRING",
@@ -1126,7 +1171,15 @@
               },
               {
                 "type": "STRING",
+                "value": "^<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<<<-|"
               },
               {
                 "type": "STRING",
@@ -1134,7 +1187,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "&&<-"
+              },
+              {
+                "type": "STRING",
+                "value": "&&<-|"
               },
               {
                 "type": "STRING",
@@ -1142,7 +1203,15 @@
               },
               {
                 "type": "STRING",
+                "value": "||<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "^^<-"
+              },
+              {
+                "type": "STRING",
+                "value": "^^<-|"
               },
               {
                 "type": "STRING",
@@ -1150,7 +1219,15 @@
               },
               {
                 "type": "STRING",
+                "value": "**<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "***<-"
+              },
+              {
+                "type": "STRING",
+                "value": "***<-|"
               },
               {
                 "type": "STRING",
@@ -1158,7 +1235,15 @@
               },
               {
                 "type": "STRING",
+                "value": "//<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "%%<-"
+              },
+              {
+                "type": "STRING",
+                "value": "%%<-|"
               },
               {
                 "type": "STRING",
@@ -1166,7 +1251,15 @@
               },
               {
                 "type": "STRING",
+                "value": "++<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "+++<-"
+              },
+              {
+                "type": "STRING",
+                "value": "+++<-|"
               },
               {
                 "type": "STRING",
@@ -1174,7 +1267,15 @@
               },
               {
                 "type": "STRING",
+                "value": "--<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<<<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<<<<-|"
               },
               {
                 "type": "STRING",
@@ -1182,7 +1283,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">>><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "&&&<-"
+              },
+              {
+                "type": "STRING",
+                "value": "&&&<-|"
               },
               {
                 "type": "STRING",
@@ -1190,7 +1299,15 @@
               },
               {
                 "type": "STRING",
+                "value": "^^^<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|||<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|||<-|"
               },
               {
                 "type": "STRING",
@@ -1198,7 +1315,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<+><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<*><-"
+              },
+              {
+                "type": "STRING",
+                "value": "<*><-|"
               },
               {
                 "type": "STRING",
@@ -1206,7 +1331,15 @@
               },
               {
                 "type": "STRING",
+                "value": "</><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<%><-"
+              },
+              {
+                "type": "STRING",
+                "value": "<%><-|"
               },
               {
                 "type": "STRING",
@@ -1214,7 +1347,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<&><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<|><-"
+              },
+              {
+                "type": "STRING",
+                "value": "<|><-|"
               },
               {
                 "type": "STRING",
@@ -1222,7 +1363,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<^><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<+<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<+<<-|"
               },
               {
                 "type": "STRING",
@@ -1230,7 +1379,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<*<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "</<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "</<<-|"
               },
               {
                 "type": "STRING",
@@ -1238,7 +1395,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<%<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<&<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<&<<-|"
               },
               {
                 "type": "STRING",
@@ -1246,7 +1411,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<|<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<^<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<^<<-|"
               },
               {
                 "type": "STRING",
@@ -1254,7 +1427,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">+><-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">*><-"
+              },
+              {
+                "type": "STRING",
+                "value": ">*><-|"
               },
               {
                 "type": "STRING",
@@ -1262,7 +1443,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">/><-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">%><-"
+              },
+              {
+                "type": "STRING",
+                "value": ">%><-|"
               },
               {
                 "type": "STRING",
@@ -1270,7 +1459,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">&><-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">|><-"
+              },
+              {
+                "type": "STRING",
+                "value": ">|><-|"
               },
               {
                 "type": "STRING",
@@ -1278,7 +1475,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">^><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|+|<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|+|<-|"
               },
               {
                 "type": "STRING",
@@ -1286,7 +1491,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|*|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|/|<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|/|<-|"
               },
               {
                 "type": "STRING",
@@ -1294,7 +1507,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|%|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|&|<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|&|<-|"
               },
               {
                 "type": "STRING",
@@ -1302,7 +1523,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|^|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|+><-"
+              },
+              {
+                "type": "STRING",
+                "value": "|+><-|"
               },
               {
                 "type": "STRING",
@@ -1310,7 +1539,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|*><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|/><-"
+              },
+              {
+                "type": "STRING",
+                "value": "|/><-|"
               },
               {
                 "type": "STRING",
@@ -1318,7 +1555,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|%><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|&><-"
+              },
+              {
+                "type": "STRING",
+                "value": "|&><-|"
               },
               {
                 "type": "STRING",
@@ -1326,7 +1571,15 @@
               },
               {
                 "type": "STRING",
+                "value": "||><-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|^><-"
+              },
+              {
+                "type": "STRING",
+                "value": "|^><-|"
               },
               {
                 "type": "STRING",
@@ -1334,7 +1587,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<+|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<*|<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<*|<-|"
               },
               {
                 "type": "STRING",
@@ -1342,7 +1603,15 @@
               },
               {
                 "type": "STRING",
+                "value": "</|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<%|<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<%|<-|"
               },
               {
                 "type": "STRING",
@@ -1350,7 +1619,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<&|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "<||<-"
+              },
+              {
+                "type": "STRING",
+                "value": "<||<-|"
               },
               {
                 "type": "STRING",
@@ -1358,7 +1635,15 @@
               },
               {
                 "type": "STRING",
+                "value": "<^|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|+<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|+<<-|"
               },
               {
                 "type": "STRING",
@@ -1366,7 +1651,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|-<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|*<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|*<<-|"
               },
               {
                 "type": "STRING",
@@ -1374,7 +1667,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|/<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "|%<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "|%<<-|"
               },
               {
                 "type": "STRING",
@@ -1382,7 +1683,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|&<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": "||<<-"
+              },
+              {
+                "type": "STRING",
+                "value": "||<<-|"
               },
               {
                 "type": "STRING",
@@ -1390,7 +1699,15 @@
               },
               {
                 "type": "STRING",
+                "value": "|^<<-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">+|<-"
+              },
+              {
+                "type": "STRING",
+                "value": ">+|<-|"
               },
               {
                 "type": "STRING",
@@ -1398,7 +1715,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">*|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">/|<-"
+              },
+              {
+                "type": "STRING",
+                "value": ">/|<-|"
               },
               {
                 "type": "STRING",
@@ -1406,7 +1731,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">%|<-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">&|<-"
+              },
+              {
+                "type": "STRING",
+                "value": ">&|<-|"
               },
               {
                 "type": "STRING",
@@ -1414,7 +1747,15 @@
               },
               {
                 "type": "STRING",
+                "value": ">||<-|"
+              },
+              {
+                "type": "STRING",
                 "value": ">^|<-"
+              },
+              {
+                "type": "STRING",
+                "value": ">^|<-|"
               }
             ]
           }
@@ -11224,6 +11565,10 @@
         },
         {
           "type": "STRING",
+          "value": "<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|>"
         },
         {
@@ -11744,7 +12089,15 @@
         },
         {
           "type": "STRING",
+          "value": "+<-|"
+        },
+        {
+          "type": "STRING",
           "value": "-<-"
+        },
+        {
+          "type": "STRING",
+          "value": "-<-|"
         },
         {
           "type": "STRING",
@@ -11752,7 +12105,15 @@
         },
         {
           "type": "STRING",
+          "value": "*<-|"
+        },
+        {
+          "type": "STRING",
           "value": "/<-"
+        },
+        {
+          "type": "STRING",
+          "value": "/<-|"
         },
         {
           "type": "STRING",
@@ -11760,7 +12121,15 @@
         },
         {
           "type": "STRING",
+          "value": "%<-|"
+        },
+        {
+          "type": "STRING",
           "value": "&<-"
+        },
+        {
+          "type": "STRING",
+          "value": "&<-|"
         },
         {
           "type": "STRING",
@@ -11768,7 +12137,15 @@
         },
         {
           "type": "STRING",
+          "value": "|<-|"
+        },
+        {
+          "type": "STRING",
           "value": "^<-"
+        },
+        {
+          "type": "STRING",
+          "value": "^<-|"
         },
         {
           "type": "STRING",
@@ -11776,7 +12153,15 @@
         },
         {
           "type": "STRING",
+          "value": "<<<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">><-"
+        },
+        {
+          "type": "STRING",
+          "value": ">><-|"
         },
         {
           "type": "STRING",
@@ -11784,7 +12169,15 @@
         },
         {
           "type": "STRING",
+          "value": "&&<-|"
+        },
+        {
+          "type": "STRING",
           "value": "||<-"
+        },
+        {
+          "type": "STRING",
+          "value": "||<-|"
         },
         {
           "type": "STRING",
@@ -11792,7 +12185,15 @@
         },
         {
           "type": "STRING",
+          "value": "^^<-|"
+        },
+        {
+          "type": "STRING",
           "value": "**<-"
+        },
+        {
+          "type": "STRING",
+          "value": "**<-|"
         },
         {
           "type": "STRING",
@@ -11800,7 +12201,15 @@
         },
         {
           "type": "STRING",
+          "value": "***<-|"
+        },
+        {
+          "type": "STRING",
           "value": "//<-"
+        },
+        {
+          "type": "STRING",
+          "value": "//<-|"
         },
         {
           "type": "STRING",
@@ -11808,7 +12217,15 @@
         },
         {
           "type": "STRING",
+          "value": "%%<-|"
+        },
+        {
+          "type": "STRING",
           "value": "++<-"
+        },
+        {
+          "type": "STRING",
+          "value": "++<-|"
         },
         {
           "type": "STRING",
@@ -11816,7 +12233,15 @@
         },
         {
           "type": "STRING",
+          "value": "+++<-|"
+        },
+        {
+          "type": "STRING",
           "value": "--<-"
+        },
+        {
+          "type": "STRING",
+          "value": "--<-|"
         },
         {
           "type": "STRING",
@@ -11824,7 +12249,15 @@
         },
         {
           "type": "STRING",
+          "value": "<<<<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">>><-"
+        },
+        {
+          "type": "STRING",
+          "value": ">>><-|"
         },
         {
           "type": "STRING",
@@ -11832,7 +12265,15 @@
         },
         {
           "type": "STRING",
+          "value": "&&&<-|"
+        },
+        {
+          "type": "STRING",
           "value": "^^^<-"
+        },
+        {
+          "type": "STRING",
+          "value": "^^^<-|"
         },
         {
           "type": "STRING",
@@ -11840,7 +12281,15 @@
         },
         {
           "type": "STRING",
+          "value": "|||<-|"
+        },
+        {
+          "type": "STRING",
           "value": "<+><-"
+        },
+        {
+          "type": "STRING",
+          "value": "<+><-|"
         },
         {
           "type": "STRING",
@@ -11848,7 +12297,15 @@
         },
         {
           "type": "STRING",
+          "value": "<*><-|"
+        },
+        {
+          "type": "STRING",
           "value": "</><-"
+        },
+        {
+          "type": "STRING",
+          "value": "</><-|"
         },
         {
           "type": "STRING",
@@ -11856,7 +12313,15 @@
         },
         {
           "type": "STRING",
+          "value": "<%><-|"
+        },
+        {
+          "type": "STRING",
           "value": "<&><-"
+        },
+        {
+          "type": "STRING",
+          "value": "<&><-|"
         },
         {
           "type": "STRING",
@@ -11864,7 +12329,15 @@
         },
         {
           "type": "STRING",
+          "value": "<|><-|"
+        },
+        {
+          "type": "STRING",
           "value": "<^><-"
+        },
+        {
+          "type": "STRING",
+          "value": "<^><-|"
         },
         {
           "type": "STRING",
@@ -11872,7 +12345,15 @@
         },
         {
           "type": "STRING",
+          "value": "<+<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "<*<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "<*<<-|"
         },
         {
           "type": "STRING",
@@ -11880,7 +12361,15 @@
         },
         {
           "type": "STRING",
+          "value": "</<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "<%<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "<%<<-|"
         },
         {
           "type": "STRING",
@@ -11888,7 +12377,15 @@
         },
         {
           "type": "STRING",
+          "value": "<&<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "<|<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "<|<<-|"
         },
         {
           "type": "STRING",
@@ -11896,7 +12393,15 @@
         },
         {
           "type": "STRING",
+          "value": "<^<<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">+><-"
+        },
+        {
+          "type": "STRING",
+          "value": ">+><-|"
         },
         {
           "type": "STRING",
@@ -11904,7 +12409,15 @@
         },
         {
           "type": "STRING",
+          "value": ">*><-|"
+        },
+        {
+          "type": "STRING",
           "value": ">/><-"
+        },
+        {
+          "type": "STRING",
+          "value": ">/><-|"
         },
         {
           "type": "STRING",
@@ -11912,7 +12425,15 @@
         },
         {
           "type": "STRING",
+          "value": ">%><-|"
+        },
+        {
+          "type": "STRING",
           "value": ">&><-"
+        },
+        {
+          "type": "STRING",
+          "value": ">&><-|"
         },
         {
           "type": "STRING",
@@ -11920,7 +12441,15 @@
         },
         {
           "type": "STRING",
+          "value": ">|><-|"
+        },
+        {
+          "type": "STRING",
           "value": ">^><-"
+        },
+        {
+          "type": "STRING",
+          "value": ">^><-|"
         },
         {
           "type": "STRING",
@@ -11928,7 +12457,15 @@
         },
         {
           "type": "STRING",
+          "value": "|+|<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|*|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|*|<-|"
         },
         {
           "type": "STRING",
@@ -11936,7 +12473,15 @@
         },
         {
           "type": "STRING",
+          "value": "|/|<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|%|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|%|<-|"
         },
         {
           "type": "STRING",
@@ -11944,7 +12489,15 @@
         },
         {
           "type": "STRING",
+          "value": "|&|<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|^|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|^|<-|"
         },
         {
           "type": "STRING",
@@ -11952,7 +12505,15 @@
         },
         {
           "type": "STRING",
+          "value": "|+><-|"
+        },
+        {
+          "type": "STRING",
           "value": "|*><-"
+        },
+        {
+          "type": "STRING",
+          "value": "|*><-|"
         },
         {
           "type": "STRING",
@@ -11960,7 +12521,15 @@
         },
         {
           "type": "STRING",
+          "value": "|/><-|"
+        },
+        {
+          "type": "STRING",
           "value": "|%><-"
+        },
+        {
+          "type": "STRING",
+          "value": "|%><-|"
         },
         {
           "type": "STRING",
@@ -11968,7 +12537,15 @@
         },
         {
           "type": "STRING",
+          "value": "|&><-|"
+        },
+        {
+          "type": "STRING",
           "value": "||><-"
+        },
+        {
+          "type": "STRING",
+          "value": "||><-|"
         },
         {
           "type": "STRING",
@@ -11976,7 +12553,15 @@
         },
         {
           "type": "STRING",
+          "value": "|^><-|"
+        },
+        {
+          "type": "STRING",
           "value": "<+|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "<+|<-|"
         },
         {
           "type": "STRING",
@@ -11984,7 +12569,15 @@
         },
         {
           "type": "STRING",
+          "value": "<*|<-|"
+        },
+        {
+          "type": "STRING",
           "value": "</|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "</|<-|"
         },
         {
           "type": "STRING",
@@ -11992,7 +12585,15 @@
         },
         {
           "type": "STRING",
+          "value": "<%|<-|"
+        },
+        {
+          "type": "STRING",
           "value": "<&|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "<&|<-|"
         },
         {
           "type": "STRING",
@@ -12000,7 +12601,15 @@
         },
         {
           "type": "STRING",
+          "value": "<||<-|"
+        },
+        {
+          "type": "STRING",
           "value": "<^|<-"
+        },
+        {
+          "type": "STRING",
+          "value": "<^|<-|"
         },
         {
           "type": "STRING",
@@ -12008,7 +12617,15 @@
         },
         {
           "type": "STRING",
+          "value": "|+<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|-<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|-<<-|"
         },
         {
           "type": "STRING",
@@ -12016,7 +12633,15 @@
         },
         {
           "type": "STRING",
+          "value": "|*<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|/<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|/<<-|"
         },
         {
           "type": "STRING",
@@ -12024,7 +12649,15 @@
         },
         {
           "type": "STRING",
+          "value": "|%<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|&<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|&<<-|"
         },
         {
           "type": "STRING",
@@ -12032,7 +12665,15 @@
         },
         {
           "type": "STRING",
+          "value": "||<<-|"
+        },
+        {
+          "type": "STRING",
           "value": "|^<<-"
+        },
+        {
+          "type": "STRING",
+          "value": "|^<<-|"
         },
         {
           "type": "STRING",
@@ -12040,7 +12681,15 @@
         },
         {
           "type": "STRING",
+          "value": ">+|<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">*|<-"
+        },
+        {
+          "type": "STRING",
+          "value": ">*|<-|"
         },
         {
           "type": "STRING",
@@ -12048,7 +12697,15 @@
         },
         {
           "type": "STRING",
+          "value": ">/|<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">%|<-"
+        },
+        {
+          "type": "STRING",
+          "value": ">%|<-|"
         },
         {
           "type": "STRING",
@@ -12056,11 +12713,23 @@
         },
         {
           "type": "STRING",
+          "value": ">&|<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">||<-"
         },
         {
           "type": "STRING",
+          "value": ">||<-|"
+        },
+        {
+          "type": "STRING",
           "value": ">^|<-"
+        },
+        {
+          "type": "STRING",
+          "value": ">^|<-|"
         }
       ]
     },
@@ -15366,6 +16035,10 @@
     },
     {
       "type": "STRING",
+      "value": "<-|"
+    },
+    {
+      "type": "STRING",
       "value": "--"
     },
     {
@@ -15386,7 +16059,15 @@
     },
     {
       "type": "STRING",
+      "value": "<<<-|"
+    },
+    {
+      "type": "STRING",
       "value": "||<-"
+    },
+    {
+      "type": "STRING",
+      "value": "||<-|"
     },
     {
       "type": "STRING",
@@ -15394,7 +16075,15 @@
     },
     {
       "type": "STRING",
+      "value": "--<-|"
+    },
+    {
+      "type": "STRING",
       "value": "|-<<-"
+    },
+    {
+      "type": "STRING",
+      "value": "|-<<-|"
     },
     {
       "type": "SYMBOL",

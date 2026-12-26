@@ -1,0 +1,58 @@
+# exit: 2
+# prints: 2 odd odd big 400
+# prints: held 4 even 4 even 6
+# prints: none Odd
+# prints: 6
+import [printl] <- std.io;
+
+type Why <- Odd | Big[n :: i64];
+type Bad <- Wrapped[why :: Why] | Unknown;
+let (w :: Why) -> fromError -> (b :: Bad) { (Wrapped <- [why <- w]) -| }
+
+let (n :: i64) -> half -> (r :: Maybe[i64, Why]) {
+    match (n > 100) { true -> { (None <- [(Big <- [n <- n])]) -| half } false -> { } }
+    match (n % 2 = 0) { true -> { (Some <- [n / 2]) -| } false -> { (None <- [Odd]) -| } } -|
+}
+let (n :: i64) -> check -> (r :: Maybe[[], Why]) {
+    match (n % 2 = 0) { true -> { Some -| } false -> { (None <- [Odd]) -| } } -|
+}
+
+# the same reason passed on, by a let and by a compound
+let (n :: i64) -> quarter -> (r :: Maybe[i64, Why]) {
+    let h <-| half(n);
+    let total :: mut <- 0;
+    total +<-| half(h);
+    (Some <- [total]) -|
+}
+# a Maybe[[], E] passed on by discarding it, and a reason made into another by fromError
+let (n :: i64) -> both -> (r :: Maybe[i64, Bad]) {
+    _ <-| check(n);
+    let q <-| quarter(n);
+    (Some <- [q]) -|
+}
+let (r :: Maybe[i64, Bad]) -> told -> (s :: arr[i8u]) {
+    match (r) { Some[v] -> { "{v}" -| } None[Wrapped[Odd]] -> { arr[i8u]("odd") -| } None[Wrapped[Big[n]]] -> { "big {n}" -| } None[Unknown] -> { arr[i8u]("?") -| } } -|
+}
+
+# what's held on the heap is freed by whichever way the function leaves
+let (n :: i64) -> words -> (r :: Maybe[arr[i8u], Why]) {
+    match (n % 2 = 0) { true -> { (Some <- ["even {n}"]) -| } false -> { (None <- [Odd]) -| } } -|
+}
+let (n :: i64) -> twice -> (r :: Maybe[arr[i8u], Why]) {
+    let held <- "held {n}";
+    let x <-| words(n);
+    let y <-| words(n + 2);
+    (Some <- ["{held} {x} {y}"]) -|
+}
+
+# start writes a None's reason to stderr and exits with its variant's place, so Big, the second, is 2
+let () -> start -> (code :: i64) {
+    printl("{told(both(8))} {told(both(6))} {told(both(7))} {told(both(400))}");
+    match (twice(4)) { Some[s] -> { printl(s); } None[_] -> { } }
+    match (twice(3)) { Some[s] -> { printl(s); } None[e] -> { printl("none {e}"); } }
+    let x <-| half(12);
+    printl(x);
+    let y <-| half(1000);
+    printl("never {y}");
+    0 -|
+}

@@ -36,5 +36,5 @@ let () -> roundTrip -> () {
 let () -> reasons -> () {
     match (open("/no/such/folder/file", Read)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "NotFound"); } }
     match (open("/", Write)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "IsFolder"); } }
-    match (open("a\0b", Read)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "NotFound"); } }
+    match (open("a\0b", Read)) { Some[f] -> { assert (false); } None[e] -> { assert ("{e}" = "Other[code <- 22]"); } }
 }

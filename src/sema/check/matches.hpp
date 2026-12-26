@@ -274,6 +274,8 @@ inline void Sema::bindArm(BinderPattern& binder, SemaType* subject, const PartPl
 // checks a match: each arm is a target of its own whose value goes to the match, and the arms have to cover every value when a missing one would matter, which coverage works out arm by arm, warning about an arm no value reaches
 inline SemaType* Sema::checkMatch(MatchExpr& m, SemaType* expected) {
     auto subject = m.subject ? checkExpr(*m.subject) : nullptr;
+    // a <-| gets its arms once its Maybe's type is known, and is poisoned where they can't be made
+    if (m.isPassing && m.arms.empty() && !makePassingArms(m, subject)) return context.semaError;
     targets.push_back(Target{TargetKind::Match, labelOf(m.name), expected, nullptr, {}, false, m.span, {}, nullptr});
     if (m.name) labels.push_back({m.span, m.name->text});
     bool isPoisonedSubject = subject && isPoisoned(subject);

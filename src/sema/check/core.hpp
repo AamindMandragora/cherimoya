@@ -705,6 +705,20 @@ private:
     // asking the system for something, in check/system.hpp
     static const SystemCall* systemCall(std::string_view name);
     SemaType* systemInputType(char input);
+
+    // how <-| passes a None on, in check/passing.hpp: as it is, made by a fromError, with no reason, or out of start as an exit code, or not at all, where why was already reported
+    enum class PassKind { Same, Converted, Bare, Exit, Invalid };
+    struct Passing {
+        PassKind kind;
+        // the fromError a Converted one calls
+        Symbol* conversion = nullptr;
+    };
+    Passing passingOf(SemaType* given, Span span);
+    bool makePassingArms(MatchExpr& m, SemaType* subject);
+    std::unique_ptr<BlockExpr> exitBlock(SemaType* reason, Span span);
+    // the syscall each <-| in start writes its reason with, which works outside std, and the text of the codes they exit with
+    std::unordered_set<const Expr*> madeSyscalls;
+    std::deque<std::string> exitCodes;
     SemaType* checkSyscall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span);
     std::string_view standardModuleOf(std::string_view name) const;
 

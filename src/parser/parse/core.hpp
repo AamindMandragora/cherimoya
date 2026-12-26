@@ -44,6 +44,7 @@ class Parser {
     size_t findClose(size_t open);
     bool hasTopLevel(size_t open, size_t close, TokenKind kind);
     void expectSemi(const Expr* expr);
+    std::unique_ptr<Expr> passed(std::unique_ptr<Expr> value);
 
     // how strongly operators bind, in parse/precedence.hpp
     int bindingPower(int level);

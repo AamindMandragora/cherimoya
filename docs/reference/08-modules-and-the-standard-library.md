@@ -36,7 +36,7 @@
 |---|---|
 | `std.float` | `isNan`, square roots and the other float functions, and the IEEE comparisons |
 | `std.io` | `print`, `printl`, `scan`, `scanl`, files with `open`, `fprint`, `fprintl`, `fscan`, and `fscanl`, and `stdin`, `stdout`, and `stderr` |
-| `std.posix` | `Fd`, `open`, `read`, `write`, `seek`, `close`, `dup2`, `pipe`, folders with `mkdir`, `rmdir`, `unlink`, `rename`, `chdir`, and `getcwd`, processes with `fork`, `exec`, `wait`, `kill`, `exit`, `getpid`, `getppid`, and `sleep`, and `Errno`, `Signal`, `Fork`, and `Status` |
+| `std.posix` | `Fd`, `open`, `read`, `write`, `seek`, `close`, `dup2`, `pipe`, folders with `mkdir`, `rmdir`, `unlink`, `rename`, `chdir`, and `getcwd`, processes with `fork`, `exec`, `wait`, `kill`, `exit`, `getpid`, `getppid`, and `sleep`, and `Errno`, `errnoNumber`, `Signal`, `Fork`, and `Status` |
 | `std.unsafe` | `Raw[T]`, bit reinterpretation, pointer/address conversions |
 | `std.mem` | allocators |
 | collections | `List`, `Map` |

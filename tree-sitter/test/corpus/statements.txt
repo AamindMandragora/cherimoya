@@ -371,3 +371,47 @@ a name after -| is its target, even if
   (expressionStatement
     (parenthesizedExpression
       (identifier))))
+
+================================================================================
+passing a None on with <-|
+================================================================================
+
+let bytes <-| named(path);
+let [a, b] <-| pair();
+x <-| f();
+_ <-| close(fd);
+total +<-| parse(line);
+
+--------------------------------------------------------------------------------
+
+(sourceFile
+  (letStatement
+    pattern: (identifier)
+    value: (callExpression
+      callee: (identifier)
+      arguments: (argumentList
+        (identifier))))
+  (letStatement
+    pattern: (packPattern
+      (identifier)
+      (identifier))
+    value: (callExpression
+      callee: (identifier)
+      arguments: (argumentList)))
+  (assignmentStatement
+    place: (identifier)
+    value: (callExpression
+      callee: (identifier)
+      arguments: (argumentList)))
+  (assignmentStatement
+    place: (wildcard)
+    value: (callExpression
+      callee: (identifier)
+      arguments: (argumentList
+        (identifier))))
+  (assignmentStatement
+    place: (identifier)
+    value: (callExpression
+      callee: (identifier)
+      arguments: (argumentList
+        (identifier)))))

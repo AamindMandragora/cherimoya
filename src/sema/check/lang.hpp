@@ -7,7 +7,7 @@ inline void Sema::declareLang(Scope& lang) {
     static const std::unordered_set<std::string_view> items{"Order", "Equatable", "PartiallyOrdered", "Ordered",
         "Addable", "Subtractable", "Multipliable", "Divisible", "Remaindable", "BitAndable", "BitOrable", "BitXorable", "LeftShiftable", "RightShiftable",
         "Negatable", "BitInvertible", "Invertible",
-        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable", "IntExpressible", "FloatExpressible", "String", "Scannable",
+        "Arithmetic", "Numeric", "Bitwise", "Sized", "Default", "Printable", "IntExpressible", "FloatExpressible", "ErrorExpressible", "String", "Scannable",
         "Integer", "Int", "IntU", "IntW", "IntUW", "Float", "FloatN", "Floating", "Char"};
     langEngine.muted([&] {
         langSource.loadString(std::string(preludeSource));

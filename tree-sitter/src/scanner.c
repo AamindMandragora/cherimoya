@@ -20,8 +20,8 @@ typedef struct {
     int token;
 } Operator;
 
-// the table holds 213 operators, the 28 built-ins, 104 extra operators, and 81 compounds, and the number of them the scanner lexes itself, the ones that could split, where every scanner builds its own table, since editors make parsers on several threads at once
-#define MAX_OPERATORS 256
+// the table holds 295 operators, the 29 built-ins, 104 extra operators, and 162 compounds, an X<- and an X<-| for each of 81, and the number of them the scanner lexes itself, the ones that could split, where every scanner builds its own table, since editors make parsers on several threads at once
+#define MAX_OPERATORS 512
 typedef struct {
     Operator entries[MAX_OPERATORS];
     int size;
@@ -79,6 +79,7 @@ static void buildTable(Table *table) {
     add(table, "<-", Flow, 1, false);
     add(table, "->", Flow, 0, false);
     add(table, "-|", Flow, 0, false);
+    add(table, "<-|", Flow, 0, false);
     add(table, "|>", Pipe, 16, false);
     add(table, "<|", Pipe, 17, false);
     add(table, "+", Arithmetic, 5, true);
@@ -139,7 +140,7 @@ static void buildTable(Table *table) {
             add(table, spelling, Extra, inner->level, inner->category == Arithmetic || inner->category == Bitwise);
         }
     }
-    // the compounds, X<- for every entry above that gets one, in the order those entries were added
+    // the compounds, X<- and then X<-|, which passes a None on, for every entry above that gets one, in the order those entries were added
     int count = table->size;
     for (int i = 0; i < count; i++) {
         if (!table->entries[i].isCompoundable) continue;
@@ -149,6 +150,9 @@ static void buildTable(Table *table) {
         spelling[n] = '<';
         spelling[n + 1] = '-';
         spelling[n + 2] = 0;
+        add(table, spelling, Compound, 0, false);
+        spelling[n + 2] = '|';
+        spelling[n + 3] = 0;
         add(table, spelling, Compound, 0, false);
     }
     // the operators that could split, which start with another operator followed by - ! or ~, the characters a prefix operator starts with, numbered in table order the way grammar.js picks them

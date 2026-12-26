@@ -55,6 +55,7 @@ inline const std::deque<OpInfo>& operatorTable() {
         add("<-",  K::LArrow,      C::Flow,       false, 1,  0, A::Left,  false);
         add("->",  K::RArrow,      C::Flow,       false, 0,  0, A::None,  false);
         add("-|",  K::Yield,       C::Flow,       false, 0,  0, A::None,  false);
+        add("<-|", K::PassOn,      C::Flow,       false, 0,  0, A::None,  false);
         // pipes
         add("|>",  K::PipeFwd,     C::Pipe,       false, 16, 0, A::Left,  false);
         add("<|",  K::PipeBack,    C::Pipe,       false, 17, 0, A::Right, false);
@@ -125,9 +126,10 @@ inline const std::deque<OpInfo>& operatorTable() {
                 add(s, K::ExtraOp, C::Extra, true, in->level, 0, a, comp);
             }
         }
-        // the compounds: every overloadable binary operator from T and T to T gets X<-, and so do the logical ones, which can't be overloaded, since an overload would evaluate both sides, but still give back their operands' type
+        // the compounds: every overloadable binary operator from T and T to T gets X<-, and so do the logical ones, which can't be overloaded, since an overload would evaluate both sides, but still give back their operands' type, and each gets X<-| too, which passes a None on
         for (auto op : compoundable) {
             t.push_back({op->spelling + "<-", K::CompoundAssign, C::Compound, false, 0, 0, A::None, op});
+            t.push_back({op->spelling + "<-|", K::CompoundPassOn, C::Compound, false, 0, 0, A::None, op});
         }
         return t;
     }();

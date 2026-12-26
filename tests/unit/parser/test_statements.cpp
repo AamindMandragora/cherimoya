@@ -33,6 +33,13 @@ TEST_CASE("Parser: assignment and expression statements", "[parser][stmt]") {
     CHECK(stmtDump("counts[hash(k) % n] +<- 1;") == "(+<- (index counts (% (call hash k) n)) 1)");
     CHECK(stmtDump("p **<- 2;") == "(**<- p 2)");
     CHECK(stmtDump("v <+><- w;") == "(<+><- v w)");
+    // <-| binds or assigns a Some's value and passes a None on, in every form <- has
+    CHECK(stmtDump("let bytes <-| named(path);") == "(let bytes <-| (call named path))");
+    CHECK(stmtDump("let [a, b] :: [i64, i64] <-| pair();") == "(let (pack a b) :: (tuple i64 i64) <-| (call pair))");
+    CHECK(stmtDump("x <-| f();") == "(<-| x (call f))");
+    CHECK(stmtDump("_ <-| close(fd);") == "(<-| _ (call close fd))");
+    CHECK(stmtDump("total +<-| parse(line);") == "(+<-| total (call parse line))");
+    CHECK(stmtErrors("let x <-| f();") == 0);
     CHECK(stmtDump("check(5);") == "(expr (call check 5))");
     CHECK(stmtDump("swap(a, b);") == "(expr (call swap a b))");
     CHECK(stmtDump("let old_v <- replace(slot, v);") == "(let old_v <- (call replace slot v))");

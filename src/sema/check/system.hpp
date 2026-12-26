@@ -35,7 +35,8 @@ inline SemaType* Sema::systemInputType(char input) {
 inline SemaType* Sema::checkSyscall(Expr& call, Expr& callee, const std::vector<Argument>& args, Span span) {
     if (callee.kind != ExprKind::Identifier || static_cast<IdentifierExpr&>(callee).name != "syscall" || scope->lookup("syscall")) return nullptr;
     auto& files = engine.getManager().allFiles();
-    if (currentModule >= files.size() || files[currentModule].module.compare(0, 4, "std.") != 0) return nullptr;
+    bool isStandard = currentModule < files.size() && files[currentModule].module.compare(0, 4, "std.") == 0;
+    if (!isStandard && !madeSyscalls.count(&call)) return nullptr;
     bool isNamed = !args.empty() && args[0].value->kind == ExprKind::StringLiteral;
     const SystemCall* asked = isNamed ? systemCall(stringLiteralValue(static_cast<StringLiteralExpr&>(*args[0].value).literal)) : nullptr;
     std::string inputs = asked ? asked->inputs : "";

@@ -116,6 +116,9 @@ type IntExpressible[T] <- [let (n :: i128) -> fromInt -> (r :: T)];
 # A type a number with a point can be written for, `1.5`, which every float is and no integer is. One of your own is made by `let (x :: f128) -> fromFloat -> (r :: T)`.
 type FloatExpressible[T] <- [let (x :: f128) -> fromFloat -> (r :: T)];
 
+# A type a reason of type E can be passed on as, so `<-|` can pass a `None[E]` on from a function that yields a `Maybe[U, T]`. One of your own is made by `let (e :: Errno) -> fromError -> (r :: IoError) { ... }`, one for each kind of reason it can be made from.
+type ErrorExpressible[T, E] <- [let (e :: E) -> fromError -> (r :: T)];
+
 # The protocols of the built-in numbers, named for the types that follow them, where only a built-in type does. A literal can be any of them, and a call picks the type: the narrowest that holds its arguments and the literals the generic uses, converting an argument to it, or for literals alone, an `i64` or an `f64`.
 # A width in the brackets takes only the type of that width, so only an `i32` is an `Int[32]` and only an `f64` is a `Float[64]`.
 

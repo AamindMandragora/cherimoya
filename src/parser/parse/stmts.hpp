@@ -35,6 +35,14 @@ inline bool Parser::isPlace(const Expr& e) {
     }
 }
 
+// the value after a <-|, as the match it stands for, whose arms sema makes
+inline std::unique_ptr<Expr> Parser::passed(std::unique_ptr<Expr> value) {
+    Span span = value->span;
+    auto match = std::make_unique<MatchExpr>(std::nullopt, std::nullopt, std::move(value), std::vector<MatchArm>{}, span);
+    match->isPassing = true;
+    return match;
+}
+
 // a scope at the start of a statement takes no ; and yields its value if -| follows it
 inline std::unique_ptr<Stmt> Parser::scopeStmt(std::unique_ptr<Expr> scope) {
     if (peek().kind == TokenKind::Yield) return parseYield(std::move(scope));
@@ -58,7 +66,8 @@ inline std::unique_ptr<Stmt> Parser::parseLet() {
         type = parseType();
     }
     std::unique_ptr<Expr> init;
-    if (peek().kind == TokenKind::LArrow) {
+    bool isPassing = peek().kind == TokenKind::PassOn;
+    if (peek().kind == TokenKind::LArrow || isPassing) {
         advance();
         init = parseNested();
     } else {
@@ -68,7 +77,10 @@ inline std::unique_ptr<Stmt> Parser::parseLet() {
         init = std::make_unique<ErrorExpr>(tokSpan(peek()));
     }
     expectSemi(init.get());
-    return std::make_unique<LetStmt>(std::move(pattern), std::move(type), std::move(init), Span{start.loc, prevEnd()});
+    if (isPassing) init = passed(std::move(init));
+    auto let = std::make_unique<LetStmt>(std::move(pattern), std::move(type), std::move(init), Span{start.loc, prevEnd()});
+    let->isPassing = isPassing;
+    return let;
 }
 
 // parses wit {predicate}; or wit {T :: Protocol};
@@ -298,15 +310,17 @@ inline std::unique_ptr<Stmt> Parser::parseStmt() {
     }
     auto expr = withArrowStops(true, [&] { return parseExpr(0); });
     auto start = expr->span.start;
-    // an assignment or a compound assignment
-    if (peek().kind == TokenKind::LArrow || peek().kind == TokenKind::CompoundAssign) {
+    // an assignment or a compound assignment, either of which can pass a None on
+    auto arrowKind = peek().kind;
+    if (arrowKind == TokenKind::LArrow || arrowKind == TokenKind::CompoundAssign || arrowKind == TokenKind::PassOn || arrowKind == TokenKind::CompoundPassOn) {
         auto arrow = advance();
+        bool isPassing = arrow.kind == TokenKind::PassOn || arrow.kind == TokenKind::CompoundPassOn;
         std::optional<Token> op = std::nullopt;
-        if (arrow.kind == TokenKind::CompoundAssign) op = arrow;
+        if (arrow.kind == TokenKind::CompoundAssign || arrow.kind == TokenKind::CompoundPassOn) op = arrow;
         if (!isPlace(*expr)) engine.printError(codes::assignmentPlace, "cherimoya requires the left side of an assignment to be a place, please assign to a name, field, index, dereference, or _", expr->span);
         auto value = parseNested();
         // a name given a pack and then yielded meant the construction, None <- [e] -|, which only parentheses keep from being an assignment
-        if (!op && peek().kind == TokenKind::Yield && expr->kind == ExprKind::Identifier && value->kind == ExprKind::Pack) {
+        if (!op && !isPassing && peek().kind == TokenKind::Yield && expr->kind == ExprKind::Identifier && value->kind == ExprKind::Pack) {
             std::string written = std::string(engine.getManager().text().substr(start, value->span.end - start));
             engine.printError(codes::constructionYield, "cherimoya requires a yielded construction to be in parentheses, please write '(" + written + ") -|', since a name and '<-' at the start of a statement assign to it", Span{start, value->span.end}, {},
                 {{"Put it in parentheses", {{Span{start, start}, "("}, {Span{value->span.end, value->span.end}, ")"}}}});
@@ -314,7 +328,10 @@ inline std::unique_ptr<Stmt> Parser::parseStmt() {
             return parseYield(std::move(made));
         }
         expectSemi(value.get());
-        return std::make_unique<AssignStmt>(std::move(expr), op, std::move(value), Span{start, prevEnd()});
+        if (isPassing) value = passed(std::move(value));
+        auto assign = std::make_unique<AssignStmt>(std::move(expr), op, std::move(value), Span{start, prevEnd()});
+        assign->isPassing = isPassing;
+        return assign;
     }
     // a yield with a value
     if (peek().kind == TokenKind::Yield) return parseYield(std::move(expr));

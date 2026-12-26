@@ -4,7 +4,7 @@
 # prints: exited 7, killed, aborted
 # prints: slept true
 import [print] <- std.io;
-import [Fork, Status, Signal, stdout, close, read, dup2, pipe, fork, exec, wait, exit, kill, getpid, getppid, sleep] <- std.posix;
+import [Errno, Fork, Status, Signal, stdout, close, read, dup2, pipe, fork, exec, wait, exit, kill, getpid, getppid, sleep] <- std.posix;
 
 # how a child ended, by name
 let (s :: Status) -> told -> (r :: arr[i8u]) {
@@ -16,9 +16,9 @@ let (s :: Status) -> told -> (r :: arr[i8u]) {
     } -|
 }
 
-# a child that exits with 7, one the parent kills, and one that aborts itself
-let (what :: i64) -> ended -> (r :: arr[i8u]) {
-    let side <- match (fork()) { Some[s] -> { s -| } None[_] -> { arr[i8u]("no fork") -| ended } };
+# a child that exits with 7, one the parent kills, and one that aborts itself, where a child ignores what it can't do, since passing it on would go on running the parent's code
+let (what :: i64) -> ended -> (r :: Maybe[Status, Errno]) {
+    let side <-| fork();
     match (side) {
         Child -> {
             match (what) {
@@ -28,20 +28,20 @@ let (what :: i64) -> ended -> (r :: arr[i8u]) {
             }
         }
         Parent[pid] -> {
-            match (what = 1) { true -> { _ <- match (kill(pid, Kill)) { Some -> { 0 -| } None[_] -> { 0 -| } }; } false -> { } }
-            let w <- match (wait(pid)) { Some[w] -> { w -| } None[_] -> { arr[i8u]("no wait") -| ended } };
-            told(w.status) -| ended
+            match (what = 1) { true -> { _ <-| kill(pid, Kill); } false -> { } }
+            let w <-| wait(pid);
+            w.status -| ended
         }
     }
 }
 
 let () -> start -> (code :: i64) {
     # a child runs echo into a pipe, and the parent reads it
-    let ends <- match (pipe()) { Some[p] -> { p -| } None[_] -> { 1 -| start } };
-    let side <- match (fork()) { Some[s] -> { s -| } None[_] -> { 1 -| start } };
+    let ends <-| pipe();
+    let side <-| fork();
     match (side) {
         Child -> {
-            _ <- match (dup2(ends.write, stdout)) { Some -> { 0 -| } None[_] -> { 0 -| } };
+            _ <-| dup2(ends.write, stdout);
             let why <- exec("/bin/echo", arr[arr[i8u]]([arr[i8u]("echo"), arr[i8u]("from"), arr[i8u]("the"), arr[i8u]("child")]));
             exit(99);
         }
@@ -49,13 +49,16 @@ let () -> start -> (code :: i64) {
             let heard <- arr[64, mut i8u](0);
             # the parent's own write end has to close, or the read never ends
             let [reading, writing] <- ends;
-            _ <- match (close(writing)) { Some -> { 0 -| } None[_] -> { 0 -| } };
-            let k <- match (read(reading, heard)) { Some[k] -> { k -| } None[_] -> { i64u(0) -| } };
-            let w <- match (wait(pid)) { Some[w] -> { w -| } None[_] -> { 1 -| start } };
+            _ <-| close(writing);
+            let k <-| read(reading, heard);
+            let w <-| wait(pid);
             print("child {w.pid = pid} said: {heard[0, ..., <k]}{told(w.status)}\n");
         }
     }
-    print("{ended(0)}, {ended(1)}, {ended(2)}\n");
+    let seven <-| ended(0);
+    let killed <-| ended(1);
+    let aborted <-| ended(2);
+    print("{told(seven)}, {told(killed)}, {told(aborted)}\n");
     let slept <- match (sleep(1000000)) { Some -> { getppid() > 0 -| } None[_] -> { false -| } };
     print("slept {slept}\n");
     0 -|

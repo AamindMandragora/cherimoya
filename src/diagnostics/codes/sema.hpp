@@ -436,4 +436,11 @@ inline constexpr Code effectMissing{"S163", "6.6"};
 inline constexpr Code effectUnknown{"S164", "6.6"};
 // a function that yields never can't finish, by its end or by a yield
 inline constexpr Code neverFinishes{"S165", "6.1"};
+// <-| takes a Maybe, and passes its None on to a function that yields one, or to start
+inline constexpr Code passesMaybe{"S166", "3.4"};
+inline constexpr Code passesIntoMaybe{"S167", "3.4"};
+// a None with no reason can't become one that needs a reason, and one with a reason can't lose it
+inline constexpr Code passesReason{"S168", "3.4"};
+// a reason passed on as another type needs a fromError that makes it
+inline constexpr Code passesFromError{"S169", "3.4"};
 }

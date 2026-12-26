@@ -657,7 +657,15 @@
             "named": false
           },
           {
+            "type": "%%<-|",
+            "named": false
+          },
+          {
             "type": "%<-",
+            "named": false
+          },
+          {
+            "type": "%<-|",
             "named": false
           },
           {
@@ -665,7 +673,15 @@
             "named": false
           },
           {
+            "type": "&&&<-|",
+            "named": false
+          },
+          {
             "type": "&&<-",
+            "named": false
+          },
+          {
+            "type": "&&<-|",
             "named": false
           },
           {
@@ -673,7 +689,15 @@
             "named": false
           },
           {
+            "type": "&<-|",
+            "named": false
+          },
+          {
             "type": "***<-",
+            "named": false
+          },
+          {
+            "type": "***<-|",
             "named": false
           },
           {
@@ -681,7 +705,15 @@
             "named": false
           },
           {
+            "type": "**<-|",
+            "named": false
+          },
+          {
             "type": "*<-",
+            "named": false
+          },
+          {
+            "type": "*<-|",
             "named": false
           },
           {
@@ -689,7 +721,15 @@
             "named": false
           },
           {
+            "type": "+++<-|",
+            "named": false
+          },
+          {
             "type": "++<-",
+            "named": false
+          },
+          {
+            "type": "++<-|",
             "named": false
           },
           {
@@ -697,7 +737,15 @@
             "named": false
           },
           {
+            "type": "+<-|",
+            "named": false
+          },
+          {
             "type": "--<-",
+            "named": false
+          },
+          {
+            "type": "--<-|",
             "named": false
           },
           {
@@ -705,7 +753,15 @@
             "named": false
           },
           {
+            "type": "-<-|",
+            "named": false
+          },
+          {
             "type": "//<-",
+            "named": false
+          },
+          {
+            "type": "//<-|",
             "named": false
           },
           {
@@ -713,7 +769,15 @@
             "named": false
           },
           {
+            "type": "/<-|",
+            "named": false
+          },
+          {
             "type": "<%<<-",
+            "named": false
+          },
+          {
+            "type": "<%<<-|",
             "named": false
           },
           {
@@ -721,7 +785,15 @@
             "named": false
           },
           {
+            "type": "<%><-|",
+            "named": false
+          },
+          {
             "type": "<%|<-",
+            "named": false
+          },
+          {
+            "type": "<%|<-|",
             "named": false
           },
           {
@@ -729,7 +801,15 @@
             "named": false
           },
           {
+            "type": "<&<<-|",
+            "named": false
+          },
+          {
             "type": "<&><-",
+            "named": false
+          },
+          {
+            "type": "<&><-|",
             "named": false
           },
           {
@@ -737,7 +817,15 @@
             "named": false
           },
           {
+            "type": "<&|<-|",
+            "named": false
+          },
+          {
             "type": "<*<<-",
+            "named": false
+          },
+          {
+            "type": "<*<<-|",
             "named": false
           },
           {
@@ -745,7 +833,15 @@
             "named": false
           },
           {
+            "type": "<*><-|",
+            "named": false
+          },
+          {
             "type": "<*|<-",
+            "named": false
+          },
+          {
+            "type": "<*|<-|",
             "named": false
           },
           {
@@ -753,7 +849,15 @@
             "named": false
           },
           {
+            "type": "<+<<-|",
+            "named": false
+          },
+          {
             "type": "<+><-",
+            "named": false
+          },
+          {
+            "type": "<+><-|",
             "named": false
           },
           {
@@ -761,7 +865,15 @@
             "named": false
           },
           {
+            "type": "<+|<-|",
+            "named": false
+          },
+          {
             "type": "<-",
+            "named": false
+          },
+          {
+            "type": "<-|",
             "named": false
           },
           {
@@ -769,7 +881,15 @@
             "named": false
           },
           {
+            "type": "</<<-|",
+            "named": false
+          },
+          {
             "type": "</><-",
+            "named": false
+          },
+          {
+            "type": "</><-|",
             "named": false
           },
           {
@@ -777,7 +897,15 @@
             "named": false
           },
           {
+            "type": "</|<-|",
+            "named": false
+          },
+          {
             "type": "<<<-",
+            "named": false
+          },
+          {
+            "type": "<<<-|",
             "named": false
           },
           {
@@ -785,7 +913,15 @@
             "named": false
           },
           {
+            "type": "<<<<-|",
+            "named": false
+          },
+          {
             "type": "<^<<-",
+            "named": false
+          },
+          {
+            "type": "<^<<-|",
             "named": false
           },
           {
@@ -793,7 +929,15 @@
             "named": false
           },
           {
+            "type": "<^><-|",
+            "named": false
+          },
+          {
             "type": "<^|<-",
+            "named": false
+          },
+          {
+            "type": "<^|<-|",
             "named": false
           },
           {
@@ -801,7 +945,15 @@
             "named": false
           },
           {
+            "type": "<|<<-|",
+            "named": false
+          },
+          {
             "type": "<|><-",
+            "named": false
+          },
+          {
+            "type": "<|><-|",
             "named": false
           },
           {
@@ -809,7 +961,15 @@
             "named": false
           },
           {
+            "type": "<||<-|",
+            "named": false
+          },
+          {
             "type": ">%><-",
+            "named": false
+          },
+          {
+            "type": ">%><-|",
             "named": false
           },
           {
@@ -817,7 +977,15 @@
             "named": false
           },
           {
+            "type": ">%|<-|",
+            "named": false
+          },
+          {
             "type": ">&><-",
+            "named": false
+          },
+          {
+            "type": ">&><-|",
             "named": false
           },
           {
@@ -825,7 +993,15 @@
             "named": false
           },
           {
+            "type": ">&|<-|",
+            "named": false
+          },
+          {
             "type": ">*><-",
+            "named": false
+          },
+          {
+            "type": ">*><-|",
             "named": false
           },
           {
@@ -833,7 +1009,15 @@
             "named": false
           },
           {
+            "type": ">*|<-|",
+            "named": false
+          },
+          {
             "type": ">+><-",
+            "named": false
+          },
+          {
+            "type": ">+><-|",
             "named": false
           },
           {
@@ -841,7 +1025,15 @@
             "named": false
           },
           {
+            "type": ">+|<-|",
+            "named": false
+          },
+          {
             "type": ">/><-",
+            "named": false
+          },
+          {
+            "type": ">/><-|",
             "named": false
           },
           {
@@ -849,7 +1041,15 @@
             "named": false
           },
           {
+            "type": ">/|<-|",
+            "named": false
+          },
+          {
             "type": ">><-",
+            "named": false
+          },
+          {
+            "type": ">><-|",
             "named": false
           },
           {
@@ -857,7 +1057,15 @@
             "named": false
           },
           {
+            "type": ">>><-|",
+            "named": false
+          },
+          {
             "type": ">^><-",
+            "named": false
+          },
+          {
+            "type": ">^><-|",
             "named": false
           },
           {
@@ -865,7 +1073,15 @@
             "named": false
           },
           {
+            "type": ">^|<-|",
+            "named": false
+          },
+          {
             "type": ">|><-",
+            "named": false
+          },
+          {
+            "type": ">|><-|",
             "named": false
           },
           {
@@ -873,7 +1089,15 @@
             "named": false
           },
           {
+            "type": ">||<-|",
+            "named": false
+          },
+          {
             "type": "^<-",
+            "named": false
+          },
+          {
+            "type": "^<-|",
             "named": false
           },
           {
@@ -881,7 +1105,15 @@
             "named": false
           },
           {
+            "type": "^^<-|",
+            "named": false
+          },
+          {
             "type": "^^^<-",
+            "named": false
+          },
+          {
+            "type": "^^^<-|",
             "named": false
           },
           {
@@ -889,7 +1121,15 @@
             "named": false
           },
           {
+            "type": "|%<<-|",
+            "named": false
+          },
+          {
             "type": "|%><-",
+            "named": false
+          },
+          {
+            "type": "|%><-|",
             "named": false
           },
           {
@@ -897,7 +1137,15 @@
             "named": false
           },
           {
+            "type": "|%|<-|",
+            "named": false
+          },
+          {
             "type": "|&<<-",
+            "named": false
+          },
+          {
+            "type": "|&<<-|",
             "named": false
           },
           {
@@ -905,7 +1153,15 @@
             "named": false
           },
           {
+            "type": "|&><-|",
+            "named": false
+          },
+          {
             "type": "|&|<-",
+            "named": false
+          },
+          {
+            "type": "|&|<-|",
             "named": false
           },
           {
@@ -913,7 +1169,15 @@
             "named": false
           },
           {
+            "type": "|*<<-|",
+            "named": false
+          },
+          {
             "type": "|*><-",
+            "named": false
+          },
+          {
+            "type": "|*><-|",
             "named": false
           },
           {
@@ -921,7 +1185,15 @@
             "named": false
           },
           {
+            "type": "|*|<-|",
+            "named": false
+          },
+          {
             "type": "|+<<-",
+            "named": false
+          },
+          {
+            "type": "|+<<-|",
             "named": false
           },
           {
@@ -929,7 +1201,15 @@
             "named": false
           },
           {
+            "type": "|+><-|",
+            "named": false
+          },
+          {
             "type": "|+|<-",
+            "named": false
+          },
+          {
+            "type": "|+|<-|",
             "named": false
           },
           {
@@ -937,7 +1217,15 @@
             "named": false
           },
           {
+            "type": "|-<<-|",
+            "named": false
+          },
+          {
             "type": "|/<<-",
+            "named": false
+          },
+          {
+            "type": "|/<<-|",
             "named": false
           },
           {
@@ -945,7 +1233,15 @@
             "named": false
           },
           {
+            "type": "|/><-|",
+            "named": false
+          },
+          {
             "type": "|/|<-",
+            "named": false
+          },
+          {
+            "type": "|/|<-|",
             "named": false
           },
           {
@@ -953,7 +1249,15 @@
             "named": false
           },
           {
+            "type": "|<-|",
+            "named": false
+          },
+          {
             "type": "|^<<-",
+            "named": false
+          },
+          {
+            "type": "|^<<-|",
             "named": false
           },
           {
@@ -961,7 +1265,15 @@
             "named": false
           },
           {
+            "type": "|^><-|",
+            "named": false
+          },
+          {
             "type": "|^|<-",
+            "named": false
+          },
+          {
+            "type": "|^|<-|",
             "named": false
           },
           {
@@ -969,7 +1281,15 @@
             "named": false
           },
           {
+            "type": "||<-|",
+            "named": false
+          },
+          {
             "type": "||<<-",
+            "named": false
+          },
+          {
+            "type": "||<<-|",
             "named": false
           },
           {
@@ -977,7 +1297,15 @@
             "named": false
           },
           {
+            "type": "||><-|",
+            "named": false
+          },
+          {
             "type": "|||<-",
+            "named": false
+          },
+          {
+            "type": "|||<-|",
             "named": false
           }
         ]
@@ -5172,6 +5500,20 @@
     "type": "letStatement",
     "named": true,
     "fields": {
+      "arrow": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "<-",
+            "named": false
+          },
+          {
+            "type": "<-|",
+            "named": false
+          }
+        ]
+      },
       "pattern": {
         "multiple": false,
         "required": true,
@@ -10971,7 +11313,15 @@
     "named": false
   },
   {
+    "type": "%%<-|",
+    "named": false
+  },
+  {
     "type": "%<-",
+    "named": false
+  },
+  {
+    "type": "%<-|",
     "named": false
   },
   {
@@ -10991,11 +11341,23 @@
     "named": false
   },
   {
+    "type": "&&&<-|",
+    "named": false
+  },
+  {
     "type": "&&<-",
     "named": false
   },
   {
+    "type": "&&<-|",
+    "named": false
+  },
+  {
     "type": "&<-",
+    "named": false
+  },
+  {
+    "type": "&<-|",
     "named": false
   },
   {
@@ -11027,11 +11389,23 @@
     "named": false
   },
   {
+    "type": "***<-|",
+    "named": false
+  },
+  {
     "type": "**<-",
     "named": false
   },
   {
+    "type": "**<-|",
+    "named": false
+  },
+  {
     "type": "*<-",
+    "named": false
+  },
+  {
+    "type": "*<-|",
     "named": false
   },
   {
@@ -11051,11 +11425,23 @@
     "named": false
   },
   {
+    "type": "+++<-|",
+    "named": false
+  },
+  {
     "type": "++<-",
     "named": false
   },
   {
+    "type": "++<-|",
+    "named": false
+  },
+  {
     "type": "+<-",
+    "named": false
+  },
+  {
+    "type": "+<-|",
     "named": false
   },
   {
@@ -11075,7 +11461,15 @@
     "named": false
   },
   {
+    "type": "--<-|",
+    "named": false
+  },
+  {
     "type": "-<-",
+    "named": false
+  },
+  {
+    "type": "-<-|",
     "named": false
   },
   {
@@ -11107,7 +11501,15 @@
     "named": false
   },
   {
+    "type": "//<-|",
+    "named": false
+  },
+  {
     "type": "/<-",
+    "named": false
+  },
+  {
+    "type": "/<-|",
     "named": false
   },
   {
@@ -11147,11 +11549,19 @@
     "named": false
   },
   {
+    "type": "<%<<-|",
+    "named": false
+  },
+  {
     "type": "<%>",
     "named": false
   },
   {
     "type": "<%><-",
+    "named": false
+  },
+  {
+    "type": "<%><-|",
     "named": false
   },
   {
@@ -11163,11 +11573,19 @@
     "named": false
   },
   {
+    "type": "<%|<-|",
+    "named": false
+  },
+  {
     "type": "<&<",
     "named": false
   },
   {
     "type": "<&<<-",
+    "named": false
+  },
+  {
+    "type": "<&<<-|",
     "named": false
   },
   {
@@ -11179,11 +11597,19 @@
     "named": false
   },
   {
+    "type": "<&><-|",
+    "named": false
+  },
+  {
     "type": "<&|",
     "named": false
   },
   {
     "type": "<&|<-",
+    "named": false
+  },
+  {
+    "type": "<&|<-|",
     "named": false
   },
   {
@@ -11195,11 +11621,19 @@
     "named": false
   },
   {
+    "type": "<*<<-|",
+    "named": false
+  },
+  {
     "type": "<*>",
     "named": false
   },
   {
     "type": "<*><-",
+    "named": false
+  },
+  {
+    "type": "<*><-|",
     "named": false
   },
   {
@@ -11211,11 +11645,19 @@
     "named": false
   },
   {
+    "type": "<*|<-|",
+    "named": false
+  },
+  {
     "type": "<+<",
     "named": false
   },
   {
     "type": "<+<<-",
+    "named": false
+  },
+  {
+    "type": "<+<<-|",
     "named": false
   },
   {
@@ -11227,6 +11669,10 @@
     "named": false
   },
   {
+    "type": "<+><-|",
+    "named": false
+  },
+  {
     "type": "<+|",
     "named": false
   },
@@ -11235,7 +11681,15 @@
     "named": false
   },
   {
+    "type": "<+|<-|",
+    "named": false
+  },
+  {
     "type": "<-",
+    "named": false
+  },
+  {
+    "type": "<-|",
     "named": false
   },
   {
@@ -11247,6 +11701,10 @@
     "named": false
   },
   {
+    "type": "</<<-|",
+    "named": false
+  },
+  {
     "type": "</>",
     "named": false
   },
@@ -11255,11 +11713,19 @@
     "named": false
   },
   {
+    "type": "</><-|",
+    "named": false
+  },
+  {
     "type": "</|",
     "named": false
   },
   {
     "type": "</|<-",
+    "named": false
+  },
+  {
+    "type": "</|<-|",
     "named": false
   },
   {
@@ -11275,7 +11741,15 @@
     "named": false
   },
   {
+    "type": "<<<-|",
+    "named": false
+  },
+  {
     "type": "<<<<-",
+    "named": false
+  },
+  {
+    "type": "<<<<-|",
     "named": false
   },
   {
@@ -11323,6 +11797,10 @@
     "named": false
   },
   {
+    "type": "<^<<-|",
+    "named": false
+  },
+  {
     "type": "<^>",
     "named": false
   },
@@ -11331,11 +11809,19 @@
     "named": false
   },
   {
+    "type": "<^><-|",
+    "named": false
+  },
+  {
     "type": "<^|",
     "named": false
   },
   {
     "type": "<^|<-",
+    "named": false
+  },
+  {
+    "type": "<^|<-|",
     "named": false
   },
   {
@@ -11351,6 +11837,10 @@
     "named": false
   },
   {
+    "type": "<|<<-|",
+    "named": false
+  },
+  {
     "type": "<|>",
     "named": false
   },
@@ -11359,11 +11849,19 @@
     "named": false
   },
   {
+    "type": "<|><-|",
+    "named": false
+  },
+  {
     "type": "<||",
     "named": false
   },
   {
     "type": "<||<-",
+    "named": false
+  },
+  {
+    "type": "<||<-|",
     "named": false
   },
   {
@@ -11407,11 +11905,19 @@
     "named": false
   },
   {
+    "type": ">%><-|",
+    "named": false
+  },
+  {
     "type": ">%|",
     "named": false
   },
   {
     "type": ">%|<-",
+    "named": false
+  },
+  {
+    "type": ">%|<-|",
     "named": false
   },
   {
@@ -11423,11 +11929,19 @@
     "named": false
   },
   {
+    "type": ">&><-|",
+    "named": false
+  },
+  {
     "type": ">&|",
     "named": false
   },
   {
     "type": ">&|<-",
+    "named": false
+  },
+  {
+    "type": ">&|<-|",
     "named": false
   },
   {
@@ -11439,11 +11953,19 @@
     "named": false
   },
   {
+    "type": ">*><-|",
+    "named": false
+  },
+  {
     "type": ">*|",
     "named": false
   },
   {
     "type": ">*|<-",
+    "named": false
+  },
+  {
+    "type": ">*|<-|",
     "named": false
   },
   {
@@ -11455,11 +11977,19 @@
     "named": false
   },
   {
+    "type": ">+><-|",
+    "named": false
+  },
+  {
     "type": ">+|",
     "named": false
   },
   {
     "type": ">+|<-",
+    "named": false
+  },
+  {
+    "type": ">+|<-|",
     "named": false
   },
   {
@@ -11471,11 +12001,19 @@
     "named": false
   },
   {
+    "type": ">/><-|",
+    "named": false
+  },
+  {
     "type": ">/|",
     "named": false
   },
   {
     "type": ">/|<-",
+    "named": false
+  },
+  {
+    "type": ">/|<-|",
     "named": false
   },
   {
@@ -11507,6 +12045,10 @@
     "named": false
   },
   {
+    "type": ">><-|",
+    "named": false
+  },
+  {
     "type": ">>=",
     "named": false
   },
@@ -11516,6 +12058,10 @@
   },
   {
     "type": ">>><-",
+    "named": false
+  },
+  {
+    "type": ">>><-|",
     "named": false
   },
   {
@@ -11531,11 +12077,19 @@
     "named": false
   },
   {
+    "type": ">^><-|",
+    "named": false
+  },
+  {
     "type": ">^|",
     "named": false
   },
   {
     "type": ">^|<-",
+    "named": false
+  },
+  {
+    "type": ">^|<-|",
     "named": false
   },
   {
@@ -11547,11 +12101,19 @@
     "named": false
   },
   {
+    "type": ">|><-|",
+    "named": false
+  },
+  {
     "type": ">||",
     "named": false
   },
   {
     "type": ">||<-",
+    "named": false
+  },
+  {
+    "type": ">||<-|",
     "named": false
   },
   {
@@ -11575,6 +12137,10 @@
     "named": false
   },
   {
+    "type": "^<-|",
+    "named": false
+  },
+  {
     "type": "^^",
     "named": false
   },
@@ -11583,11 +12149,19 @@
     "named": false
   },
   {
+    "type": "^^<-|",
+    "named": false
+  },
+  {
     "type": "^^^",
     "named": false
   },
   {
     "type": "^^^<-",
+    "named": false
+  },
+  {
+    "type": "^^^<-|",
     "named": false
   },
   {
@@ -11913,11 +12487,19 @@
     "named": false
   },
   {
+    "type": "|%<<-|",
+    "named": false
+  },
+  {
     "type": "|%>",
     "named": false
   },
   {
     "type": "|%><-",
+    "named": false
+  },
+  {
+    "type": "|%><-|",
     "named": false
   },
   {
@@ -11929,11 +12511,19 @@
     "named": false
   },
   {
+    "type": "|%|<-|",
+    "named": false
+  },
+  {
     "type": "|&<",
     "named": false
   },
   {
     "type": "|&<<-",
+    "named": false
+  },
+  {
+    "type": "|&<<-|",
     "named": false
   },
   {
@@ -11945,11 +12535,19 @@
     "named": false
   },
   {
+    "type": "|&><-|",
+    "named": false
+  },
+  {
     "type": "|&|",
     "named": false
   },
   {
     "type": "|&|<-",
+    "named": false
+  },
+  {
+    "type": "|&|<-|",
     "named": false
   },
   {
@@ -11961,11 +12559,19 @@
     "named": false
   },
   {
+    "type": "|*<<-|",
+    "named": false
+  },
+  {
     "type": "|*>",
     "named": false
   },
   {
     "type": "|*><-",
+    "named": false
+  },
+  {
+    "type": "|*><-|",
     "named": false
   },
   {
@@ -11977,11 +12583,19 @@
     "named": false
   },
   {
+    "type": "|*|<-|",
+    "named": false
+  },
+  {
     "type": "|+<",
     "named": false
   },
   {
     "type": "|+<<-",
+    "named": false
+  },
+  {
+    "type": "|+<<-|",
     "named": false
   },
   {
@@ -11993,11 +12607,19 @@
     "named": false
   },
   {
+    "type": "|+><-|",
+    "named": false
+  },
+  {
     "type": "|+|",
     "named": false
   },
   {
     "type": "|+|<-",
+    "named": false
+  },
+  {
+    "type": "|+|<-|",
     "named": false
   },
   {
@@ -12009,11 +12631,19 @@
     "named": false
   },
   {
+    "type": "|-<<-|",
+    "named": false
+  },
+  {
     "type": "|/<",
     "named": false
   },
   {
     "type": "|/<<-",
+    "named": false
+  },
+  {
+    "type": "|/<<-|",
     "named": false
   },
   {
@@ -12025,6 +12655,10 @@
     "named": false
   },
   {
+    "type": "|/><-|",
+    "named": false
+  },
+  {
     "type": "|/|",
     "named": false
   },
@@ -12033,7 +12667,15 @@
     "named": false
   },
   {
+    "type": "|/|<-|",
+    "named": false
+  },
+  {
     "type": "|<-",
+    "named": false
+  },
+  {
+    "type": "|<-|",
     "named": false
   },
   {
@@ -12085,6 +12727,10 @@
     "named": false
   },
   {
+    "type": "|^<<-|",
+    "named": false
+  },
+  {
     "type": "|^>",
     "named": false
   },
@@ -12093,11 +12739,19 @@
     "named": false
   },
   {
+    "type": "|^><-|",
+    "named": false
+  },
+  {
     "type": "|^|",
     "named": false
   },
   {
     "type": "|^|<-",
+    "named": false
+  },
+  {
+    "type": "|^|<-|",
     "named": false
   },
   {
@@ -12113,7 +12767,15 @@
     "named": false
   },
   {
+    "type": "||<-|",
+    "named": false
+  },
+  {
     "type": "||<<-",
+    "named": false
+  },
+  {
+    "type": "||<<-|",
     "named": false
   },
   {
@@ -12125,11 +12787,19 @@
     "named": false
   },
   {
+    "type": "||><-|",
+    "named": false
+  },
+  {
     "type": "|||",
     "named": false
   },
   {
     "type": "|||<-",
+    "named": false
+  },
+  {
+    "type": "|||<-|",
     "named": false
   },
   {

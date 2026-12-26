@@ -367,6 +367,17 @@ TEST_CASE("LSP: inlay hints", "[lsp]") {
     CHECK(defaultHints[1].getAsObject()->getArray("textEdits") == nullptr);
     CHECK(stringOf((*defaultHints[2].getAsObject()->getArray("textEdits"))[0], "newText") == "b <- ");
     CHECK(defaultHints[3].getAsObject()->getObject("position")->getInteger("character") == 15);
+    // the match a <-| stands for binds and calls what isn't written, which gets no hints, while what it binds gets its type
+    std::string passing =
+        "type Why <- Odd | Big;\n"
+        "type Bad <- Wrapped[why :: Why] | Unknown;\n"
+        "let (w :: Why) -> fromError -> (b :: Bad) { (Wrapped <- [why <- w]) -| }\n"
+        "let (n :: i64) -> half -> (r :: Maybe[i64, Why]) { (None <- [Odd]) -| }\n"
+        "let (n :: i64) -> q -> (r :: Maybe[i64, Bad]) { let h <-| half(n); (Some <- [h]) -| }\n";
+    Document passed("file:///t.moya", passing);
+    std::vector<std::string> passedLabels;
+    for (auto& hint : inlayHints(passed, Span{offsetOf(passing, "let (n :: i64) -> q"), passing.size()})) passedLabels.push_back(stringOf(hint, "label"));
+    CHECK(passedLabels == std::vector<std::string>{":: i64"});
 }
 
 // checks that rename edits every use, and refuses a non-name, a clash in one scope, and a rename that would change what a use means

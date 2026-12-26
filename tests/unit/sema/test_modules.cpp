@@ -120,3 +120,9 @@ TEST_CASE("Sema: std.io", "[sema]") {
     CHECK(moduleCodes("let (a :: arr[i8u], b :: scoped arr[i8u] <- a) -> f -> (n :: i64u) { b.len() -| }") == Codes{"S003"});
     CHECK(moduleCodes("let (a :: arr[i8u], b :: arr[i8u] <- a) -> f -> (n :: i64u) { b.len() -| }").empty());
 }
+
+// a bare variant goes to the overload whose input is a sum with it, even when that sum isn't in scope
+TEST_CASE("Sema: a bare variant picks its overload", "[sema]") {
+    CHECK(moduleCodes("import [open] <- std.io; let () -> f -> () { match (open(\"a\", Write)) { Some[g] -> { } None[e] -> { } } }").empty());
+    CHECK(moduleCodes("import [open] <- std.io; let () -> f -> () { match (open(\"a\", Wrte)) { Some[g] -> { } None[e] -> { } } }") != std::vector<std::string>{});
+}

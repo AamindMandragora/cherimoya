@@ -76,6 +76,9 @@ TEST_CASE("Lexer: operators lex with maximal munch", "[lexer]") {
     CHECK(kindsOf(lexStr("|>"))   == std::vector<K>{K::PipeFwd});
     CHECK(kindsOf(lexStr("a<-b")) == (std::vector<K>{K::Identifier, K::LArrow, K::Identifier}));
     CHECK(kindsOf(lexStr("x+<-1")) == (std::vector<K>{K::Identifier, K::CompoundAssign, K::IntLiteral}));
+    CHECK(kindsOf(lexStr("<-|"))  == std::vector<K>{K::PassOn});
+    CHECK(kindsOf(lexStr("x+<-|m")) == (std::vector<K>{K::Identifier, K::CompoundPassOn, K::Identifier}));
+    CHECK(kindsOf(lexStr("x<<<-|m")) == (std::vector<K>{K::Identifier, K::CompoundPassOn, K::Identifier}));
 }
 
 // check if operator pairs and triples lex as themselves
@@ -293,11 +296,13 @@ TEST_CASE("Lexer: every generated compound token lexes as one token", "[lexer]")
         if (e.category != OpCategory::Compound) continue;
         compounds++;
         REQUIRE(e.base != nullptr);
-        CHECK(e.spelling == e.base->spelling + "<-");
+        // each compound is X<- or X<-|, which passes a None on
+        bool isPassing = e.kind == K::CompoundPassOn;
+        CHECK(e.spelling == e.base->spelling + (isPassing ? "<-|" : "<-"));
         bool err = true;
         auto toks = lexStr("x " + e.spelling + " 1", &err);
         CHECK_FALSE(err);
-        REQUIRE(kindsOf(toks) == (std::vector<K>{K::Identifier, K::CompoundAssign, K::IntLiteral}));
+        REQUIRE(kindsOf(toks) == (std::vector<K>{K::Identifier, e.kind, K::IntLiteral}));
         CHECK(toks[1].op == &e);
     }
     CHECK(compounds > 0);

@@ -41,6 +41,7 @@ let [xs :: peek, n] <- pair;                 # a view of one part, a copy of the
 A statement starts with an expression, which `<-` ends, and what follows it decides what the statement is:
 
 - `<-` or a compound token: an assignment, and the expression must be a place.
+- `<-|` or a compound `+<-|`: an assignment of a `Some`'s value, which passes a `None` on (3.4).
 - `-|`: a yield of that value.
 - otherwise: an expression statement, ending with `;`.
 
@@ -53,7 +54,7 @@ A statement starts with an expression, which `<-` ends, and what follows it deci
 - **Mutability:** only a `mut` binding can be assigned, and only `mut` elements written. The error says how to declare it, with a fix: `cherimoya requires 'x' to be mutable to assign to it, please declare it with 'let x :: mut <- ...;'`.
 - **Compound assignment:** `place +<- expr;` and the rest of the generated set, with the place evaluated once: `counts[hash(k) % n] +<- 1;`. `&&<-` and `||<-` short-circuit: the place is read first, and the right side only runs when the place doesn't already decide the answer. A defined operator works too, `b +<- c` calling the `+` for `b` and `c`, and what `b` held is freed once the new value is made (5.3).
 - **Overwriting an owning place** frees the old value first (4.10).
-- **Discards.** A value can't be dropped. An expression statement whose type isn't `void` or `never` has to be discarded explicitly, with a fix: `cherimoya requires a value to be used or discarded, please write '_ <- add(1, 2);'`. `_ <-` refuses a value that could be an error, a `Maybe[T, E]`, whose `None` holds why there's no value, which must be handled with a match instead, so every error is non-ignorable: `cherimoya requires a 'Maybe[i64, Why]' to be matched instead of discarded, please match its 'None[e]', since it holds why there's no value` (S128), with a fix that writes the match. The same goes for `let _ <-` and for leaving one as a statement. A `Maybe[T]` holds no reason, so it can be discarded. Passing an error on to the caller is a match for now, and a shorthand for it comes with effects.
+- **Discards.** A value can't be dropped. An expression statement whose type isn't `void` or `never` has to be discarded explicitly, with a fix: `cherimoya requires a value to be used or discarded, please write '_ <- add(1, 2);'`. `_ <-` refuses a value that could be an error, a `Maybe[T, E]`, whose `None` holds why there's no value, which must be handled with a match instead, so every error is non-ignorable: `cherimoya requires a 'Maybe[i64, Why]' to be matched instead of discarded, please match its 'None[e]', since it holds why there's no value` (S128), with a fix that writes the match. The same goes for `let _ <-` and for leaving one as a statement. A `Maybe[T]` holds no reason, so it can be discarded. Passing an error on to the caller is `_ <-| close(fd);` (3.4).
 
 ## 3.4 Yields (`-|`)
 
@@ -87,9 +88,24 @@ A function's label is its name. After `-|`, an identifier, `repeat`, or `match` 
 - **Labels live on the target stack, not in scopes,** so ordinary variables never capture them.
 - **The search stops at the nearest function,** so a yield can't reach into an enclosing one. A yield with no target is `cherimoya expected a function or scope named 'outer' around this yield, got none instead`.
 - **Shadowed binders:** when nested loops bind the same name, the innermost wins, and an outer one needs an explicit name.
-- **No implicit exits.** There is no propagation operator. A function's body is the function's own scope, so a bare `-|` at its top level gives its result, but a bare `-|` in a nested scope yields only to that scope. An early exit is written `-| funname`, which makes `-| name` a reliable grep for a function's early exits.
+- **No implicit exits.** The one way a function leaves without a `-|` is `<-|`, which is written where it happens (below). A function's body is the function's own scope, so a bare `-|` at its top level gives its result, but a bare `-|` in a nested scope yields only to that scope. An early exit is written `-| funname`, which makes `-| name` a reliable grep for a function's early exits.
 - **Yields have the `never` type,** and so does anything that doesn't come back: a scope nothing leaves normally, and an operator or call with a `never` operand. `never` fits anywhere, so arms that yield elsewhere still typecheck.
 - **For the CFG,** every yield is an edge to a statically known target.
+
+**Passing a None on (`<-|`).** `let x <-| m;` binds the value of a `Some`, and for a `None` leaves the function, with that `None`, so an error goes to the caller in one line:
+
+```
+let (path :: arr[i8u]) -> unlink -> (r :: Maybe[[], Errno]) {
+    let bytes <-| named(path);
+    done(syscall("unlinkat", atHere, bytes, 0)) -|
+}
+```
+
+- It stands for the match it saves writing, `let x <- match (m) { Some[v] -> { v -| } None[e] -> { (None <- [e]) -| f } };`, which is how it's checked, so everything a match does, freeing what's held on the way out included, it does too.
+- It works wherever `<-` does: `let`, with a pattern or a type, `x <-| m;`, `_ <-| m;`, which is how a `Maybe[[], E]` like `close`'s is passed on, since `_ <-` refuses it (S128), and every compound, `total +<-| parse(line);`.
+- **What comes after it is a `Maybe`** (S166), and **the function it's in yields one** (S167), wherever in the function it's written, inside a loop or an arm included.
+- **The `None` has to fit.** One with no reason, from a `Maybe[T]`, passes on into a `Maybe` with no reason, and one with a reason into a `Maybe` whose reason is the same type, or one a `fromError` makes from it: `let (e :: Errno) -> fromError -> (r :: IoError) { ... }`, which follows `ErrorExpressible[IoError, Errno]`, so a generic can ask for it as `[T :: ErrorExpressible[E]]`. A reason can't be lost, and one can't be made up (S168), and one with no `fromError` names the one to write (S169).
+- **In `start`,** which yields an exit code, a `None` writes its reason to stderr, `error: NotFound`, and ends the program with its variant's place in its sum counting from 1, so `NotFound`, `IoError`'s first, is 1. A `None` with no reason, or a reason that isn't a sum, writes `error: None` or its value and exits with 1.
 
 **How scopes get their types.** A function's type is declared, so each yield to it is checked there. Every other scope's type comes from what reaches it: the first yield sets it, every later one must agree (with a note at the first), and when the scope closes:
 

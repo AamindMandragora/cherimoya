@@ -28,8 +28,8 @@ enum class TokenKind {
     KwWit, KwAssert, KwOld,
     // the bool literals, tool's third value, and the NaN a NaN-carrying float can hold
     KwTrue, KwFalse, KwIndet, KwNan,
-    // flow: <- -> -|
-    LArrow, RArrow, Yield,
+    // flow: <- -> -| and <-|, which binds a Some's value or passes a None on
+    LArrow, RArrow, Yield, PassOn,
     // pipes: |> <|
     PipeFwd, PipeBack,
     // arithmetic: + - * / %, where unary minus is Minus too
@@ -42,8 +42,8 @@ enum class TokenKind {
     Lt, Le, Gt, Ge,
     // equality: = and != are shallow, and == and !== are deep
     Eq, Ne, EqEq, NeEq,
-    // what the operator table generates: every X<- and every extra operator
-    CompoundAssign, ExtraOp,
+    // what the operator table generates: every X<-, every X<-|, and every extra operator
+    CompoundAssign, CompoundPassOn, ExtraOp,
     // the attribute token: @
     At,
     // punctuation: ( ) [ ] { } , ; . : :: ... _

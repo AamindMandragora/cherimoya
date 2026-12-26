@@ -448,8 +448,10 @@ public:
         switch (s.kind) {
             case StmtKind::Assign: {
                 auto& a = static_cast<const AssignStmt&>(s);
-                auto op = a.op ? std::string(a.op->text) : "<-";
-                return stmtExpr(*a.place, depth) + " " + op + " " + expr(*a.value, depth, false) + ";";
+                auto op = a.op ? std::string(a.op->text) : a.isPassing ? "<-|" : "<-";
+                // a <-| prints what it passes on, not the match it stands for
+                const Expr& value = a.isPassing ? *static_cast<const MatchExpr&>(*a.value).subject : *a.value;
+                return stmtExpr(*a.place, depth) + " " + op + " " + expr(value, depth, false) + ";";
             }
             case StmtKind::Expr: {
                 auto& e = *static_cast<const ExprStmt&>(s).expr;
@@ -472,7 +474,8 @@ public:
                 auto& l = static_cast<const LetStmt&>(s);
                 std::string r = "let " + pattern(*l.pattern, depth);
                 if (l.type) r += " :: " + type(*l.type, depth);
-                return r + " <- " + expr(*l.init, depth, false) + ";";
+                const Expr& init = l.isPassing ? *static_cast<const MatchExpr&>(*l.init).subject : *l.init;
+                return r + (l.isPassing ? " <-| " : " <- ") + expr(init, depth, false) + ";";
             }
             case StmtKind::Wit: {
                 auto& w = static_cast<const WitStmt&>(s);
@@ -662,6 +665,9 @@ TEST_CASE("Printer: statements and scopes", "[printer]") {
         "    xs[i] *<- 2;\n"
         "    _ <- write(1, s, s.len());\n"
         "    v <+><- w;\n"
+        "    let bytes <-| named(path);\n"
+        "    total +<-| parse(line);\n"
+        "    _ <-| close(fd);\n"
         "    swap(a, b);\n"
         "    wit {i <= n};\n"
         "    wit {T :: Ordered};\n"

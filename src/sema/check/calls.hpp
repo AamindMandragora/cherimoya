@@ -584,8 +584,19 @@ inline Symbol* Sema::chooseOverload(IdentifierExpr& name, const std::vector<Symb
     for (Symbol* candidate : candidates) {
         if (engine.muted([&] { matchArguments(*candidate, args, span, inputs); }) == 0) shaped.push_back(candidate);
     }
+    // a bare variant whose sum isn't in scope is one of the sums the candidates take, which only being tried against each says
+    auto isTheirVariant = [&](Expr& e) {
+        const Expr* named = e.kind == ExprKind::Construct ? static_cast<const ConstructExpr&>(e).target.get() : &e;
+        if (named->kind != ExprKind::Identifier) return false;
+        std::string_view variant = static_cast<const IdentifierExpr&>(*named).name;
+        if (scope->lookup(variant)) return false;
+        return std::any_of(candidates.begin(), candidates.end(), [&](Symbol* candidate) {
+            auto& params = static_cast<FunctionSemaType&>(*candidate->type).params;
+            return std::any_of(params.begin(), params.end(), [&](SemaType* param) { SumSemaType* sum = asSum(unview(param)); return sum && sum->variant(variant); });
+        });
+    };
     // what's written right there takes its type from where it goes, so it's only tried against each one
-    auto isWritten = [&](Expr& e) { return isLiteral(e) || e.kind == ExprKind::Pack || e.kind == ExprKind::StringLiteral || e.kind == ExprKind::Range || isVariantName(e); };
+    auto isWritten = [&](Expr& e) { return isLiteral(e) || e.kind == ExprKind::Pack || e.kind == ExprKind::StringLiteral || e.kind == ExprKind::Range || isVariantName(e) || isTheirVariant(e); };
     for (auto& arg : args) {
         if (!arg.value->type && !isWritten(*arg.value)) checkExpr(*arg.value);
     }

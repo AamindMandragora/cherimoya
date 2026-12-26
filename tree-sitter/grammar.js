@@ -15,6 +15,7 @@ function operatorTable() {
   add('<-', 'flow', false, 1, 0, 'left', false);
   add('->', 'flow', false, 0, 0, 'none', false);
   add('-|', 'flow', false, 0, 0, 'none', false);
+  add('<-|', 'flow', false, 0, 0, 'none', false);
   add('|>', 'pipe', false, 16, 0, 'left', false);
   add('<|', 'pipe', false, 17, 0, 'right', false);
   add('+', 'arithmetic', true, 5, 0, 'left', true);
@@ -72,9 +73,10 @@ function operatorTable() {
       add(spelling, 'extra', true, inner.level, 0, assoc, inner.category === 'arithmetic' || inner.category === 'bitwise');
     }
   }
-  // the compounds, one X<- for every operator above that gets one
+  // the compounds, one X<- and one X<-|, which passes a None on, for every operator above that gets one
   for (const base of compoundable) {
     table.push({spelling: base.spelling + '<-', category: 'compound', isOverloadable: false, level: 0, prefixLevel: 0, assoc: 'none'});
+    table.push({spelling: base.spelling + '<-|', category: 'compound', isOverloadable: false, level: 0, prefixLevel: 0, assoc: 'none'});
   }
   return table;
 }
@@ -351,12 +353,12 @@ module.exports = grammar({
       $.assignmentStatement,
     ),
 
-    // let pattern :: type <- value; where the value is required, and <- _ leaves it uninitialized
+    // let pattern :: type <- value; where the value is required, and <- _ leaves it uninitialized, or let pattern <-| value; which binds a Some's value and passes a None on
     letStatement: ($) => seq(
       'let',
       field('pattern', $._letPattern),
       optional(seq('::', field('type', $._type))),
-      '<-',
+      field('arrow', choice('<-', '<-|')),
       field('value', $._expression),
       ';',
     ),
@@ -418,10 +420,10 @@ module.exports = grammar({
     // the scopes a statement can start with, where a name in front of { names the block
     _scope: ($) => choice($.block, alias($._namedBlock, $.block), $.matchExpression, $.repeatExpression, $.chunkExpression),
 
-    // place <- value; or place op<- value; where a place is a name, a field, an index, or _, also in parentheses
+    // place <- value; or place op<- value; where a place is a name, a field, an index, or _, also in parentheses, and either arrow can be <-|, which passes a None on
     assignmentStatement: ($) => seq(
       field('place', $._place),
-      field('operator', choice('<-', ...COMPOUND_OPERATORS)),
+      field('operator', choice('<-', '<-|', ...COMPOUND_OPERATORS)),
       field('value', $._expression),
       ';',
     ),

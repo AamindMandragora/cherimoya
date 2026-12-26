@@ -253,6 +253,10 @@ Every rule cherimoya checks has a code, and `cheri guide <code>` explains it. A 
 | [S163](S163.md) | A function's written effects leave one out |
 | [S164](S164.md) | What's written as an effect isn't one |
 | [S165](S165.md) | A function that yields never finishes |
+| [S166](S166.md) | `<-\|` takes a Maybe |
+| [S167](S167.md) | `<-\|` passes a None on to a function that yields a Maybe |
+| [S168](S168.md) | A None passed on keeps its reason |
+| [S169](S169.md) | A reason passed on as another type needs a fromError |
 | [W001](W001.md) | A statement after one that always yields never runs |
 | [W002](W002.md) | A string pattern of another length than a fixed subject never matches |
 | [W003](W003.md) | An arm the arms before it cover never runs |

@@ -763,6 +763,8 @@ inline Array inlayHints(const Document& document, Span range) {
         hints.push_back({offset, std::move(hint)});
     };
     for (auto* symbol : document.sema.allInferred()) {
+        // what the match a <-| stands for binds isn't written anywhere
+        if (symbol->name == passedName) continue;
         std::string label = ":: " + symbol->type->toString();
         Object edit{{"range", rangeOf(document, Span{symbol->span.end, symbol->span.end})}, {"newText", " " + label}};
         add(symbol->span.end, label, Object{{"kind", 1}, {"paddingLeft", true}, {"textEdits", Array{std::move(edit)}}});
@@ -774,7 +776,8 @@ inline Array inlayHints(const Document& document, Span range) {
             auto& arg = call.args[i];
             if (arg.input) isFilled[*arg.input] = true;
             // a pipe's value sits outside the parentheses, and a named argument already says where it goes
-            if ((call.isPipe && i == 0) || arg.isNamed || !arg.input) continue;
+            // what the match a <-| stands for passes isn't written anywhere either, so it takes no room
+            if ((call.isPipe && i == 0) || arg.isNamed || !arg.input || arg.span.length() == 0) continue;
             std::string name(inputs[*arg.input].name.text);
             if (text.substr(arg.span.start, arg.span.length()) == name) continue;
             Object hint{{"kind", 2}, {"paddingRight", true}};

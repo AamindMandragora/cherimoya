@@ -21,6 +21,7 @@
 #include "check/overloads.hpp"
 #include "check/derived.hpp"
 #include "check/stmts.hpp"
+#include "check/passing.hpp"
 #include "check/bindings.hpp"
 #include "check/places.hpp"
 #include "check/ownership.hpp"

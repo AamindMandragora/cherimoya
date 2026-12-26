@@ -2,7 +2,7 @@
 
 export [print, printl, fprint, fprintl, scan, scanl, fscan, fscanl, File, open, Mode, IoError, ScanError, stdin, stdout, stderr];
 
-import [Fd] <- std.posix;
+import [Fd, Open, Errno, errnoNumber, open] <- std.posix;
 
 # A file the program has open. One that `open` gives is closed once nothing owns it, by its Fd, and `stdin`, `stdout`, and `stderr` never are.
 type File <- [fd :: Fd, held :: arr[mut i8u], start :: i64u, end :: i64u];
@@ -31,25 +31,26 @@ type IoError <-
     # Anything else, by the number the system gave.
     | Other[code :: i64];
 
+# why a file couldn't be opened, from why the system couldn't
+let (e :: Errno) -> fromError -> (r :: IoError) {
+    match (e) {
+        NotFound -> { NotFound -| }
+        Denied -> { Denied -| }
+        IsFolder -> { IsFolder -| }
+        Full -> { Full -| }
+        _ -> { (Other <- [code <- errnoNumber(e)]) -| }
+    } -|
+}
+
 # Opens a file by its path: `open("notes.txt", Write)`.
 let (path :: arr[i8u], mode :: Mode) -> open -> (f :: Maybe[File, IoError]) {
-    # the system reads a path up to a 0, so it has one at its end and none inside
-    let named <- arr[path.len() + 1, mut i8u](0);
-    repeat (i) <- [i64u(0), ..., <path.len()] {
-        match (path[i] = 0) { true -> { (None <- [NotFound]) -| open } false -> { } }
-        named[i] <- path[i];
-    }
-    # what to open it for, and that it's closed in a program this one starts
-    let flags :: i64 <- match (mode) { Read -> { 0 -| } Write -> { 1 + 64 + 512 -| } Append -> { 1 + 64 + 1024 -| } };
-    let answer <- syscall("openat", -100, named, flags + 524288, 420);
-    match (answer >= 0) {
-        true -> {
-            fileOf([number <- answer]) -| open
-        }
-        false -> { }
-    }
-    let why :: IoError <- match (-answer) { 2 -> { NotFound -| } 13 -> { Denied -| } 21 -> { IsFolder -| } 28 -> { Full -| } _ -> { (Other <- [code <- -answer]) -| } };
-    (None <- [why]) -|
+    let flags :: Open <- match (mode) {
+        Read -> { [read <- true] -| }
+        Write -> { [write <- true, create <- true, truncate <- true] -| }
+        Append -> { [write <- true, create <- true, append <- true] -| }
+    };
+    let fd <-| open(path, flags);
+    fileOf(fd) -|
 }
 
 # Prints a value's text, then `end`, which is nothing unless it's given: `print("x is {x}")`, or `print(x, end <- ", ")`.

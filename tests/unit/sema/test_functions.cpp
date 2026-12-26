@@ -141,3 +141,36 @@ TEST_CASE("Sema: overloading", "[sema]") {
     // a construction without its parentheses is reported as it is without overloading
     CHECK(semaCodes(shapes + "let (s :: f64) -> f -> (a :: f64) { area(R <- [w <- s]) -| }") == std::vector<std::string>{"S121"});
 }
+
+// <-| binds a Some's value and passes a None on, as it is, made by a fromError, or with no reason, and checks the match it stands for
+TEST_CASE("Sema: passing a None on with <-|", "[sema]") {
+    using Codes = std::vector<std::string>;
+    const std::string sums =
+        "type Why <- Odd | Big; "
+        "type Bad <- Wrapped[why :: Why] | Unknown; "
+        "let (n :: i64) -> half -> (r :: Maybe[i64, Why]) { (None <- [Odd]) -| } "
+        "let (n :: i64) -> bare -> (r :: Maybe[i64]) { None -| } "
+        "let (n :: i64) -> check -> (r :: Maybe[[], Why]) { Some -| } ";
+    const std::string converts = "let (w :: Why) -> fromError -> (b :: Bad) { (Wrapped <- [why <- w]) -| } ";
+    // let, assignment, a compound, discarding a Maybe[[], E], and a destructuring
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64, Why]) { let h <-| half(n); let t :: mut <- 0; t <-| half(h); t +<-| half(t); _ <-| check(n); (Some <- [t]) -| }").empty());
+    CHECK(semaCodes(sums + "let () -> pair -> (r :: Maybe[[i64, i64], Why]) { (Some <- [[1, 2]]) -| } let () -> f -> (r :: Maybe[i64, Why]) { let [a, b] <-| pair(); (Some <- [a + b]) -| }").empty());
+    // the binding has the Some's type, which a written one has to match
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64, Why]) { let h :: i64 <-| half(n); (Some <- [h]) -| }").empty());
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64, Why]) { let h :: bool <-| half(n); (Some <- [1]) -| }") != Codes{});
+    // no reason passes on into no reason, a fromError converts one, and start takes any
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64]) { let h <-| bare(n); (Some <- [h]) -| }").empty());
+    CHECK(semaCodes(sums + converts + "let (n :: i64) -> f -> (r :: Maybe[i64, Bad]) { let h <-| half(n); (Some <- [h]) -| }").empty());
+    CHECK(semaCodes(sums + "let () -> start -> (c :: i64) { let h <-| half(2); let b <-| bare(2); 0 -| }").empty());
+    // inside a loop or an arm, a None still leaves the function
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64, Why]) { repeat (i) <- [0, ..., <n] { match (i > 2) { true -> { let h <-| half(i); } false -> { } } } (Some <- [n]) -| }").empty());
+    // what doesn't fit, and where it can't go
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64]) { let x <-| n; (Some <- [x]) -| }") == Codes{"S166"});
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: i64) { let x <-| half(n); x -| }") == Codes{"S167"});
+    CHECK(semaCodes(sums + "let g <-| half(2);") == Codes{"S167"});
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64, Why]) { let x <-| bare(n); (Some <- [x]) -| }") == Codes{"S168"});
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64]) { let x <-| half(n); (Some <- [x]) -| }") == Codes{"S168"});
+    CHECK(semaCodes(sums + "let (n :: i64) -> f -> (r :: Maybe[i64, Bad]) { let x <-| half(n); (Some <- [x]) -| }") == Codes{"S169"});
+    // a fromError is a protocol's function, so a generic can ask for one
+    CHECK(semaCodes(sums + converts + "let [E, T :: ErrorExpressible[E]] (e :: E) -> lift -> (r :: T) { fromError(e) -| } let b :: Bad <- lift(Odd);").empty());
+}

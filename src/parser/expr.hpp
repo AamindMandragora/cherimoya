@@ -386,6 +386,8 @@ public:
     std::optional<Token> equality;
     std::unique_ptr<Expr> subject;
     std::vector<MatchArm> arms;
+    // the match a <-| stands for, whose arms sema makes once it knows the subject's type, one that gives a Some's value and one that passes a None on
+    bool isPassing = false;
     MatchExpr(std::optional<Token> n, std::optional<Token> eq, std::unique_ptr<Expr> su, std::vector<MatchArm> a, Span s) : Expr(ExprKind::Match, s), name(n), equality(eq), subject(std::move(su)), arms(std::move(a)) {}
 };
 

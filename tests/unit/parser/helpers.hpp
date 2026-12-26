@@ -311,8 +311,9 @@ inline std::string dumpStmt(const Stmt& s) {
     switch (s.kind) {
         case StmtKind::Assign: {
             auto& a = static_cast<const AssignStmt&>(s);
-            std::string op = a.op ? std::string(a.op->text) : "<-";
-            return "(" + op + " " + dumpExpr(*a.place) + " " + dumpExpr(*a.value) + ")";
+            std::string op = a.op ? std::string(a.op->text) : a.isPassing ? "<-|" : "<-";
+            const Expr& value = a.isPassing ? *static_cast<const MatchExpr&>(*a.value).subject : *a.value;
+            return "(" + op + " " + dumpExpr(*a.place) + " " + dumpExpr(value) + ")";
         }
         case StmtKind::Expr:
             return "(expr " + dumpExpr(*static_cast<const ExprStmt&>(s).expr) + ")";
@@ -328,7 +329,8 @@ inline std::string dumpStmt(const Stmt& s) {
             auto& l = static_cast<const LetStmt&>(s);
             std::string r = "(let " + dumpPattern(*l.pattern);
             if (l.type) r += " :: " + dumpType(*l.type);
-            return r + " <- " + dumpExpr(*l.init) + ")";
+            const Expr& init = l.isPassing ? *static_cast<const MatchExpr&>(*l.init).subject : *l.init;
+            return r + (l.isPassing ? " <-| " : " <- ") + dumpExpr(init) + ")";
         }
         case StmtKind::Wit: {
             auto& w = static_cast<const WitStmt&>(s);

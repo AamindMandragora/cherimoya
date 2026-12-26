@@ -29,12 +29,13 @@ public:
     virtual ~Stmt() = default;
 };
 
-// place <- value; or place op<- value; where op is the compound token if there is one
+// place <- value; or place op<- value; where op is the compound token if there is one, and either can be <-|, which assigns a Some's value and passes a None on
 class AssignStmt : public Stmt {
 public:
     std::unique_ptr<Expr> place;
     std::optional<Token> op;
     std::unique_ptr<Expr> value;
+    bool isPassing = false;
     AssignStmt(std::unique_ptr<Expr> p, std::optional<Token> o, std::unique_ptr<Expr> v, Span s) : Stmt(StmtKind::Assign, s), place(std::move(p)), op(o), value(std::move(v)) {}
 };
 
@@ -63,6 +64,8 @@ public:
     std::unique_ptr<Pattern> pattern;
     std::unique_ptr<Type> type;
     std::unique_ptr<Expr> init;
+    // let pattern <-| init; binds a Some's value and passes a None on
+    bool isPassing = false;
     LetStmt(std::unique_ptr<Pattern> p, std::unique_ptr<Type> t, std::unique_ptr<Expr> i, Span s) : Stmt(StmtKind::Let, s), pattern(std::move(p)), type(std::move(t)), init(std::move(i)) {}
 };
 
